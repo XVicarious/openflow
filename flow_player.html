@@ -51,19 +51,19 @@
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h4v4H4V6zm12 0h4v4h-4V6zM4 14h4v4H4v-4zm12 0h4v4h-4v-4zM8 8h8M6 10v4m12-4v4m-8 2h4" />
         </svg>
       </div>
-      <div class="min-w-0">
-        <h1 id="packTitle" class="text-sm font-semibold tracking-tight text-zinc-100 truncate">Sample Pack</h1>
+      <div class="min-w-0 cursor-pointer group" id="headerPackTrigger" title="Switch pack (P)">
+        <h1 id="packTitle" class="text-sm font-semibold tracking-tight text-zinc-100 truncate group-hover:text-indigo-300 transition">Sample Pack</h1>
         <p id="packMeta" class="text-[11px] font-mono text-zinc-400 truncate">3 levels · fill_all</p>
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1.5 shrink-0">
       <input type="file" id="packInput" accept=".flp,.gz,application/octet-stream,application/gzip" class="hidden" />
-      <button id="btnOpenPacks" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer">
-        Packs
+      <button id="btnOpenPacks" title="Browse packs (P)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer inline-flex items-center gap-1">
+        <span>Packs</span><span id="headerPacksCount" class="hidden sm:inline text-[10px] font-mono bg-indigo-500/60 px-1.5 py-0.5 rounded">0</span>
       </button>
-      <button id="btnToggleLevels" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">
-        Levels
+      <button id="btnToggleLevels" title="Select level (L)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1">
+        <span>Levels</span><span id="headerLevelsDone" class="hidden sm:inline text-[10px] font-mono text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded">0/0</span>
       </button>
     </div>
   </header>
@@ -73,10 +73,11 @@
 
     <!-- Status Bar -->
     <div class="w-full flex items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono">
-      <div class="flex items-center gap-2">
-        <button id="btnPrev" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">←</button>
-        <span id="levelLabel" class="font-semibold text-zinc-100">1 / 3</span>
-        <button id="btnNext" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">→</button>
+      <div class="flex items-center gap-1.5">
+        <button id="btnPrev" title="Previous level (←)" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">←</button>
+        <button id="levelLabel" title="Open levels (L)" class="px-2 py-1 rounded-lg hover:bg-zinc-800 font-semibold text-zinc-100 transition cursor-pointer">1 / 3</button>
+        <button id="btnNext" title="Next level (→)" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">→</button>
+        <button id="btnNextUnsolved" title="Jump to next unsolved level" class="hidden sm:inline-flex px-2 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-[10px] font-medium transition cursor-pointer">Next Unsolved</button>
       </div>
       <div class="flex items-center gap-3 text-zinc-300">
         <span>Flows <strong id="statFlows" class="text-white">0/0</strong></span>
@@ -120,12 +121,23 @@
   <!-- Level Picker Modal -->
   <div id="levelsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
-      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
-        <div>
-          <h2 class="text-sm font-semibold text-zinc-100">Select Level</h2>
-          <p id="levelsProgress" class="text-[11px] font-mono text-zinc-400">0 / 0 solved</p>
+      <div class="px-4 py-3 border-b border-zinc-800 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold text-zinc-100">Select Level</h2>
+            <p id="levelsProgress" class="text-[11px] font-mono text-zinc-400">0 / 0 solved</p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="btnModalNextUnsolved" class="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 cursor-pointer">Next Unsolved</button>
+            <button id="btnCloseLevels" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+          </div>
         </div>
-        <button id="btnCloseLevels" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+        <div id="levelFilterTabs" class="flex items-center gap-1.5 flex-wrap text-[11px] font-medium">
+          <button data-filter="all" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">All</button>
+          <button data-filter="unsolved" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Unsolved</button>
+          <button data-filter="noperfect" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">No ★</button>
+          <button data-filter="nolink" id="filterNoLinkBtn" class="hidden px-2.5 py-1 rounded-lg border cursor-pointer transition">No min-line</button>
+        </div>
       </div>
       <div id="levelsGrid" class="p-3 overflow-y-auto grid grid-cols-5 gap-2"></div>
       <div id="levelsLegend" class="px-4 py-2 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-center gap-4 text-[10px] font-mono text-zinc-400">
@@ -142,12 +154,21 @@
   <!-- Pack Picker Modal -->
   <div id="packsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
-      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
-        <div>
-          <h2 class="text-sm font-semibold text-zinc-100">Level Packs</h2>
-          <p id="packsSubtitle" class="text-[11px] font-mono text-zinc-400">Select a pack or load a local file</p>
+      <div class="px-4 py-3 border-b border-zinc-800 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold text-zinc-100">Level Packs</h2>
+            <p id="packsSubtitle" class="text-[11px] font-mono text-zinc-400">Select a pack or load a local file</p>
+          </div>
+          <button id="btnClosePacks" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
         </div>
-        <button id="btnClosePacks" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+        <div id="packFilterTabs" class="flex items-center gap-1.5 flex-wrap text-[11px] font-medium">
+          <button data-cat="all" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">All</button>
+          <button data-cat="standard" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Standard</button>
+          <button data-cat="walls" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Walls</button>
+          <button data-cat="warps" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Warps</button>
+          <button data-cat="links" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Links</button>
+        </div>
       </div>
       <div id="packsList" class="p-3 overflow-y-auto space-y-2"></div>
       <div class="px-3 py-2.5 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-between gap-2">
@@ -235,6 +256,8 @@
     let isPeeking = false;
     let solved = false;
     let progress = {};      // levelIdx -> { solved: true, moves: number, strokes?: number }
+    let levelFilter = 'all';
+    let packCategory = 'all';
 
     let toastTimer = null;
     function showToast(msg, isError = false) {
@@ -568,6 +591,37 @@
       const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
       $('statLinesWrap').classList.toggle('hidden', !hasLinks);
       if (hasLinks) $('statLines').textContent = strokes;
+      updateHeaderCounters();
+    }
+
+    function updateHeaderCounters() {
+      const doneCount = pack ? pack.levels.filter((_, i) => progress[i]?.solved).length : 0;
+      const total = pack ? pack.levels.length : 0;
+      const levelsBadge = $('headerLevelsDone');
+      if (levelsBadge) levelsBadge.textContent = `${doneCount}/${total}`;
+      const packsBadge = $('headerPacksCount');
+      if (packsBadge) {
+        packsBadge.textContent = `${manifestPacks.length}`;
+        packsBadge.classList.toggle('hidden', manifestPacks.length === 0);
+      }
+      const nextUnsolvedBtn = $('btnNextUnsolved');
+      if (nextUnsolvedBtn) {
+        nextUnsolvedBtn.classList.toggle('opacity-40', total === 0 || doneCount >= total);
+      }
+    }
+
+    function jumpToNextUnsolved() {
+      if (!pack || !pack.levels.length) return;
+      const n = pack.levels.length;
+      for (let step = 1; step <= n; step++) {
+        const idx = (levelIdx + step) % n;
+        if (!progress[idx]?.solved) {
+          loadLevel(idx);
+          return true;
+        }
+      }
+      showToast('All levels in this pack are solved!');
+      return false;
     }
 
     function countLinkComponents(lvl) {
@@ -988,6 +1042,12 @@
       if (checkSolved()) onPointerUp();
     }
 
+    function setFilterTabStyle(btn, active) {
+      btn.className = active
+        ? 'px-2.5 py-1 rounded-lg border cursor-pointer transition bg-indigo-600/25 border-indigo-400 text-indigo-200'
+        : 'px-2.5 py-1 rounded-lg border cursor-pointer transition bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800';
+    }
+
     function renderLevelsModal() {
       const grid = $('levelsGrid');
       grid.innerHTML = '';
@@ -995,20 +1055,34 @@
       let perfectCount = 0;
       let minLineCount = 0;
       let packHasLinks = false;
+      let shownCount = 0;
 
       const linkSvg = '<svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
       const checkSvg = '<svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+
+      pack.levels.forEach((lvl) => {
+        if (lvl.linkPairs && lvl.linkPairs.length > 0) packHasLinks = true;
+      });
+      if (!packHasLinks && levelFilter === 'nolink') levelFilter = 'all';
+      $('filterNoLinkBtn').classList.toggle('hidden', !packHasLinks);
+      for (const tab of $('levelFilterTabs').querySelectorAll('button[data-filter]')) {
+        setFilterTabStyle(tab, tab.dataset.filter === levelFilter);
+      }
 
       pack.levels.forEach((lvl, i) => {
         const rec = progress[i];
         const isDone = Boolean(rec?.solved);
         const isPerfect = isPerfectSolve(lvl, rec);
         const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
-        if (hasLinks) packHasLinks = true;
         const isMinLine = isMinLineSolve(lvl, rec);
         if (isDone) doneCount++;
         if (isPerfect) perfectCount++;
         if (isMinLine) minLineCount++;
+
+        if (levelFilter === 'unsolved' && isDone) return;
+        if (levelFilter === 'noperfect' && isPerfect) return;
+        if (levelFilter === 'nolink' && (!hasLinks || isMinLine)) return;
+        shownCount++;
 
         const isCurrent = i === levelIdx;
         let stateClasses;
@@ -1054,6 +1128,13 @@
         grid.appendChild(btn);
       });
 
+      if (shownCount === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'col-span-5 text-xs text-zinc-400 text-center py-6 font-mono';
+        empty.textContent = 'No levels match this filter.';
+        grid.appendChild(empty);
+      }
+
       const stats = [`${doneCount} / ${pack.levels.length} solved`];
       if (perfectCount > 0) stats.push(`${perfectCount} ★`);
       if (packHasLinks && minLineCount > 0) stats.push(`${minLineCount} min-line`);
@@ -1096,9 +1177,37 @@
       renderBoard();
     });
 
+    function packCategoryOf(entry) {
+      if (entry.has_links) return 'links';
+      if (entry.has_warps) return 'warps';
+      if (entry.has_walls) return 'walls';
+      return 'standard';
+    }
+
+    function packSizeSortValue(entry) {
+      const sz = Array.isArray(entry.sizes) && entry.sizes[0] ? String(entry.sizes[0]) : '';
+      const m = sz.match(/^(\d+)x(\d+)$/);
+      return m ? Number(m[1]) * Number(m[2]) : 99999;
+    }
+
+    function getPackSolvedCount(entry) {
+      try {
+        const key = `${STORAGE_PREFIX}${entry.title || entry.id || entry.file}::${entry.levels}`;
+        const raw = localStorage.getItem(key);
+        if (!raw) return 0;
+        const data = JSON.parse(raw);
+        return Object.values(data).filter((r) => r && r.solved).length;
+      } catch {
+        return 0;
+      }
+    }
+
     function renderPacksModal() {
       const list = $('packsList');
       list.innerHTML = '';
+      for (const tab of $('packFilterTabs').querySelectorAll('button[data-cat]')) {
+        setFilterTabStyle(tab, tab.dataset.cat === packCategory);
+      }
       if (!manifestPacks.length) {
         const empty = document.createElement('p');
         empty.className = 'text-xs text-zinc-400 text-center py-4';
@@ -1110,17 +1219,46 @@
         return;
       }
 
-      $('packsSubtitle').textContent = `${manifestPacks.length} hosted pack${manifestPacks.length === 1 ? '' : 's'} available`;
-      for (const entry of manifestPacks) {
+      const filtered = manifestPacks
+        .filter((e) => packCategory === 'all' || packCategoryOf(e) === packCategory)
+        .slice()
+        .sort((a, b) => {
+          const catOrder = { standard: 0, walls: 1, warps: 2, links: 3 };
+          const ca = catOrder[packCategoryOf(a)] ?? 9;
+          const cb = catOrder[packCategoryOf(b)] ?? 9;
+          if (ca !== cb) return ca - cb;
+          const sa = packSizeSortValue(a);
+          const sb = packSizeSortValue(b);
+          if (sa !== sb) return sa - sb;
+          return String(a.title || a.id).localeCompare(String(b.title || b.id));
+        });
+
+      $('packsSubtitle').textContent = packCategory === 'all'
+        ? `${manifestPacks.length} hosted pack${manifestPacks.length === 1 ? '' : 's'} available`
+        : `${filtered.length} of ${manifestPacks.length} packs`;
+
+      if (!filtered.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-xs text-zinc-400 text-center py-6 font-mono';
+        empty.textContent = 'No packs in this category.';
+        list.appendChild(empty);
+        return;
+      }
+
+      for (const entry of filtered) {
         const id = entry.id || entry.file;
         const isActive = currentPackId === id;
+        const solvedCnt = entry.levels ? getPackSolvedCount(entry) : 0;
+        const pct = entry.levels ? Math.round((solvedCnt / entry.levels) * 100) : 0;
         const btn = document.createElement('button');
-        btn.className = `w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-3 ${
+        btn.className = `w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex flex-col gap-1.5 ${
           isActive
             ? 'bg-indigo-600/20 border-indigo-400 text-zinc-100'
             : 'bg-zinc-950 border-zinc-800 hover:bg-zinc-800/80 text-zinc-200'
         }`;
 
+        const topRow = document.createElement('div');
+        topRow.className = 'flex items-center justify-between gap-3 w-full';
         const left = document.createElement('div');
         left.className = 'min-w-0';
         const title = document.createElement('div');
@@ -1129,7 +1267,7 @@
         const meta = document.createElement('div');
         meta.className = 'text-[11px] font-mono text-zinc-400 truncate mt-0.5';
         const parts = [];
-        if (entry.levels) parts.push(`${entry.levels} lvls`);
+        if (entry.levels) parts.push(`${solvedCnt}/${entry.levels}`);
         if (Array.isArray(entry.sizes) && entry.sizes.length) parts.push(entry.sizes.join(', '));
         if (entry.fill_all === false) parts.push('partial');
         const sz = formatBytes(entry.bytes);
@@ -1140,12 +1278,28 @@
 
         const badge = document.createElement('span');
         badge.className = `shrink-0 text-[10px] font-mono px-2 py-0.5 rounded-md ${
-          isActive ? 'bg-indigo-500 text-white' : 'bg-zinc-800 text-zinc-400'
+          isActive
+            ? 'bg-indigo-500 text-white'
+            : solvedCnt > 0 && solvedCnt >= entry.levels
+            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+            : 'bg-zinc-800 text-zinc-400'
         }`;
-        badge.textContent = isActive ? 'Active' : 'Play';
+        badge.textContent = isActive ? 'Active' : (solvedCnt > 0 && solvedCnt >= entry.levels ? 'Done' : 'Play');
 
-        btn.appendChild(left);
-        btn.appendChild(badge);
+        topRow.appendChild(left);
+        topRow.appendChild(badge);
+        btn.appendChild(topRow);
+
+        if (solvedCnt > 0) {
+          const bar = document.createElement('div');
+          bar.className = 'w-full h-1 rounded-full bg-zinc-800 overflow-hidden';
+          const fill = document.createElement('div');
+          fill.className = solvedCnt >= entry.levels ? 'h-full bg-emerald-400' : 'h-full bg-emerald-500/80';
+          fill.style.width = `${pct}%`;
+          bar.appendChild(fill);
+          btn.appendChild(bar);
+        }
+
         btn.addEventListener('click', async () => {
           try {
             await loadRemotePack(resolvePackUrl(entry.file), id);
@@ -1158,11 +1312,29 @@
       }
     }
 
-    $('btnOpenPacks').addEventListener('click', () => {
+    function openPacksModal() {
       renderPacksModal();
       $('packsModal').classList.remove('hidden');
-    });
+    }
+
+    function openLevelsModal() {
+      renderLevelsModal();
+      $('levelsModal').classList.remove('hidden');
+    }
+
+    $('btnOpenPacks').addEventListener('click', openPacksModal);
+    $('headerPackTrigger').addEventListener('click', openPacksModal);
     $('btnClosePacks').addEventListener('click', () => $('packsModal').classList.add('hidden'));
+    $('packsModal').addEventListener('click', (e) => {
+      if (e.target === $('packsModal')) $('packsModal').classList.add('hidden');
+    });
+    $('packFilterTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-cat]');
+      if (!btn) return;
+      packCategory = btn.dataset.cat;
+      renderPacksModal();
+    });
+
     $('btnLoadLocalPack').addEventListener('click', () => $('packInput').click());
     $('packInput').addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
@@ -1176,11 +1348,44 @@
       e.target.value = '';
     });
 
-    $('btnToggleLevels').addEventListener('click', () => {
-      renderLevelsModal();
-      $('levelsModal').classList.remove('hidden');
-    });
+    $('btnToggleLevels').addEventListener('click', openLevelsModal);
+    $('levelLabel').addEventListener('click', openLevelsModal);
     $('btnCloseLevels').addEventListener('click', () => $('levelsModal').classList.add('hidden'));
+    $('levelsModal').addEventListener('click', (e) => {
+      if (e.target === $('levelsModal')) $('levelsModal').classList.add('hidden');
+    });
+    $('levelFilterTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-filter]');
+      if (!btn) return;
+      levelFilter = btn.dataset.filter;
+      renderLevelsModal();
+    });
+    $('btnNextUnsolved').addEventListener('click', jumpToNextUnsolved);
+    $('btnModalNextUnsolved').addEventListener('click', () => {
+      if (jumpToNextUnsolved()) $('levelsModal').classList.add('hidden');
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'Escape') {
+        $('levelsModal').classList.add('hidden');
+        $('packsModal').classList.add('hidden');
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'p') {
+        if ($('packsModal').classList.contains('hidden')) openPacksModal();
+        else $('packsModal').classList.add('hidden');
+      } else if (k === 'l') {
+        if ($('levelsModal').classList.contains('hidden')) openLevelsModal();
+        else $('levelsModal').classList.add('hidden');
+      } else if (e.key === 'ArrowLeft') {
+        loadLevel(levelIdx - 1);
+      } else if (e.key === 'ArrowRight') {
+        loadLevel(levelIdx + 1);
+      }
+    });
 
     // Drag & Drop
     let dragCounter = 0;
