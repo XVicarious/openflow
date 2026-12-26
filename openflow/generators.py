@@ -1129,6 +1129,368 @@ def generate_partition_links_loop(
     return (grid_2d, endpoints), links, work_steps, False
 
 
+def _canonical_hamiltonian_path(rows: int, cols: int) -> list[int] | None:
+    """Return a canonical snake Hamiltonian path for any grid with rows >= 2, cols >= 2."""
+    if rows < 2 or cols < 2:
+        return None
+    pts: list[int] = []
+    for r in range(rows):
+        if r % 2 == 0:
+            for c in range(cols):
+                pts.append(r * cols + c)
+        else:
+            for c in range(cols - 1, -1, -1):
+                pts.append(r * cols + c)
+    return pts
+
+
+def _cut_path_into_segments(
+    path: list[int],
+    rows: int,
+    cols: int,
+    num_colors: int,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+) -> list[list[int]] | None:
+    """Partition a linear Hamiltonian path into num_colors valid contiguous segments."""
+    n = len(path)
+    if forbid_self_touch:
+        pos = [0] * n
+        for idx, cell in enumerate(path):
+            pos[cell] = idx
+        fwd_chord = [n] * n
+        for i in range(n):
+            u = path[i]
+            r, c = divmod(u, cols)
+            best = n
+            if r > 0:
+                j = pos[u - cols]
+                if j >= i + 2 and j - i < best:
+                    best = j - i
+            if r + 1 < rows:
+                j = pos[u + cols]
+                if j >= i + 2 and j - i < best:
+                    best = j - i
+            if c > 0:
+                j = pos[u - 1]
+                if j >= i + 2 and j - i < best:
+                    best = j - i
+            if c + 1 < cols:
+                j = pos[u + 1]
+                if j >= i + 2 and j - i < best:
+                    best = j - i
+            fwd_chord[i] = best
+        max_end = [n] * n
+        lim = n
+        for i in range(n - 1, -1, -1):
+            lim = min(lim, i + fwd_chord[i])
+            max_end[i] = lim
+    else:
+        max_end = [n] * n
+
+    cur = 0
+    cuts = [0]
+    while cur < n:
+        nxt = max_end[cur]
+        if max_path_len is not None:
+            nxt = min(nxt, cur + max_path_len)
+        if nxt >= n:
+            break
+        if nxt - cur < min_path_len:
+            return None
+        cuts.append(nxt)
+        cur = nxt
+        if len(cuts) > num_colors:
+            return None
+    if len(cuts) > num_colors:
+        return None
+    last_len = n - cuts[-1]
+    if last_len < min_path_len or (max_path_len is not None and last_len > max_path_len):
+        return None
+
+    lens = [(cuts[i + 1] if i + 1 < len(cuts) else n) - cuts[i] for i in range(len(cuts))]
+    while len(cuts) < num_colors:
+        best_i = -1
+        best_l = -1
+        for i, seg_len in enumerate(lens):
+            if seg_len >= 2 * min_path_len and seg_len > best_l:
+                best_l = seg_len
+                best_i = i
+        if best_i < 0:
+            return None
+        half = lens[best_i] // 2
+        mid = cuts[best_i] + half
+        cuts.insert(best_i + 1, mid)
+        lens[best_i] = half
+        lens.insert(best_i + 1, best_l - half)
+
+    _rand = rng.random
+    for _ in range(num_colors * 6):
+        bi = 1 + int(_rand() * (num_colors - 1)) if num_colors > 1 else 0
+        if bi == 0:
+            continue
+        prev_i = bi - 1
+        if _rand() < 0.5:
+            if lens[prev_i] <= min_path_len:
+                continue
+            if max_path_len is not None and lens[bi] >= max_path_len:
+                continue
+            new_cut = cuts[bi] - 1
+            seg_end = cuts[bi] + lens[bi]
+            if seg_end <= max_end[new_cut]:
+                cuts[bi] = new_cut
+                lens[prev_i] -= 1
+                lens[bi] += 1
+        else:
+            if lens[bi] <= min_path_len:
+                continue
+            if max_path_len is not None and lens[prev_i] >= max_path_len:
+                continue
+            prev_start = cuts[bi] - lens[prev_i]
+            new_cut = cuts[bi] + 1
+            if new_cut <= max_end[prev_start]:
+                cuts[bi] = new_cut
+                lens[prev_i] += 1
+                lens[bi] -= 1
+
+    segs: list[list[int]] = []
+    cur_pos = 0
+    for seg_len in lens:
+        segs.append(path[cur_pos : cur_pos + seg_len])
+        cur_pos += seg_len
+    return segs
+
+
+def generate_partition_links_chain(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    rounds: int | None = None,
+) -> tuple[
+    tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None,
+    list[WallEdge],
+    int,
+    bool,
+]:
+    """Constructively generate a full-board links-chain partition (num_colors - 1 links)."""
+    if not fill_all or num_colors < 2:
+        return None, [], 0, False
+    total_cells = rows * cols
+    if num_colors * min_path_len > total_cells:
+        return None, [], 0, False
+    if max_path_len is not None and num_colors * max_path_len < total_cells:
+        return None, [], 0, False
+
+    p = _canonical_hamiltonian_path(rows, cols)
+    if p is None:
+        return None, [], 0, False
+    nbrs = build_grid_neighbors(rows, cols, None, None)
+    _rand = rng.random
+    n_rounds = rounds if rounds is not None else min(100, max(40, total_cells))
+    best_segs: list[list[int]] | None = None
+    work_steps = 0
+
+    for _ in range(n_rounds):
+        cand = p[:]
+        pos = [0] * total_cells
+        for idx, u in enumerate(cand):
+            pos[u] = idx
+        for _ in range(max(4, min(16, total_cells // 4))):
+            work_steps += 1
+            if _rand() < 0.5:
+                u = cand[-1]
+                ns = nbrs[u]
+                v = ns[int(_rand() * len(ns))]
+                iv = pos[v]
+                if iv < total_cells - 2:
+                    lo, hi = iv + 1, total_cells - 1
+                    while lo < hi:
+                        a, b = cand[lo], cand[hi]
+                        cand[lo], cand[hi] = b, a
+                        pos[a], pos[b] = hi, lo
+                        lo += 1
+                        hi -= 1
+            else:
+                u = cand[0]
+                ns = nbrs[u]
+                v = ns[int(_rand() * len(ns))]
+                iv = pos[v]
+                if iv > 1:
+                    lo, hi = 0, iv - 1
+                    while lo < hi:
+                        a, b = cand[lo], cand[hi]
+                        cand[lo], cand[hi] = b, a
+                        pos[a], pos[b] = hi, lo
+                        lo += 1
+                        hi -= 1
+        segs = _cut_path_into_segments(
+            cand, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+        )
+        if segs is not None:
+            p = cand
+            best_segs = segs
+
+    if best_segs is None:
+        best_segs = _cut_path_into_segments(
+            p, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+        )
+    if best_segs is None:
+        return None, [], work_steps, False
+
+    grid_2d = [[-1] * cols for _ in range(rows)]
+    endpoints: dict[int, tuple[Coord, Coord]] = {}
+    links: list[WallEdge] = []
+    for c, seg in enumerate(best_segs):
+        for cell in seg:
+            r, col = divmod(cell, cols)
+            grid_2d[r][col] = c
+        endpoints[c] = (divmod(seg[0], cols), divmod(seg[-1], cols))
+        if c + 1 < num_colors:
+            u, v = seg[-1], best_segs[c + 1][0]
+            links.append((u, v) if u < v else (v, u))
+    links.sort()
+    return (grid_2d, endpoints), links, work_steps, False
+
+
+def generate_partition_links_single_line(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    rounds: int | None = None,
+) -> tuple[
+    tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None,
+    list[WallEdge],
+    list[WallEdge],
+    int,
+    bool,
+]:
+    """Generate a single-line links-chain with walls enclosing the two outer endpoints."""
+    part, links, work_steps, capped = generate_partition_links_chain(
+        rows, cols, num_colors, fill_all, forbid_self_touch, min_path_len, max_path_len, rng, rounds
+    )
+    if part is None:
+        return None, [], [], work_steps, capped
+    grid_2d, endpoints = part
+    link_set = {e for e in links}
+    # Determine which endpoint cells are NOT linked (the 2 outer start/end cells).
+    linked_cells: set[int] = set()
+    for u, v in link_set:
+        linked_cells.add(u)
+        linked_cells.add(v)
+    outer: list[int] = []
+    for (r1, c1), (r2, c2) in endpoints.values():
+        for rr, cc in ((r1, c1), (r2, c2)):
+            idx = rr * cols + cc
+            if idx not in linked_cells:
+                outer.append(idx)
+    nbrs = build_grid_neighbors(rows, cols, None, None)
+    walls: set[WallEdge] = set()
+    for ep in outer:
+        er, ec = divmod(ep, cols)
+        ecolor = grid_2d[er][ec]
+        # Wall off every adjacent cell except the path's own neighbor (leaving 1 exit).
+        for ni in nbrs[ep]:
+            nr, nc = divmod(ni, cols)
+            if grid_2d[nr][nc] != ecolor:
+                walls.add((ep, ni) if ep < ni else (ni, ep))
+    return part, sorted(walls), links, work_steps, False
+
+
+def generate_partition_links_multi_loop(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    rounds: int | None = None,
+) -> tuple[
+    tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None,
+    list[WallEdge],
+    int,
+    bool,
+]:
+    """Generate two disjoint closed-cycle links loops tiling the board."""
+    if not fill_all or num_colors < 4 or rows < 4 or cols < 4:
+        return None, [], 0, False
+    # Try splitting horizontally or vertically into two even-area sub-rectangles.
+    splits: list[tuple[bool, int]] = []
+    for r_cut in range(2, rows - 1):
+        if (r_cut * cols) % 2 == 0 and ((rows - r_cut) * cols) % 2 == 0:
+            splits.append((False, r_cut))
+    for c_cut in range(2, cols - 1):
+        if (rows * c_cut) % 2 == 0 and (rows * (cols - c_cut)) % 2 == 0:
+            splits.append((True, c_cut))
+    if not splits:
+        return None, [], 0, False
+    rng.shuffle(splits)
+    for is_vert, cut in splits:
+        if is_vert:
+            r1, c1, r2, c2 = rows, cut, rows, cols - cut
+            off2 = (0, cut)
+        else:
+            r1, c1, r2, c2 = cut, cols, rows - cut, cols
+            off2 = (cut, 0)
+        area1, area2 = r1 * c1, r2 * c2
+        k1 = max(2, min(num_colors - 2, round(num_colors * area1 / (area1 + area2))))
+        k2 = num_colors - k1
+        if k1 * min_path_len > area1 or k2 * min_path_len > area2:
+            continue
+        p1, l1, w1, _ = generate_partition_links_loop(
+            r1, c1, k1, True, forbid_self_touch, min_path_len, max_path_len, rng, rounds
+        )
+        if p1 is None:
+            continue
+        p2, l2, w2, _ = generate_partition_links_loop(
+            r2, c2, k2, True, forbid_self_touch, min_path_len, max_path_len, rng, rounds
+        )
+        if p2 is None:
+            continue
+        grid_2d = [[-1] * cols for _ in range(rows)]
+        endpoints: dict[int, tuple[Coord, Coord]] = {}
+        links: list[WallEdge] = []
+        g1, ep1 = p1
+        g2, ep2 = p2
+        for r in range(r1):
+            for c in range(c1):
+                grid_2d[r][c] = g1[r][c]
+        for c, (a, b) in ep1.items():
+            endpoints[c] = (a, b)
+        for u, v in l1:
+            ur, uc = divmod(u, c1)
+            vr, vc = divmod(v, c1)
+            uu, vv = ur * cols + uc, vr * cols + vc
+            links.append((uu, vv) if uu < vv else (vv, uu))
+        dr, dc = off2
+        for r in range(r2):
+            for c in range(c2):
+                grid_2d[r + dr][c + dc] = g2[r][c] + k1
+        for c, ((ar, ac), (br, bc)) in ep2.items():
+            endpoints[c + k1] = ((ar + dr, ac + dc), (br + dr, bc + dc))
+        for u, v in l2:
+            ur, uc = divmod(u, c2)
+            vr, vc = divmod(v, c2)
+            uu, vv = (ur + dr) * cols + (uc + dc), (vr + dr) * cols + (vc + dc)
+            links.append((uu, vv) if uu < vv else (vv, uu))
+        links.sort()
+        return (grid_2d, endpoints), links, w1 + w2, False
+    return None, [], 0, False
+
+
 def _roll_partition_worker(
     roll: int,
     roll_seed: int,
@@ -1173,6 +1535,47 @@ def _roll_partition_worker(
         )
         if part is not None:
             links_preset = links_loop
+    elif lm == "chain" and fill_all and link_count is None and wall_mode == "none" and warp_mode == "none":
+        part, links_chain, gen_nodes, gen_capped = generate_partition_links_chain(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+        )
+        if part is not None:
+            links_preset = links_chain
+    elif lm == "single_line" and fill_all and link_count is None and warp_mode == "none":
+        part, sl_walls, sl_links, gen_nodes, gen_capped = generate_partition_links_single_line(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+        )
+        if part is not None:
+            walls = sl_walls
+            wall_set = set(walls) if walls else None
+            links_preset = sl_links
+    elif lm == "multi_loop" and fill_all and link_count is None and wall_mode == "none" and warp_mode == "none":
+        part, ml_links, gen_nodes, gen_capped = generate_partition_links_multi_loop(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+        )
+        if part is not None:
+            links_preset = ml_links
 
     # On larger boards (or unwalled boards), run fast rem=0 scramble first
     # (with warp-aware neighbors) and place walls post-hoc between distinct colors.

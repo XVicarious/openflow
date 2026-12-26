@@ -26,7 +26,9 @@ def test_cli_exposes_all_config_keys() -> None:
     src = (ROOT / "flow_generator.py").read_text(encoding="utf-8")
     cfg_keys = {m.group(2) for m in re.finditer(r'cfg(?:\.get\(\s*|\[)(["\'])([^"\']+)\1', src)}
     for cfg_name in ("config.json", "jons-config.json"):
-        cfg_keys |= set(json.loads((ROOT / cfg_name).read_text(encoding="utf-8")).keys())
+        cfg_path = ROOT / cfg_name
+        if cfg_path.exists():
+            cfg_keys |= set(json.loads(cfg_path.read_text(encoding="utf-8")).keys())
 
     parser = fg.build_parser()
     dests = {a.dest for a in parser._actions} - {"help", "config", "check", "reseed_cache"}
@@ -34,7 +36,7 @@ def test_cli_exposes_all_config_keys() -> None:
 
 
 def test_cli_overrides_preserve_and_clear_values() -> None:
-    base_cfg = json.loads((ROOT / "jons-config.json").read_text(encoding="utf-8"))
+    base_cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
     parser = fg.build_parser()
 
     # Omitted flags preserve config verbatim
@@ -658,6 +660,71 @@ def test_pack_audit_levels_d4_and_color_orbits() -> None:
     assert res["link_levels"] == 1 and res["link_avg"] == 1.0
     assert res["unique_sol"] == 1 and res["multi_sol"] == 1
     assert len(res["kept"]) == 1
+
+
+def test_constructive_links_chain_single_line_and_multi_loop() -> None:
+    import random
+
+    # Chain works on both odd (5x5) and even (6x6, 8x8) boards.
+    for rows, cols, num_colors, seed in [(5, 5, 4, 1), (6, 6, 5, 2), (8, 8, 7, 3)]:
+        part, links, _, capped = fg.generate_partition_links_chain(
+            rows, cols, num_colors, True, True, 3, None, random.Random(seed)
+        )
+        assert part is not None and not capped
+        sol, eps = part
+        assert len(links) == num_colors - 1
+        puz = fg.endpoints_to_grid(rows, cols, eps)
+        ok, err = fg.verify_solution_paths(sol, puz, rows, cols, True, True, links=links)
+        assert ok, err
+
+    # Single-line wraps the 2 outer endpoints in walls and leaves the chain solvable.
+    part, walls, links, _, capped = fg.generate_partition_links_single_line(
+        6, 6, 5, True, True, 3, None, random.Random(42)
+    )
+    assert part is not None and not capped
+    assert len(links) == 4 and len(walls) >= 2
+    sol, eps = part
+    puz = fg.endpoints_to_grid(6, 6, eps)
+    ok, err = fg.verify_solution_paths(sol, puz, 6, 6, True, True, walls=walls, links=links)
+    assert ok, err
+
+    # Multi-loop produces 2 disjoint closed cycles over all colors (len(links) == num_colors).
+    part, links, _, capped = fg.generate_partition_links_multi_loop(
+        6, 6, 6, True, True, 3, None, random.Random(7)
+    )
+    assert part is not None and not capped
+    sol, eps = part
+    assert len(links) == 6
+    puz = fg.endpoints_to_grid(6, 6, eps)
+    ok, err = fg.verify_solution_paths(sol, puz, 6, 6, True, True, links=links)
+    assert ok, err
+    # Verify exactly 2 connected components in the color-link graph.
+    ep_to_c = {}
+    for c, ((r1, c1), (r2, c2)) in eps.items():
+        ep_to_c[r1 * 6 + c1] = c
+        ep_to_c[r2 * 6 + c2] = c
+    adj: dict[int, list[int]] = {c: [] for c in range(6)}
+    for u, v in links:
+        cu, cv = ep_to_c[u], ep_to_c[v]
+        adj[cu].append(cv)
+        adj[cv].append(cu)
+    assert all(len(vs) == 2 for vs in adj.values())
+    seen: set[int] = set()
+    comps = 0
+    for c in range(6):
+        if c in seen:
+            continue
+        comps += 1
+        stack = [c]
+        seen.add(c)
+        while stack:
+            cur = stack.pop()
+            for nxt in adj[cur]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+    assert comps == 2
+
 
 
 

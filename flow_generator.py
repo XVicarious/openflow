@@ -39,7 +39,10 @@ from openflow.generators import (
     _verify_flat_partition,
     compute_scaled_budgets,
     generate_partition,
+    generate_partition_links_chain,
     generate_partition_links_loop,
+    generate_partition_links_multi_loop,
+    generate_partition_links_single_line,
     generate_partition_rem0_scramble,
     generate_partition_rewire,
     generate_walls_for_solution,
@@ -116,7 +119,10 @@ __all__ = [
     "extract_links",
     "format_grid",
     "generate_partition",
+    "generate_partition_links_chain",
     "generate_partition_links_loop",
+    "generate_partition_links_multi_loop",
+    "generate_partition_links_single_line",
     "generate_partition_rem0_scramble",
     "generate_partition_rewire",
     "generate_walls",
@@ -996,7 +1002,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     board_group.add_argument(
         "--link-mode",
-        choices=("none", "pairs", "chain", "loop"),
+        choices=("none", "pairs", "chain", "loop", "multi_loop", "single_line"),
         type=str.lower,
         default=_UNSET,
         help="Override linked color-handoff mode: 'none', 'pairs', 'chain', or 'loop' (link_mode).",
@@ -1240,7 +1246,7 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
         raise ValueError("warp_mode must be one of: none, horizontal, vertical, torus, edges")
     if merged.get("warp_count") is not None and int(merged["warp_count"]) < 0:
         raise ValueError("warp_count must be >= 0 or null")
-    if str(merged.get("link_mode", "none")).lower() not in ("none", "pairs", "chain", "loop"):
+    if str(merged.get("link_mode", "none")).lower() not in ("none", "pairs", "chain", "loop", "multi_loop", "single_line"):
         raise ValueError("link_mode must be one of: none, pairs, chain, loop")
     if merged.get("link_count") is not None and int(merged["link_count"]) < 0:
         raise ValueError("link_count must be >= 0 or null")
