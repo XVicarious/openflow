@@ -1,4 +1,4 @@
-"""Unit tests for flow_generator, audit, and pack_levels."""
+"""Unit tests for flow_generator and openflow."""
 
 from __future__ import annotations
 
@@ -7,9 +7,8 @@ import random
 import re
 from pathlib import Path
 
-import audit
 import flow_generator as fg
-import pack_levels
+from openflow import pack as pack_levels
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -179,7 +178,7 @@ def test_d4_invariance_and_pack_roundtrip() -> None:
         for col in zip(*grid[::-1], strict=True)
     ]
     assert fg.canonical_board_key(grid, 3, 3) == fg.canonical_board_key(rot_swap, 3, 3)
-    assert audit.canon_d4_color(grid, 3, 3) == audit.canon_d4_color(rot_swap, 3, 3)
+    assert pack_levels._canon_d4_color(grid, 3, 3) == pack_levels._canon_d4_color(rot_swap, 3, 3)
 
     # Round-trip FLPK encode/decode
     eps = {0: ((0, 0), (2, 0)), 1: ((0, 2), (2, 2))}
@@ -637,6 +636,23 @@ def test_parse_generation_config_defaults_and_clamping() -> None:
     assert pc["max_total_rolls"] == 0
     assert pc["max_seconds"] == 0.0
     assert pc["rkey"] == "6x6_c5_fill1_nst1_wcourtyard_wrtorus_lkloop"
+
+
+def test_pack_audit_levels_d4_and_color_orbits() -> None:
+    p1 = [[0, -1, 1], [-1, -1, -1], [0, -1, 1]]
+    p2 = [[1, -1, 0], [-1, -1, -1], [1, -1, 0]]  # color-relabeled + mirrored
+    res = pack_levels.audit_levels(
+        [
+            {"rows": 3, "cols": 3, "puzzle": p1},
+            {"rows": 3, "cols": 3, "puzzle": p2},
+        ]
+    )
+    assert res["total"] == 2
+    assert res["unique_exact"] == 2
+    assert res["unique_color"] == 1
+    assert res["unique_d4"] == 1
+    assert len(res["kept"]) == 1
+
 
 
 

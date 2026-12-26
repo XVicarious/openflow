@@ -29,7 +29,10 @@ import gzip
 import json
 import struct
 import sys
+from collections import defaultdict
 from pathlib import Path
+
+from openflow.geometry import _transform_coord
 
 MAGIC = b"FLPK"
 VERSION = 1
@@ -376,14 +379,88 @@ def write_manifest(packs_dir: Path, output_path: Path | None = None) -> tuple[di
     return manifest, out_p
 
 
+def _relabel_first_seen(grid: list[list[int]]) -> tuple[tuple[int, ...], ...]:
+    remap: dict[int, int] = {}
+    nxt = 0
+    rows_out: list[tuple[int, ...]] = []
+    for row in grid:
+        out_row: list[int] = []
+        for v in row:
+            if v < 0:
+                out_row.append(-1)
+            else:
+                if v not in remap:
+                    remap[v] = nxt
+                    nxt += 1
+                out_row.append(remap[v])
+        rows_out.append(tuple(out_row))
+    return tuple(rows_out)
+
+
+def _canon_d4_color(grid: list[list[int]], rows: int, cols: int) -> tuple[tuple[int, ...], ...]:
+    transforms = range(8) if rows == cols else (0, 2, 4, 5)
+    best: tuple[tuple[int, ...], ...] | None = None
+    for t in transforms:
+        mapped = [[0] * cols for _ in range(rows)]
+        for r in range(rows):
+            for c in range(cols):
+                sr, sc = _transform_coord(r, c, rows, cols, t)
+                mapped[r][c] = grid[sr][sc]
+        cand = _relabel_first_seen(mapped)
+        if best is None or cand < best:
+            best = cand
+    assert best is not None
+    return best
+
+
+def audit_levels(levels: list[dict], size: str | None = None) -> dict:
+    """Audit levels for exact, color-relabeled, and D4+color-orbit duplicates."""
+    if size:
+        r_s, c_s = map(int, size.lower().split("x"))
+        levels = [x for x in levels if int(x["rows"]) == r_s and int(x["cols"]) == c_s]
+
+    exact_seen: set = set()
+    color_seen: set = set()
+    d4_seen: set = set()
+    by_dim: dict[str, int] = defaultdict(int)
+    kept: list[dict] = []
+
+    for lvl in levels:
+        rows, cols = int(lvl["rows"]), int(lvl["cols"])
+        by_dim[f"{rows}x{cols}"] += 1
+        puzzle = lvl["puzzle"]
+
+        k_exact = (rows, cols, tuple(tuple(r) for r in puzzle))
+        k_color = (rows, cols, _relabel_first_seen(puzzle))
+        k_d4 = (rows, cols, _canon_d4_color(puzzle, rows, cols))
+
+        exact_seen.add(k_exact)
+        color_seen.add(k_color)
+        if k_d4 not in d4_seen:
+            d4_seen.add(k_d4)
+            kept.append(lvl)
+
+    return {
+        "total": len(levels),
+        "by_size": dict(by_dim),
+        "unique_exact": len(exact_seen),
+        "unique_color": len(color_seen),
+        "unique_d4": len(d4_seen),
+        "kept": kept,
+    }
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Convert Flow levels JSON/JSONL(.gz) to binary .flp(.gz)")
+    parser = argparse.ArgumentParser(description="Pack, inspect, audit, and manifest Flow levels (.json/.jsonl/.flp/.gz)")
     parser.add_argument("input", help="Input .json, .jsonl, .json.gz, .jsonl.gz, .flp(.gz), or packs dir with --manifest")
     parser.add_argument("output", nargs="?", help="Output .flp or .flp.gz file")
     parser.add_argument("--title", default=None, help="Pack title stored in header")
     parser.add_argument("--gzip", action="store_true", help="Force gzip compression even if output lacks .gz")
     parser.add_argument("--inspect", action="store_true", help="Decode and print summary of an existing .flp(.gz) file")
     parser.add_argument("--manifest", action="store_true", help="Generate packs/manifest.json for all .flp(.gz) files in input directory")
+    parser.add_argument("--audit", action="store_true", help="Audit levels for exact, color-relabeled, and D4+color-orbit duplicates")
+    parser.add_argument("--size", default=None, help="Optional size filter like 5x5 for --audit")
+    parser.add_argument("--write-canon-jsonl", default=None, help="Optional path to write D4+color-deduped JSONL when using --audit")
     args = parser.parse_args()
 
     in_path = Path(args.input)
@@ -391,6 +468,22 @@ def main() -> None:
         out_p = Path(args.output) if args.output else None
         manifest, written = write_manifest(in_path, out_p)
         print(f"Wrote manifest with {len(manifest['packs'])} pack(s) -> {written}")
+        return
+    if args.audit:
+        levels = load_levels(in_path)
+        res = audit_levels(levels, size=args.size)
+        print(f"Total audited: {res['total']} | By size: {res['by_size']}")
+        print(f"Unique exact puzzles:        {res['unique_exact']}")
+        print(f"Unique color-relabeled:      {res['unique_color']}")
+        print(f"Unique D4 + color orbits:    {res['unique_d4']}")
+        if args.write_canon_jsonl:
+            out_p = Path(args.write_canon_jsonl)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            with out_p.open("w", encoding="utf-8") as f:
+                for item in res["kept"]:
+                    f.write(json.dumps(item, separators=(",", ":")))
+                    f.write("\n")
+            print(f"Wrote {len(res['kept'])} canonical levels -> {out_p}")
         return
     if args.inspect:
         if _is_gzip(in_path):

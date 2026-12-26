@@ -4,12 +4,9 @@ Tools for generating, auditing, migrating, packing, viewing, and playing Flow Fr
 
 ## Files
 
-- `flow_generator.py` — Parallel level generator and solver with SQLite caching, D4 + color-orbit deduplication, optional `python-sat` CEGAR solver, walls (Courtyard), warps (horizontal/vertical/torus/edges), and links (pairs/chain/constructive loop). Every config key can be overridden via CLI flags.
-- `audit.py` — Checks a levels file (`.json` / `.jsonl` / `.gz`) for exact, color-relabeled, and D4 + color-orbit duplicates.
-- `migrate.py` — Verifies paths, backfills `metrics`, and optionally deduplicates a legacy `levels.json` file (creates a byte-identical `.bak` backup).
-- `pack_levels.py` — Converts JSON/JSONL(.gz) levels into compact binary `FLPK` v1 (`.flp` / `.flp.gz`) packs, inspects packs, and atomically writes `packs/manifest.json`.
+- `flow_generator.py` — CLI and compatibility wrapper around `openflow/` (parallel generator, solver, SQLite cache, D4 + color-orbit dedupe, optional `python-sat` CEGAR solver, walls, warps, links).
+- `openflow/` — Pure-stdlib core package (`geometry.py`, `solvers.py`, `generators.py`, `cache.py`, `pack.py` — includes pack, inspect, audit, and manifest CLI via `flow-pack`).
 - `packs/` — 31 pre-generated `.flp.gz` packs (150 unique SAT-verified levels each) spanning Standard, Courtyard (walls), Warps (H & Torus), and Links Loop, indexed in `packs/manifest.json`.
-- `profile.sh` — Runs `cProfile` on `flow_generator.generate_partition`.
 - `flow_viewer.html` — Browser-based level viewer and validator (supports drag-and-drop).
 - `flow_player.html` — Playable browser client with docked desktop sidebars / mobile modals, pack category & level filters, solved checkmarks, perfect-solve (`★`) and min-line link badges, keyboard shortcuts (`P`, `L`, `←`/`→`, `Esc`), and Web Audio plop sound effects with mute toggle.
 - `config.json` / `jons-config.json` — Generator configuration files.
@@ -42,13 +39,7 @@ Use `--no-<flag>` for booleans (e.g., `--no-use-cache`, `--no-fill-all`, `--no-d
 
 ```bash
 uv run flow-gen --check levels.jsonl.gz
-uv run flow-audit levels.jsonl.gz --size 5x5
-```
-
-### Migrate legacy `levels.json`
-
-```bash
-uv run flow-migrate levels.json --dedupe orbit --drop-invalid
+uv run flow-pack --audit levels.jsonl.gz --size 5x5
 ```
 
 ### Pack to binary `.flp.gz` / inspect / build manifest
@@ -73,10 +64,4 @@ Local preview:
 uv run flow-pack --manifest packs/
 python3 -m http.server 8000
 # open http://localhost:8000/flow_player.html
-```
-
-### Profile partition generation
-
-```bash
-bash profile.sh
 ```

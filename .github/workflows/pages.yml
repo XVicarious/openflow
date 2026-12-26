@@ -40,7 +40,7 @@ jobs:
           cp flow_player.html _site/index.html
           if [ -d packs ]; then
             cp -r packs _site/packs
-            python pack_levels.py --manifest _site/packs
+            python -m openflow.pack --manifest _site/packs
           fi
 
       - uses: actions/upload-pages-artifact@v3
