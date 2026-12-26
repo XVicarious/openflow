@@ -422,6 +422,21 @@
       "bytes": 11642
     },
     {
+      "id": "warps-torus-16x16",
+      "title": "Warps Torus 16x16",
+      "file": "warps-torus-16x16.flp.gz",
+      "levels": 40,
+      "sizes": [
+        "16x16"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 5224
+    },
+    {
       "id": "warps-torus-5x5",
       "title": "Warps Torus 5x5",
       "file": "warps-torus-5x5.flp.gz",
