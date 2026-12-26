@@ -41,9 +41,11 @@ FLAG_FORBID_SELF_TOUCH = 1 << 1
 FLAG_HAS_WALLS = 1 << 2
 FLAG_HAS_WARPS = 1 << 3
 FLAG_HAS_LINKS = 1 << 4
+FLAG_HAS_BRIDGES = 1 << 5
 EMPTY_BYTE = 0x7F
 ENDPOINT_BIT = 0x80
 HEADER_STRUCT = struct.Struct("<4sBBIHI")
+BRIDGE_STRUCT = struct.Struct("<HBB")
 
 
 def _encode_edge_list(rows: int, cols: int, raw_edges: object) -> bytes:
@@ -204,6 +206,7 @@ def encode_pack(
     has_walls = any(bool(lvl.get("walls")) for lvl in levels)
     has_warps = any(bool(lvl.get("warps")) for lvl in levels)
     has_links = any(bool(lvl.get("links")) for lvl in levels)
+    has_bridges = any(bool(lvl.get("bridges")) for lvl in levels)
     flags = 0
     if fill_all:
         flags |= FLAG_FILL_ALL
@@ -215,6 +218,8 @@ def encode_pack(
         flags |= FLAG_HAS_WARPS
     if has_links:
         flags |= FLAG_HAS_LINKS
+    if has_bridges:
+        flags |= FLAG_HAS_BRIDGES
 
     title_bytes = title.encode("utf-8")
     if len(title_bytes) > 65535:
@@ -264,6 +269,18 @@ def encode_pack(
             out.extend(_encode_edge_list(rows, cols, lvl.get("warps")))
         if has_links:
             out.extend(_encode_edge_list(rows, cols, lvl.get("links")))
+        if has_bridges:
+            raw_b = lvl.get("bridges") or []
+            b_colors = lvl.get("bridge_colors") or {}
+            out.extend(struct.pack("<H", len(raw_b)))
+            for item in raw_b:
+                if isinstance(item, (list, tuple)) and len(item) == 2:
+                    br, bc = int(item[0]), int(item[1])
+                else:
+                    br, bc = divmod(int(item), cols)
+                cell_idx = br * cols + bc
+                pair = b_colors.get(f"{br},{bc}") or [sol[br][bc], sol[br][bc]]
+                out.extend(BRIDGE_STRUCT.pack(cell_idx, int(pair[0]) & 0x7F, int(pair[1]) & 0x7F))
 
     return bytes(out)
 
@@ -283,6 +300,7 @@ def decode_pack(data: bytes) -> dict:
     has_walls = bool(flags & FLAG_HAS_WALLS)
     has_warps = bool(flags & FLAG_HAS_WARPS)
     has_links = bool(flags & FLAG_HAS_LINKS)
+    has_bridges = bool(flags & FLAG_HAS_BRIDGES)
     levels = []
     for _ in range(count):
         if pos + 3 > len(data):
@@ -294,7 +312,7 @@ def decode_pack(data: bytes) -> dict:
             raise ValueError("Truncated level grid data")
         cells = data[pos : pos + n_cells]
         pos += n_cells
-        if not has_walls and not has_warps and not has_links:
+        if not has_walls and not has_warps and not has_links and not has_bridges:
             levels.append((rows, cols, num_colors, cells))
             continue
         wall_bytes = b""
@@ -310,6 +328,20 @@ def decode_pack(data: bytes) -> dict:
         links_list: list[list[list[int]]] = []
         if has_links:
             links_list, pos = decode_edge_list(rows, cols, data, pos)
+        bridges_list: list[tuple[int, int, int]] = []
+        if has_bridges:
+            if pos + 2 > len(data):
+                raise ValueError("Truncated level bridge count")
+            (b_count,) = struct.unpack_from("<H", data, pos)
+            pos += 2
+            if pos + b_count * BRIDGE_STRUCT.size > len(data):
+                raise ValueError("Truncated level bridge entries")
+            for _ in range(b_count):
+                cell_idx, hc, vc = BRIDGE_STRUCT.unpack_from(data, pos)
+                pos += BRIDGE_STRUCT.size
+                bridges_list.append((cell_idx, hc, vc))
+            levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list, links_list, bridges_list))
+        elif has_links:
             levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list, links_list))
         elif has_warps:
             levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list))
@@ -326,6 +358,7 @@ def decode_pack(data: bytes) -> dict:
         "has_walls": has_walls,
         "has_warps": has_warps,
         "has_links": has_links,
+        "has_bridges": has_bridges,
         "title": title,
         "levels": levels,
     }
@@ -362,6 +395,7 @@ def build_manifest(packs_dir: Path) -> dict:
                 "has_walls": decoded.get("has_walls", False),
                 "has_warps": decoded.get("has_warps", False),
                 "has_links": decoded.get("has_links", False),
+                "has_bridges": decoded.get("has_bridges", False),
                 "bytes": pf.stat().st_size,
             }
         )
@@ -450,6 +484,9 @@ def _load_levels_for_audit(path: Path) -> list[dict]:
                 lvl["warps"] = rec[5]
             if pack.get("has_links") and len(rec) > 6 and rec[6]:
                 lvl["links"] = rec[6]
+            if pack.get("has_bridges") and len(rec) > 7 and rec[7]:
+                lvl["bridges"] = [[idx // cols, idx % cols] for idx, _, _ in rec[7]]
+                lvl["bridge_colors"] = {f"{idx // cols},{idx % cols}": [hc, vc] for idx, hc, vc in rec[7]}
             out.append(lvl)
         return out
     return load_levels(path)
@@ -473,9 +510,11 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
     wall_lvls = 0
     warp_lvls = 0
     link_lvls = 0
+    bridge_lvls = 0
     wall_total = 0
     warp_total = 0
     link_total = 0
+    bridge_total = 0
     unique_sol_cnt = 0
     multi_sol_cnt = 0
     empty_total = 0
@@ -510,6 +549,7 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
         walls = lvl.get("walls") or []
         warps = lvl.get("warps") or []
         links = lvl.get("links") or []
+        bridges = lvl.get("bridges") or []
         if walls:
             wall_lvls += 1
             wall_total += len(walls)
@@ -519,6 +559,9 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
         if links:
             link_lvls += 1
             link_total += len(links)
+        if bridges:
+            bridge_lvls += 1
+            bridge_total += len(bridges)
 
         sols = lvl.get("solutions")
         if isinstance(sols, list) and sols:
@@ -557,6 +600,8 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
         "warp_avg": (warp_total / warp_lvls) if warp_lvls else 0.0,
         "link_levels": link_lvls,
         "link_avg": (link_total / link_lvls) if link_lvls else 0.0,
+        "bridge_levels": bridge_lvls,
+        "bridge_avg": (bridge_total / bridge_lvls) if bridge_lvls else 0.0,
         "sol_present": sol_seen_cnt,
         "unique_sol": unique_sol_cnt,
         "multi_sol": multi_sol_cnt,
@@ -603,6 +648,8 @@ def main() -> None:
             feats.append(f"warps={res['warp_levels']} (avg {res['warp_avg']:.1f})")
         if res["link_levels"]:
             feats.append(f"links={res['link_levels']} (avg {res['link_avg']:.1f})")
+        if res["bridge_levels"]:
+            feats.append(f"bridges={res['bridge_levels']} (avg {res['bridge_avg']:.1f})")
         if feats:
             print(f"Features:                    {' | '.join(feats)}")
         if res["sol_present"]:
@@ -638,7 +685,7 @@ def main() -> None:
             key = f"{r}x{c}"
             dims[key] = dims.get(key, 0) + 1
         print(f"Title: {pack['title']}")
-        print(f"Version: {pack['version']} | fill_all={pack['fill_all']} | forbid_self_touch={pack['forbid_self_touch']} | has_walls={pack.get('has_walls', False)} | has_warps={pack.get('has_warps', False)} | has_links={pack.get('has_links', False)}")
+        print(f"Version: {pack['version']} | fill_all={pack['fill_all']} | forbid_self_touch={pack['forbid_self_touch']} | has_walls={pack.get('has_walls', False)} | has_warps={pack.get('has_warps', False)} | has_links={pack.get('has_links', False)} | has_bridges={pack.get('has_bridges', False)}")
         print(f"Levels: {len(pack['levels'])} | Sizes: {dims} | Raw bytes: {len(raw):,}")
         return
 

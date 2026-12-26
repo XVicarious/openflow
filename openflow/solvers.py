@@ -5,6 +5,7 @@ from __future__ import annotations
 from openflow.geometry import (
     Coord,
     build_grid_neighbors,
+    normalize_bridges,
     normalize_walls,
     normalize_warps,
 )
@@ -435,6 +436,271 @@ def solve_puzzle_sat(
             if sig not in seen_grids:
                 seen_grids.add(sig)
                 solutions.append([flat_grid[r * cols : (r + 1) * cols] for r in range(rows)])
+
+            if not block_clause:
+                break
+            sat.add_clause(block_clause)
+    finally:
+        sat.delete()
+
+    return solutions, conflicts, hit_limit
+
+
+def solve_bridge_puzzle_sat(
+    rows: int,
+    cols: int,
+    endpoints: dict[int, tuple[Coord, Coord]],
+    bridges: list[int],
+    fill_all: bool = True,
+    forbid_self_touch: bool = True,
+    max_solutions: int = 2,
+    max_nodes: int = 150000,
+) -> tuple[list[tuple[list[list[int]], dict[str, list[int]]]], int, bool]:
+    """Solve a Flow puzzle with perpendicular bridge crossings using python-sat CEGAR.
+
+    Each bridge cell is expanded into two independent virtual nodes (horizontal layer
+    and vertical layer), enforcing straight-through crossings with zero special cases.
+    """
+    if not sat_available():
+        raise RuntimeError("solve_bridge_puzzle_sat requires python-sat. Install with: uv sync --extra sat")
+    bridge_set = set(normalize_bridges(rows, cols, bridges))
+    if not bridge_set:
+        sols, nodes, capped = solve_puzzle_sat(
+            rows, cols, endpoints, fill_all, forbid_self_touch, max_solutions, max_nodes
+        )
+        return [(s, {}) for s in sols], nodes, capped
+
+    from pysat.solvers import Solver
+
+    orig_colors = sorted(endpoints.keys())
+    num_colors = len(orig_colors)
+    if num_colors == 0:
+        return [], 0, False
+    total = rows * cols
+
+    # Build expanded node table.
+    h_node: dict[int, int] = {}
+    v_node: dict[int, int] = {}
+    node_ids: list[int] = []
+    node_to_cell: dict[int, int] = {}
+    for i in range(total):
+        if i in bridge_set:
+            hid = len(node_ids)
+            node_ids.append(hid)
+            node_to_cell[hid] = i
+            h_node[i] = hid
+            vid = len(node_ids)
+            node_ids.append(vid)
+            node_to_cell[vid] = i
+            v_node[i] = vid
+        else:
+            nid = len(node_ids)
+            node_ids.append(nid)
+            node_to_cell[nid] = i
+    cell_to_node = {i: node_ids[0] for i in range(total)}  # overwritten below
+    for nid, ci in node_to_cell.items():
+        if ci not in bridge_set:
+            cell_to_node[ci] = nid
+    n_nodes = len(node_ids)
+
+    ep_node_color: dict[int, int] = {}
+    for ci, orig_c in enumerate(orig_colors):
+        (r1, c1), (r2, c2) = endpoints[orig_c]
+        i1, i2 = r1 * cols + c1, r2 * cols + c2
+        if i1 in bridge_set or i2 in bridge_set:
+            return [], 0, False
+        ep_node_color[cell_to_node[i1]] = ci
+        ep_node_color[cell_to_node[i2]] = ci
+
+    next_var = 1
+
+    def new_var() -> int:
+        nonlocal next_var
+        v = next_var
+        next_var += 1
+        return v
+
+    x = [[new_var() for _ in range(num_colors)] for _ in range(n_nodes)]
+    edge_var: dict[tuple[int, int], int] = {}
+    inc: list[list[int]] = [[] for _ in range(n_nodes)]
+
+    def add_edge(u: int, v: int) -> None:
+        e = (u, v) if u < v else (v, u)
+        if e in edge_var:
+            return
+        ev = new_var()
+        edge_var[e] = ev
+        inc[u].append(ev)
+        inc[v].append(ev)
+
+    for r in range(rows):
+        for c in range(cols):
+            u = r * cols + c
+            if c + 1 < cols:
+                v = u + 1
+                un = h_node[u] if u in bridge_set else cell_to_node[u]
+                vn = h_node[v] if v in bridge_set else cell_to_node[v]
+                add_edge(un, vn)
+            if r + 1 < rows:
+                v = u + cols
+                un = v_node[u] if u in bridge_set else cell_to_node[u]
+                vn = v_node[v] if v in bridge_set else cell_to_node[v]
+                add_edge(un, vn)
+
+    occ = None if fill_all else [new_var() for _ in range(n_nodes)]
+    clauses: list[list[int]] = []
+
+    # 1. Color assignment per expanded node.
+    for i in range(n_nodes):
+        xi = x[i]
+        fixed_c = ep_node_color.get(i)
+        if fixed_c is not None:
+            for c in range(num_colors):
+                clauses.append([xi[c] if c == fixed_c else -xi[c]])
+            if occ is not None:
+                clauses.append([occ[i]])
+        else:
+            for c1 in range(num_colors):
+                v1 = xi[c1]
+                for c2 in range(c1 + 1, num_colors):
+                    clauses.append([-v1, -xi[c2]])
+            if fill_all:
+                clauses.append(list(xi))
+            else:
+                assert occ is not None
+                oi = occ[i]
+                for c in range(num_colors):
+                    clauses.append([-xi[c], oi])
+                clauses.append([-oi, *xi])
+
+    # 2. Prevent a single color from occupying both layers of the same bridge.
+    for b in bridge_set:
+        xh = x[h_node[b]]
+        xv = x[v_node[b]]
+        for c in range(num_colors):
+            clauses.append([-xh[c], -xv[c]])
+
+    # 3. Degree constraints.
+    for i in range(n_nodes):
+        ev_list = inc[i]
+        if i in ep_node_color:
+            clauses.extend(_at_least_k_clauses(ev_list, 1))
+            clauses.extend(_at_most_k_clauses(ev_list, 1))
+        elif fill_all:
+            clauses.extend(_at_least_k_clauses(ev_list, 2))
+            clauses.extend(_at_most_k_clauses(ev_list, 2))
+        else:
+            assert occ is not None
+            oi = occ[i]
+            for ev in ev_list:
+                clauses.append([-ev, oi])
+            for cl in _at_least_k_clauses(ev_list, 2):
+                clauses.append([-oi, *cl])
+            for cl in _at_most_k_clauses(ev_list, 2):
+                clauses.append([-oi, *cl])
+
+    # 4. Edge <-> same-color linking + forbid_self_touch.
+    for (u, v), ev in edge_var.items():
+        xu = x[u]
+        xv = x[v]
+        for c in range(num_colors):
+            clauses.append([-ev, -xu[c], xv[c]])
+            clauses.append([-ev, xu[c], -xv[c]])
+            if forbid_self_touch:
+                clauses.append([ev, -xu[c], -xv[c]])
+
+    solutions: list[tuple[list[list[int]], dict[str, list[int]]]] = []
+    seen_sigs: set[tuple[int, ...]] = set()
+    conflicts = 0
+    hit_limit = False
+
+    sat = Solver(name="cadical195", bootstrap_with=clauses)
+    try:
+        while len(solutions) < max_solutions:
+            if max_nodes > 0:
+                sat.conf_budget(max(1000, max_nodes - conflicts))
+                res = sat.solve_limited()
+            else:
+                res = sat.solve()
+            stats = sat.accum_stats()
+            conflicts = int(stats.get("conflicts", conflicts))
+            if res is None:
+                hit_limit = True
+                break
+            if not res:
+                break
+            model = sat.get_model()
+            if not model:
+                break
+            truth = [False] * next_var
+            for lit in model:
+                if lit > 0 and lit < next_var:
+                    truth[lit] = True
+
+            # Lazy cycle elimination on active edges.
+            adj: list[list[tuple[int, int]]] = [[] for _ in range(n_nodes)]
+            for (u, v), ev in edge_var.items():
+                if truth[ev]:
+                    adj[u].append((v, ev))
+                    adj[v].append((u, ev))
+
+            visited = [False] * n_nodes
+            found_cycle = False
+            for start in range(n_nodes):
+                if visited[start] or not adj[start] or start in ep_node_color:
+                    continue
+                comp_edges: list[int] = []
+                comp_has_ep = False
+                stack = [start]
+                visited[start] = True
+                while stack:
+                    cur = stack.pop()
+                    if cur in ep_node_color:
+                        comp_has_ep = True
+                    for nxt, ev in adj[cur]:
+                        comp_edges.append(ev)
+                        if not visited[nxt]:
+                            visited[nxt] = True
+                            stack.append(nxt)
+                if not comp_has_ep and comp_edges:
+                    sat.add_clause([-ev for ev in set(comp_edges)])
+                    found_cycle = True
+            if found_cycle:
+                continue
+
+            # Extract 2D grid + bridge_colors dict + blocking clause.
+            node_assign = [-1] * n_nodes
+            block_clause: list[int] = []
+            for i in range(n_nodes):
+                xi = x[i]
+                assigned = -1
+                for c in range(num_colors):
+                    if truth[xi[c]]:
+                        assigned = c
+                        break
+                if assigned != -1:
+                    node_assign[i] = orig_colors[assigned]
+                if i not in ep_node_color:
+                    if assigned == -1:
+                        block_clause.extend(xi)
+                    else:
+                        block_clause.append(-xi[assigned])
+
+            sig = tuple(node_assign)
+            if sig not in seen_sigs:
+                seen_sigs.add(sig)
+                sol_2d = [[-1] * cols for _ in range(rows)]
+                b_colors: dict[str, list[int]] = {}
+                for ci in range(total):
+                    r, c = divmod(ci, cols)
+                    if ci in bridge_set:
+                        hc = node_assign[h_node[ci]]
+                        vc = node_assign[v_node[ci]]
+                        sol_2d[r][c] = hc
+                        b_colors[f"{r},{c}"] = [hc, vc]
+                    else:
+                        sol_2d[r][c] = node_assign[cell_to_node[ci]]
+                solutions.append((sol_2d, b_colors))
 
             if not block_clause:
                 break

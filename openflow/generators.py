@@ -1491,6 +1491,207 @@ def generate_partition_links_multi_loop(
     return None, [], 0, False
 
 
+def generate_partition_bridges(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    num_bridges: int | None,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    rng: random.Random,
+    scramble_steps: int | None = None,
+) -> tuple[
+    dict[int, tuple[Coord, Coord]] | None,
+    list[int],
+    tuple[list[list[int]], dict[str, list[int]]] | None,
+]:
+    """Constructively generate a full-board partition with perpendicular bridge crossings.
+
+    Places non-overlapping 5-cell '+' crossings on the expanded two-layer graph
+    (each bridge cell split into horizontal and vertical virtual nodes), then fills
+    the remaining cells via randomized endpoint-steal rewiring.
+    """
+    if not fill_all or rows < 5 or cols < 5 or num_colors < 3:
+        return None, [], None
+    target_bridges = num_bridges if (num_bridges is not None and num_bridges > 0) else 1
+    if num_colors <= 2 * target_bridges:
+        return None, [], None
+
+    total = rows * cols
+    all_inner = [(r, c) for r in range(1, rows - 1) for c in range(1, cols - 1)]
+    _rand = rng.random
+    max_iters = scramble_steps if scramble_steps is not None else total * 450
+
+    for _attempt in range(12):
+        rng.shuffle(all_inner)
+        chosen: list[tuple[int, int]] = []
+        used_cross: set[tuple[int, int]] = set()
+        for r, c in all_inner:
+            if len(chosen) >= target_bridges:
+                break
+            cross = {(r, c), (r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)}
+            if cross & used_cross:
+                continue
+            chosen.append((r, c))
+            used_cross |= cross
+        if len(chosen) < target_bridges:
+            return None, [], None
+
+        bridges = sorted(r * cols + c for r, c in chosen)
+        b_set = set(bridges)
+
+        # Build expanded node graph: regular cell -> 1 node, bridge -> (h_node, v_node).
+        h_node: dict[int, int] = {}
+        v_node: dict[int, int] = {}
+        cell_node: dict[int, int] = {}
+        n_nodes = 0
+        for i in range(total):
+            if i in b_set:
+                h_node[i] = n_nodes
+                n_nodes += 1
+                v_node[i] = n_nodes
+                n_nodes += 1
+            else:
+                cell_node[i] = n_nodes
+                n_nodes += 1
+
+        nbrs: list[list[int]] = [[] for _ in range(n_nodes)]
+        for r in range(rows):
+            for c in range(cols):
+                u = r * cols + c
+                if c + 1 < cols:
+                    v = u + 1
+                    un = h_node[u] if u in b_set else cell_node[u]
+                    vn = h_node[v] if v in b_set else cell_node[v]
+                    nbrs[un].append(vn)
+                    nbrs[vn].append(un)
+                if r + 1 < rows:
+                    v = u + cols
+                    un = v_node[u] if u in b_set else cell_node[u]
+                    vn = v_node[v] if v in b_set else cell_node[v]
+                    nbrs[un].append(vn)
+                    nbrs[vn].append(un)
+
+        bridge_nodes = set(h_node.values()) | set(v_node.values())
+        node_partner: dict[int, int] = {}
+        for bi in b_set:
+            node_partner[h_node[bi]] = v_node[bi]
+            node_partner[v_node[bi]] = h_node[bi]
+
+        paths: list[deque[int]] = []
+        grid = [-1] * n_nodes
+        for br, bc in chosen:
+            bi = br * cols + bc
+            ch = len(paths)
+            p_h = [cell_node[bi - 1], h_node[bi], cell_node[bi + 1]]
+            paths.append(deque(p_h))
+            for u in p_h:
+                grid[u] = ch
+            cv = len(paths)
+            p_v = [cell_node[bi - cols], v_node[bi], cell_node[bi + cols]]
+            paths.append(deque(p_v))
+            for u in p_v:
+                grid[u] = cv
+
+        rem_nodes = [i for i in range(n_nodes) if grid[i] == -1]
+        rem_k = num_colors - len(paths)
+        if rem_k <= 0 or len(rem_nodes) < rem_k * 3:
+            return None, [], None
+        for s in rng.sample(rem_nodes, rem_k):
+            ci = len(paths)
+            paths.append(deque([s]))
+            grid[s] = ci
+        un_set = {i for i in rem_nodes if grid[i] == -1}
+
+        for _ in range(max_iters):
+            if not un_set:
+                break
+            ci = int(_rand() * num_colors)
+            p = paths[ci]
+            at_head = _rand() < 0.5
+            e = p[-1] if at_head else p[0]
+            if e in bridge_nodes:
+                continue
+            ns = nbrs[e]
+            absorbed = False
+            start_i = int(_rand() * len(ns))
+            for off in range(len(ns)):
+                ni = ns[(start_i + off) % len(ns)]
+                if ni in un_set and ni not in bridge_nodes:
+                    if forbid_self_touch:
+                        if ni in node_partner and grid[node_partner[ni]] == ci:
+                            continue
+                        if any(grid[nn] == ci and nn != e for nn in nbrs[ni]):
+                            continue
+                    grid[ni] = ci
+                    if at_head:
+                        p.append(ni)
+                    else:
+                        p.appendleft(ni)
+                    un_set.remove(ni)
+                    absorbed = True
+                    break
+            if absorbed:
+                continue
+            for off in range(len(ns)):
+                ni = ns[(start_i + off) % len(ns)]
+                if ni in bridge_nodes:
+                    continue
+                o = grid[ni]
+                if o < 0 or o == ci or len(paths[o]) <= 3:
+                    continue
+                op = paths[o]
+                if ni == op[-1]:
+                    oh = True
+                elif ni == op[0]:
+                    oh = False
+                else:
+                    continue
+                if (op[-2] if oh else op[1]) in bridge_nodes:
+                    continue
+                if forbid_self_touch:
+                    if ni in node_partner and grid[node_partner[ni]] == ci:
+                        continue
+                    if any(grid[nn] == ci and nn != e for nn in nbrs[ni]):
+                        continue
+                if oh:
+                    op.pop()
+                else:
+                    op.popleft()
+                grid[ni] = ci
+                if at_head:
+                    p.append(ni)
+                else:
+                    p.appendleft(ni)
+                break
+
+        if un_set or any(len(p) < 3 for p in paths):
+            continue
+
+        node_to_cell: dict[int, int] = {nid: ci for ci, nid in cell_node.items()}
+        for bi in b_set:
+            node_to_cell[h_node[bi]] = bi
+            node_to_cell[v_node[bi]] = bi
+        endpoints: dict[int, tuple[Coord, Coord]] = {
+            c: (divmod(node_to_cell[p[0]], cols), divmod(node_to_cell[p[-1]], cols))
+            for c, p in enumerate(paths)
+        }
+        sol_2d = [[-1] * cols for _ in range(rows)]
+        bridge_colors: dict[str, list[int]] = {}
+        for i in range(total):
+            r, c = divmod(i, cols)
+            if i in b_set:
+                hc = grid[h_node[i]]
+                vc = grid[v_node[i]]
+                sol_2d[r][c] = hc
+                bridge_colors[f"{r},{c}"] = [hc, vc]
+            else:
+                sol_2d[r][c] = grid[cell_node[i]]
+        return endpoints, bridges, (sol_2d, bridge_colors)
+
+    return None, [], None
+
+
 def _roll_partition_worker(
     roll: int,
     roll_seed: int,

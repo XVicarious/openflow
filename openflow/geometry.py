@@ -903,3 +903,144 @@ def endpoints_to_grid(
         grid[s[0]][s[1]] = c
         grid[e[0]][e[1]] = c
     return grid
+
+
+def normalize_bridges(rows: int, cols: int, raw_bridges: object | None) -> list[int]:
+    """Normalize bridge cells to sorted unique flat indices strictly inside the grid."""
+    if not raw_bridges:
+        return []
+    out: set[int] = set()
+    for item in raw_bridges:  # type: ignore[union-attr]
+        if isinstance(item, (list, tuple)) and len(item) == 2:
+            r, c = int(item[0]), int(item[1])
+        else:
+            r, c = divmod(int(item), cols)
+        if 0 < r < rows - 1 and 0 < c < cols - 1:
+            out.add(r * cols + c)
+    return sorted(out)
+
+
+def bridges_to_json(bridges: list[int], cols: int) -> list[list[int]]:
+    """Convert flat bridge cell indices to JSON [[r, c], ...] coordinates."""
+    return [[b // cols, b % cols] for b in sorted(set(bridges))]
+
+
+def verify_bridge_solution(
+    sol: list[list[int]],
+    bridge_colors: dict[str, list[int]],
+    endpoints: dict[int, tuple[Coord, Coord]],
+    rows: int,
+    cols: int,
+    bridges: list[int],
+    fill_all: bool = True,
+    forbid_self_touch: bool = True,
+) -> tuple[bool, str]:
+    """Verify a Flow solution with perpendicular bridge crossings."""
+    bridge_set = set(bridges)
+    if not bridge_set:
+        puz = endpoints_to_grid(rows, cols, endpoints)
+        return verify_solution_paths(sol, puz, rows, cols, fill_all, forbid_self_touch)
+
+    # Check every bridge cell has valid perpendicular colors (h_color, v_color).
+    b_map: dict[int, tuple[int, int]] = {}
+    for b in bridge_set:
+        br, bc = divmod(b, cols)
+        key = f"{br},{bc}"
+        pair = bridge_colors.get(key)
+        if not pair or len(pair) != 2:
+            return False, f"Missing bridge_colors for ({br},{bc})"
+        hc, vc = int(pair[0]), int(pair[1])
+        if hc < 0 or vc < 0:
+            return False, f"Negative bridge color at ({br},{bc})"
+        if hc == vc:
+            return False, f"Bridge ({br},{bc}) has same color on both layers"
+        b_map[b] = (hc, vc)
+
+    # Build expanded graph nodes: regular cell i -> node i, bridge b -> h_node(b), v_node(b).
+    total = rows * cols
+    h_node: dict[int, int] = {}
+    v_node: dict[int, int] = {}
+    node_color: dict[int, int] = {}
+    node_coord: dict[int, Coord] = {}
+    nxt_id = total
+    for r in range(rows):
+        for c in range(cols):
+            idx = r * cols + c
+            if idx in bridge_set:
+                hc, vc = b_map[idx]
+                hid = nxt_id
+                vid = nxt_id + 1
+                nxt_id += 2
+                h_node[idx] = hid
+                v_node[idx] = vid
+                node_color[hid] = hc
+                node_color[vid] = vc
+                node_coord[hid] = (r, c)
+                node_coord[vid] = (r, c)
+            else:
+                col = sol[r][c]
+                if fill_all and col < 0:
+                    return False, f"Empty cell at ({r},{c})"
+                if col >= 0:
+                    node_color[idx] = col
+                    node_coord[idx] = (r, c)
+
+    # Build adjacency on expanded nodes.
+    adj: dict[int, list[int]] = {u: [] for u in node_color}
+
+    def add_edge(u: int, v: int) -> None:
+        if u in adj and v in adj:
+            adj[u].append(v)
+            adj[v].append(u)
+
+    for r in range(rows):
+        for c in range(cols):
+            u = r * cols + c
+            if c + 1 < cols:
+                v = u + 1
+                un = h_node.get(u, u)
+                vn = h_node.get(v, v)
+                add_edge(un, vn)
+            if r + 1 < rows:
+                v = u + cols
+                un = v_node.get(u, u)
+                vn = v_node.get(v, v)
+                add_edge(un, vn)
+
+    # Verify each color forms a single simple path connecting its endpoints.
+    color_nodes: dict[int, list[int]] = {}
+    for u, col in node_color.items():
+        color_nodes.setdefault(col, []).append(u)
+
+    for c, (s, e) in endpoints.items():
+        s_idx = s[0] * cols + s[1]
+        e_idx = e[0] * cols + e[1]
+        if s_idx in bridge_set or e_idx in bridge_set:
+            return False, f"Endpoint for color {c} lies on a bridge"
+        if node_color.get(s_idx) != c or node_color.get(e_idx) != c:
+            return False, f"Endpoint color mismatch for color {c}"
+        nodes_c = color_nodes.get(c, [])
+        seen: set[int] = set()
+        prev = -1
+        curr = s_idx
+        while True:
+            seen.add(curr)
+            same_nbrs = [ni for ni in adj[curr] if node_color.get(ni) == c]
+            if forbid_self_touch:
+                allowed = 1 if curr in (s_idx, e_idx) else 2
+                if len(same_nbrs) != allowed:
+                    return False, f"Color {c} has degree {len(same_nbrs)} (expected {allowed}) at {node_coord[curr]}"
+            nxt_cands = [ni for ni in same_nbrs if ni != prev]
+            if curr == e_idx:
+                if nxt_cands:
+                    return False, f"Color {c} continues past goal endpoint"
+                break
+            if len(nxt_cands) != 1:
+                return False, f"Color {c} path broken or branched at {node_coord[curr]}"
+            prev, curr = curr, nxt_cands[0]
+            if curr in seen:
+                return False, f"Color {c} contains a cycle"
+        if len(seen) != len(nodes_c):
+            return False, f"Color {c} has disconnected cells"
+
+    return True, "ok"

@@ -726,6 +726,58 @@ def test_constructive_links_chain_single_line_and_multi_loop() -> None:
     assert comps == 2
 
 
+def test_bridges_generator_solver_verifier_and_pack_roundtrip() -> None:
+    import random
+
+    for rows, cols, num_colors, num_bridges, seed in [
+        (6, 6, 5, 1, 101),
+        (6, 6, 6, 1, 202),
+        (8, 8, 6, 1, 303),
+        (8, 8, 7, 2, 404),
+    ]:
+        eps, bridges, sol_pair = fg.generate_partition_bridges(
+            rows, cols, num_colors, num_bridges, True, True, random.Random(seed)
+        )
+        assert eps is not None and sol_pair is not None
+        sol, b_colors = sol_pair
+        assert len(bridges) >= 1
+        ok, err = fg.verify_bridge_solution(sol, b_colors, eps, rows, cols, bridges, True, True)
+        assert ok, err
+
+        if fg.sat_available():
+            sols, _, capped = fg.solve_bridge_puzzle_sat(rows, cols, eps, bridges, True, True, 2, 100000)
+            assert not capped and len(sols) >= 1
+            s0, bc0 = sols[0]
+            ok2, err2 = fg.verify_bridge_solution(s0, bc0, eps, rows, cols, bridges, True, True)
+            assert ok2, err2
+
+    # FLPK encode/decode/audit roundtrip for FLAG_HAS_BRIDGES
+    eps, bridges, sol_pair = fg.generate_partition_bridges(6, 6, 5, 1, True, True, random.Random(55))
+    assert eps is not None and sol_pair is not None
+    sol, b_colors = sol_pair
+    puz = fg.endpoints_to_grid(6, 6, eps)
+    lvl = {
+        "rows": 6,
+        "cols": 6,
+        "num_colors": 5,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": puz,
+        "solutions": [sol],
+        "bridges": fg.bridges_to_json(bridges, 6),
+        "bridge_colors": b_colors,
+    }
+    raw = pack_levels.encode_pack([lvl], title="Bridges 6x6", fill_all=True, forbid_self_touch=True)
+    dec = pack_levels.decode_pack(raw)
+    assert dec["has_bridges"] is True
+    rec = dec["levels"][0]
+    assert len(rec) == 8
+    assert len(rec[7]) == len(bridges)
+    audit_res = pack_levels.audit_levels([lvl])
+    assert audit_res["bridge_levels"] == 1 and audit_res["bridge_avg"] == float(len(bridges))
+
+
+
 
 
 
