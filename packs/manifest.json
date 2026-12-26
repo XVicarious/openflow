@@ -107,6 +107,51 @@
       "bytes": 5884
     },
     {
+      "id": "links-loop-10x10",
+      "title": "Links Loop 10x10",
+      "file": "links-loop-10x10.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "10x10"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "bytes": 7503
+    },
+    {
+      "id": "links-loop-12x12",
+      "title": "Links Loop 12x12",
+      "file": "links-loop-12x12.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "12x12"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "bytes": 8486
+    },
+    {
+      "id": "links-loop-16x16",
+      "title": "Links Loop 16x16",
+      "file": "links-loop-16x16.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "16x16"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "bytes": 11419
+    },
+    {
       "id": "links-loop-6x6",
       "title": "Links Loop 6x6",
       "file": "links-loop-6x6.flp.gz",
@@ -119,7 +164,22 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": true,
-      "bytes": 3760
+      "bytes": 3532
+    },
+    {
+      "id": "links-loop-8x8",
+      "title": "Links Loop 8x8",
+      "file": "links-loop-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "bytes": 5418
     },
     {
       "id": "standard-10x10",
@@ -275,7 +335,7 @@
       "id": "warps-h-16x16",
       "title": "Warps H 16x16",
       "file": "warps-h-16x16.flp.gz",
-      "levels": 82,
+      "levels": 150,
       "sizes": [
         "16x16"
       ],
@@ -284,7 +344,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
-      "bytes": 9949
+      "bytes": 18010
     },
     {
       "id": "warps-h-5x5",
@@ -350,7 +410,7 @@
       "id": "warps-torus-12x12",
       "title": "Warps Torus 12x12",
       "file": "warps-torus-12x12.flp.gz",
-      "levels": 91,
+      "levels": 150,
       "sizes": [
         "12x12"
       ],
@@ -359,7 +419,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
-      "bytes": 7368
+      "bytes": 11642
     },
     {
       "id": "warps-torus-5x5",
