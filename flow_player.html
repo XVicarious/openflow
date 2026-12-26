@@ -1,0 +1,1101 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Flow Player</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #09090b; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+    #boardSvg {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen flex flex-col overflow-x-hidden selection:bg-indigo-500/30">
+
+  <!-- Drag & Drop Overlay -->
+  <div id="dropOverlay" class="fixed inset-0 z-50 hidden bg-zinc-950/90 backdrop-blur-sm border-2 border-dashed border-indigo-500 m-3 rounded-2xl flex items-center justify-center pointer-events-none">
+    <div class="text-center space-y-2">
+      <p class="text-lg font-semibold text-zinc-100">Drop <span class="font-mono text-indigo-400">.flp</span> or <span class="font-mono text-indigo-400">.flp.gz</span> pack</p>
+      <p class="text-xs text-zinc-400">Binary Flow Level Pack (FLPK v1)</p>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="shrink-0 bg-zinc-900/90 border-b border-zinc-800 px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shrink-0 shadow-lg shadow-indigo-500/20">
+        <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h4v4H4V6zm12 0h4v4h-4V6zM4 14h4v4H4v-4zm12 0h4v4h-4v-4zM8 8h8M6 10v4m12-4v4m-8 2h4" />
+        </svg>
+      </div>
+      <div class="min-w-0">
+        <h1 id="packTitle" class="text-sm font-semibold tracking-tight text-zinc-100 truncate">Sample Pack</h1>
+        <p id="packMeta" class="text-[11px] font-mono text-zinc-400 truncate">3 levels · fill_all</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5">
+      <input type="file" id="packInput" accept=".flp,.gz,application/octet-stream,application/gzip" class="hidden" />
+      <button id="btnOpenPacks" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer">
+        Packs
+      </button>
+      <button id="btnToggleLevels" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">
+        Levels
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Player -->
+  <main class="flex-1 flex flex-col items-center justify-center px-3 py-4 sm:py-6 gap-4 max-w-2xl w-full mx-auto">
+
+    <!-- Status Bar -->
+    <div class="w-full flex items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono">
+      <div class="flex items-center gap-2">
+        <button id="btnPrev" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">←</button>
+        <span id="levelLabel" class="font-semibold text-zinc-100">1 / 3</span>
+        <button id="btnNext" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer">→</button>
+      </div>
+      <div class="flex items-center gap-3 text-zinc-300">
+        <span>Flows <strong id="statFlows" class="text-white">0/0</strong></span>
+        <span>Pipe <strong id="statPipe" class="text-white">0%</strong></span>
+        <span>Moves <strong id="statMoves" class="text-white">0</strong></span>
+      </div>
+    </div>
+
+    <!-- Game Board -->
+    <div class="w-full max-w-[460px] aspect-square relative flex items-center justify-center">
+      <svg id="boardSvg" class="w-full h-full rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl" viewBox="0 0 100 100"></svg>
+
+      <!-- Solved Overlay -->
+      <div id="solvedBanner" class="hidden absolute inset-0 rounded-2xl bg-zinc-950/75 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div class="bg-zinc-900 border border-emerald-500/40 rounded-2xl p-5 text-center space-y-3 shadow-2xl max-w-xs w-full">
+          <div class="text-2xl font-bold text-emerald-400">Solved!</div>
+          <p id="solvedDetail" class="text-xs font-mono text-zinc-300">Completed in 4 moves</p>
+          <div class="flex items-center justify-center gap-2 pt-1">
+            <button id="btnReplay" class="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Replay</button>
+            <button id="btnNextSolved" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Next Level</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Action Controls -->
+    <div class="w-full max-w-[460px] grid grid-cols-4 gap-2">
+      <button id="btnUndo" class="px-2 py-2 text-xs font-medium rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition cursor-pointer">Undo</button>
+      <button id="btnReset" class="px-2 py-2 text-xs font-medium rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition cursor-pointer">Reset</button>
+      <button id="btnHint" class="px-2 py-2 text-xs font-medium rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 transition cursor-pointer">Hint</button>
+      <button id="btnPeek" class="px-2 py-2 text-xs font-medium rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Peek</button>
+    </div>
+
+    <p class="text-[11px] text-zinc-500 text-center">
+      Drag from any dot to connect matching pairs. Crossed pipes trim automatically.
+    </p>
+  </main>
+
+  <!-- Level Picker Modal -->
+  <div id="levelsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-semibold text-zinc-100">Select Level</h2>
+          <p id="levelsProgress" class="text-[11px] font-mono text-zinc-400">0 / 0 solved</p>
+        </div>
+        <button id="btnCloseLevels" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+      </div>
+      <div id="levelsGrid" class="p-3 overflow-y-auto grid grid-cols-5 gap-2"></div>
+    </div>
+  </div>
+
+  <!-- Pack Picker Modal -->
+  <div id="packsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-semibold text-zinc-100">Level Packs</h2>
+          <p id="packsSubtitle" class="text-[11px] font-mono text-zinc-400">Select a pack or load a local file</p>
+        </div>
+        <button id="btnClosePacks" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+      </div>
+      <div id="packsList" class="p-3 overflow-y-auto space-y-2"></div>
+      <div class="px-3 py-2.5 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-between gap-2">
+        <button id="btnLoadLocalPack" class="w-full px-3 py-2 text-xs font-medium rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 transition cursor-pointer">
+          Load Local File (.flp / .flp.gz)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden px-3.5 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 shadow-2xl"></div>
+
+  <script>
+    const PALETTE = [
+      '#3b82f6', '#f97316', '#22c55e', '#eab308',
+      '#ec4899', '#06b6d4', '#ef4444', '#a855f7',
+      '#14b8a6', '#f59e0b', '#84cc16', '#6366f1',
+      '#f43f5e', '#38bdf8', '#d946ef', '#e2e8f0',
+    ];
+    const FLAG_FILL_ALL = 1 << 0;
+    const FLAG_FORBID_SELF_TOUCH = 1 << 1;
+    const FLAG_HAS_WALLS = 1 << 2;
+    const FLAG_HAS_WARPS = 1 << 3;
+    const FLAG_HAS_LINKS = 1 << 4;
+    const EMPTY_BYTE = 0x7F;
+    const ENDPOINT_BIT = 0x80;
+    const STORAGE_PREFIX = 'flow_player_progress_v1::';
+    const LAST_PACK_KEY = 'flow_player_last_pack_v1';
+    const MANIFEST_URL = './packs/manifest.json';
+
+    const SAMPLE_PACK = {
+      title: 'Sample Pack',
+      fillAll: true,
+      forbidSelfTouch: true,
+      levels: [
+        {
+          rows: 5, cols: 5, numColors: 4,
+          sol: [
+            0,1,1,1,2,
+            0,1,3,1,2,
+            0,1,3,1,2,
+            0,3,3,1,2,
+            0,3,2,2,2,
+          ],
+          endpoints: { 0: [0, 20], 1: [1, 18], 2: [4, 24], 3: [7, 21] },
+        },
+        {
+          rows: 5, cols: 5, numColors: 4,
+          sol: [
+            0,0,0,0,1,
+            2,2,2,0,1,
+            2,3,0,0,1,
+            2,3,1,1,1,
+            2,3,1,3,3,
+          ],
+          endpoints: { 0: [0, 12], 1: [4, 22], 2: [5, 20], 3: [16, 24] },
+        },
+        {
+          rows: 5, cols: 5, numColors: 4,
+          sol: [
+            1,1,0,1,1,
+            1,2,0,0,1,
+            3,2,2,0,0,
+            3,3,2,3,0,
+            1,3,3,3,3,
+          ],
+          endpoints: { 0: [2, 19], 1: [3, 20], 2: [6, 17], 3: [10, 24] },
+        },
+      ],
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    let pack = null;
+    let currentPackId = null;
+    let manifestPacks = [];
+    let levelIdx = 0;
+    let paths = {};         // colorId -> array of flat cell indices
+    let history = [];       // undo stack of deep-cloned paths
+    let moves = 0;
+    let lastColor = -1;
+    let draggingColor = -1;
+    let isPeeking = false;
+    let solved = false;
+    let progress = {};      // levelIdx -> { solved: true, moves: number }
+
+    let toastTimer = null;
+    function showToast(msg, isError = false) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.className = `fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded-xl border text-xs font-medium shadow-2xl ${
+        isError ? 'bg-rose-950 border-rose-500/50 text-rose-100' : 'bg-zinc-800 border-zinc-700 text-zinc-100'
+      }`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function colorHex(c) {
+      return PALETTE[c % PALETTE.length] || '#94a3b8';
+    }
+
+    function progressKey() {
+      return `${STORAGE_PREFIX}${pack.title}::${pack.levels.length}`;
+    }
+
+    function loadProgress() {
+      try {
+        const raw = localStorage.getItem(progressKey());
+        progress = raw ? JSON.parse(raw) : {};
+      } catch {
+        progress = {};
+      }
+    }
+
+    function saveProgress() {
+      try {
+        localStorage.setItem(progressKey(), JSON.stringify(progress));
+      } catch {}
+    }
+
+    async function decompressGzip(buf) {
+      if (typeof DecompressionStream === 'undefined') {
+        throw new Error('Browser lacks DecompressionStream for .gz packs');
+      }
+      const ds = new DecompressionStream('gzip');
+      const stream = new Blob([buf]).stream().pipeThrough(ds);
+      return await new Response(stream).arrayBuffer();
+    }
+
+    function wallKey(a, b) {
+      return a < b ? `${a}-${b}` : `${b}-${a}`;
+    }
+
+    function isWallBetween(lvl, a, b) {
+      return Boolean(lvl.walls && lvl.walls.has(wallKey(a, b)));
+    }
+
+    function isWarpBetween(lvl, a, b) {
+      return Boolean(lvl.warps && lvl.warps.has(wallKey(a, b)));
+    }
+
+    function decodeFlpk(arrayBuffer) {
+      const bytes = new Uint8Array(arrayBuffer);
+      const view = new DataView(arrayBuffer);
+      if (bytes.length < 16) throw new Error('File too short for FLPK header');
+      const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+      if (magic !== 'FLPK') throw new Error(`Invalid magic "${magic}" (expected FLPK)`);
+      const version = bytes[4];
+      if (version !== 1) throw new Error(`Unsupported FLPK version ${version}`);
+      const flags = bytes[5];
+      const hasWalls = Boolean(flags & FLAG_HAS_WALLS);
+      const hasWarps = Boolean(flags & FLAG_HAS_WARPS);
+      const hasLinks = Boolean(flags & FLAG_HAS_LINKS);
+      const count = view.getUint32(6, true);
+      const titleLen = view.getUint16(10, true);
+      let pos = 16;
+      if (pos + titleLen > bytes.length) throw new Error('Truncated pack title');
+      const title = new TextDecoder('utf-8').decode(bytes.subarray(pos, pos + titleLen)) || 'Untitled Pack';
+      pos += titleLen;
+
+      const levels = [];
+      for (let i = 0; i < count; i++) {
+        if (pos + 3 > bytes.length) throw new Error(`Truncated level ${i + 1} header`);
+        const rows = bytes[pos];
+        const cols = bytes[pos + 1];
+        const numColors = bytes[pos + 2];
+        pos += 3;
+        const n = rows * cols;
+        if (pos + n > bytes.length) throw new Error(`Truncated level ${i + 1} grid`);
+
+        const sol = new Array(n);
+        const endpoints = {};
+        for (let idx = 0; idx < n; idx++) {
+          const b = bytes[pos + idx];
+          if (b === EMPTY_BYTE) {
+            sol[idx] = -1;
+          } else {
+            const c = b & 0x7F;
+            sol[idx] = c;
+            if (b & ENDPOINT_BIT) {
+              if (!endpoints[c]) endpoints[c] = [];
+              endpoints[c].push(idx);
+            }
+          }
+        }
+        pos += n;
+
+        const walls = new Set();
+        const wallPairs = [];
+        if (hasWalls) {
+          const hCount = rows * (cols - 1);
+          const nBits = hCount + (rows - 1) * cols;
+          const nWallBytes = Math.ceil(nBits / 8);
+          if (pos + nWallBytes > bytes.length) throw new Error(`Truncated level ${i + 1} walls`);
+          const mask = bytes.subarray(pos, pos + nWallBytes);
+          pos += nWallBytes;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols - 1; c++) {
+              const bit = r * (cols - 1) + c;
+              if (mask[bit >> 3] & (1 << (bit & 7))) {
+                const u = r * cols + c;
+                const v = u + 1;
+                walls.add(wallKey(u, v));
+                wallPairs.push([u, v]);
+              }
+            }
+          }
+          for (let r = 0; r < rows - 1; r++) {
+            for (let c = 0; c < cols; c++) {
+              const bit = hCount + r * cols + c;
+              if (mask[bit >> 3] & (1 << (bit & 7))) {
+                const u = r * cols + c;
+                const v = u + cols;
+                walls.add(wallKey(u, v));
+                wallPairs.push([u, v]);
+              }
+            }
+          }
+        }
+        const warps = new Set();
+        const warpPairs = [];
+        if (hasWarps) {
+          if (pos + 2 > bytes.length) throw new Error(`Truncated level ${i + 1} warp count`);
+          const wCount = view.getUint16(pos, true);
+          pos += 2;
+          if (pos + wCount * 4 > bytes.length) throw new Error(`Truncated level ${i + 1} warps`);
+          for (let wi = 0; wi < wCount; wi++) {
+            const u = view.getUint16(pos, true);
+            const v = view.getUint16(pos + 2, true);
+            pos += 4;
+            warps.add(wallKey(u, v));
+            warpPairs.push([u, v]);
+          }
+        }
+        const linkPairs = [];
+        const linkPartner = {}; // cellIdx -> { cell: otherIdx, color: otherColor }
+        if (hasLinks) {
+          if (pos + 2 > bytes.length) throw new Error(`Truncated level ${i + 1} link count`);
+          const lCount = view.getUint16(pos, true);
+          pos += 2;
+          if (pos + lCount * 4 > bytes.length) throw new Error(`Truncated level ${i + 1} links`);
+          for (let li = 0; li < lCount; li++) {
+            const u = view.getUint16(pos, true);
+            const v = view.getUint16(pos + 2, true);
+            pos += 4;
+            linkPairs.push([u, v]);
+            const cu = sol[u], cv = sol[v];
+            linkPartner[u] = { cell: v, color: cv };
+            linkPartner[v] = { cell: u, color: cu };
+          }
+        }
+        levels.push({ rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner });
+      }
+      return {
+        title,
+        fillAll: Boolean(flags & FLAG_FILL_ALL),
+        forbidSelfTouch: Boolean(flags & FLAG_FORBID_SELF_TOUCH),
+        hasWalls,
+        hasWarps,
+        hasLinks,
+        levels,
+      };
+    }
+
+    async function decodePackBuffer(buf) {
+      const b = new Uint8Array(buf);
+      // Detect gzip by magic bytes rather than filename because static hosts
+      // (e.g. GitHub Pages / CDNs) may transparently decompress .gz responses.
+      const isGz = b.length >= 2 && b[0] === 0x1F && b[1] === 0x8B;
+      const raw = isGz ? await decompressGzip(buf) : buf;
+      const decoded = decodeFlpk(raw);
+      if (!decoded.levels.length) throw new Error('Pack contains 0 levels');
+      return decoded;
+    }
+
+    async function loadPackFile(file) {
+      const buf = await file.arrayBuffer();
+      const decoded = await decodePackBuffer(buf);
+      setPack(decoded, null);
+      showToast(`Loaded "${decoded.title}" (${decoded.levels.length} levels)`);
+    }
+
+    function resolvePackUrl(filePath) {
+      if (/^(?:https?:\/\/|\/|\.\/|\.\.\/)/i.test(filePath)) return filePath;
+      return `./packs/${filePath}`;
+    }
+
+    async function loadRemotePack(url, packId = null, silent = false) {
+      const resp = await fetch(url, { cache: 'no-cache' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${url}`);
+      const buf = await resp.arrayBuffer();
+      const decoded = await decodePackBuffer(buf);
+      setPack(decoded, packId);
+      if (packId) {
+        try { localStorage.setItem(LAST_PACK_KEY, packId); } catch {}
+      }
+      if (!silent) showToast(`Loaded "${decoded.title}" (${decoded.levels.length} levels)`);
+    }
+
+    async function fetchManifest() {
+      if (location.protocol === 'file:') return [];
+      try {
+        const resp = await fetch(MANIFEST_URL, { cache: 'no-cache' });
+        if (!resp.ok) return [];
+        const data = await resp.json();
+        const raw = Array.isArray(data) ? data : (Array.isArray(data?.packs) ? data.packs : []);
+        return raw.filter((p) => p && typeof p.file === 'string');
+      } catch {
+        return [];
+      }
+    }
+
+    function formatBytes(bytes) {
+      if (!Number.isFinite(bytes) || bytes <= 0) return '';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function setPack(p, packId = null) {
+      pack = p;
+      currentPackId = packId;
+      loadProgress();
+      $('packTitle').textContent = p.title;
+      const rules = [p.fillAll ? 'fill_all' : 'partial', p.forbidSelfTouch ? 'no_self_touch' : 'touch_ok'].join(' · ');
+      $('packMeta').textContent = `${p.levels.length} levels · ${rules}`;
+      const firstUnsolved = p.levels.findIndex((_, i) => !progress[i]?.solved);
+      loadLevel(firstUnsolved >= 0 ? firstUnsolved : 0);
+    }
+
+    function clonePaths(src) {
+      const out = {};
+      for (const k of Object.keys(src)) out[k] = src[k].slice();
+      return out;
+    }
+
+    function loadLevel(idx) {
+      levelIdx = (idx + pack.levels.length) % pack.levels.length;
+      paths = {};
+      history = [];
+      moves = 0;
+      lastColor = -1;
+      draggingColor = -1;
+      isPeeking = false;
+      solved = false;
+      $('btnPeek').textContent = 'Peek';
+      $('solvedBanner').classList.add('hidden');
+      $('levelLabel').textContent = `${levelIdx + 1} / ${pack.levels.length}`;
+      renderBoard();
+      updateStats();
+    }
+
+    function currentLevel() {
+      return pack.levels[levelIdx];
+    }
+
+    function isEndpoint(lvl, cellIdx) {
+      for (const c of Object.keys(lvl.endpoints)) {
+        const pair = lvl.endpoints[c];
+        if (pair[0] === cellIdx || pair[1] === cellIdx) return Number(c);
+      }
+      return -1;
+    }
+
+    function isColorComplete(lvl, c) {
+      const p = paths[c];
+      const pair = lvl.endpoints[c];
+      if (!p || !pair || p.length < 2) return false;
+      const first = p[0], last = p[p.length - 1];
+      return (first === pair[0] && last === pair[1]) || (first === pair[1] && last === pair[0]);
+    }
+
+    function isAdjacent(cols, a, b) {
+      const r1 = Math.floor(a / cols), c1 = a % cols;
+      const r2 = Math.floor(b / cols), c2 = b % cols;
+      return Math.abs(r1 - r2) + Math.abs(c1 - c2) === 1;
+    }
+
+    function occupiesCell(c, cellIdx) {
+      const p = paths[c];
+      return p ? p.indexOf(cellIdx) : -1;
+    }
+
+    function checkSolved() {
+      const lvl = currentLevel();
+      for (let c = 0; c < lvl.numColors; c++) {
+        if (!lvl.endpoints[c]) continue;
+        if (!isColorComplete(lvl, c)) return false;
+      }
+      if (pack.fillAll) {
+        const covered = new Set();
+        for (const c of Object.keys(paths)) {
+          for (const idx of paths[c]) covered.add(idx);
+        }
+        if (covered.size !== lvl.rows * lvl.cols) return false;
+      }
+      return true;
+    }
+
+    function updateStats() {
+      const lvl = currentLevel();
+      let doneColors = 0;
+      const totalColors = Object.keys(lvl.endpoints).length;
+      const covered = new Set();
+      for (const c of Object.keys(lvl.endpoints)) {
+        if (isColorComplete(lvl, Number(c))) doneColors++;
+      }
+      for (const c of Object.keys(paths)) {
+        for (const idx of paths[c]) covered.add(idx);
+      }
+      const pct = Math.round((covered.size / (lvl.rows * lvl.cols)) * 100);
+      $('statFlows').textContent = `${doneColors}/${totalColors}`;
+      $('statPipe').textContent = `${pct}%`;
+      $('statMoves').textContent = moves;
+    }
+
+    function renderBoard() {
+      const lvl = currentLevel();
+      const svg = $('boardSvg');
+      const { rows, cols } = lvl;
+      const pad = 8;
+      const cell = 100;
+      svg.setAttribute('viewBox', `0 0 ${cols * cell + pad * 2} ${rows * cell + pad * 2}`);
+      const cx = (idx) => pad + (idx % cols) * cell + cell / 2;
+      const cy = (idx) => pad + Math.floor(idx / cols) * cell + cell / 2;
+
+      let out = '';
+
+      // Grid cells
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x = pad + c * cell + 3;
+          const y = pad + r * cell + 3;
+          out += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
+        }
+      }
+
+      if (isPeeking) {
+        // Render solution preview
+        for (let i = 0; i < rows * cols; i++) {
+          const v = lvl.sol[i];
+          if (v < 0) continue;
+          const col = colorHex(v);
+          const r = Math.floor(i / cols), c = i % cols;
+          out += `<rect x="${pad + c * cell + 3}" y="${pad + r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${col}" fill-opacity="0.16" />`;
+          if (c + 1 < cols && lvl.sol[i + 1] === v && !isWallBetween(lvl, i, i + 1)) {
+            out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+          }
+          if (r + 1 < rows && lvl.sol[i + cols] === v && !isWallBetween(lvl, i, i + cols)) {
+            out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + cols)}" y2="${cy(i + cols)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+          }
+        }
+      } else {
+        // Cell highlight tints for user paths
+        for (const cKey of Object.keys(paths)) {
+          const c = Number(cKey);
+          const col = colorHex(c);
+          for (const idx of paths[c]) {
+            const r = Math.floor(idx / cols), cc = idx % cols;
+            out += `<rect x="${pad + cc * cell + 3}" y="${pad + r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${col}" fill-opacity="0.15" />`;
+          }
+        }
+        // Pipes (break path across warp edges and draw border exit stubs)
+        for (const cKey of Object.keys(paths)) {
+          const c = Number(cKey);
+          const p = paths[c];
+          if (!p || p.length < 2) continue;
+          const col = colorHex(c);
+          let d = `M ${cx(p[0])} ${cy(p[0])}`;
+          for (let i = 1; i < p.length; i++) {
+            const prev = p[i - 1], cur = p[i];
+            if (isWarpBetween(lvl, prev, cur)) {
+              const r1 = Math.floor(prev / cols), c1 = prev % cols;
+              const r2 = Math.floor(cur / cols), c2 = cur % cols;
+              if (r1 === r2) {
+                const ex1 = c1 === 0 ? 0 : cols * cell + pad * 2;
+                const ex2 = c2 === 0 ? 0 : cols * cell + pad * 2;
+                d += ` L ${ex1} ${cy(prev)} M ${ex2} ${cy(cur)} L ${cx(cur)} ${cy(cur)}`;
+              } else if (c1 === c2) {
+                const ey1 = r1 === 0 ? 0 : rows * cell + pad * 2;
+                const ey2 = r2 === 0 ? 0 : rows * cell + pad * 2;
+                d += ` L ${cx(prev)} ${ey1} M ${cx(cur)} ${ey2} L ${cx(cur)} ${cy(cur)}`;
+              } else {
+                d += ` M ${cx(cur)} ${cy(cur)}`;
+              }
+            } else {
+              d += ` L ${cx(cur)} ${cy(cur)}`;
+            }
+          }
+          out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
+        }
+      }
+
+      // Warp portal border markers (drawn cleanly along outer edges)
+      if (lvl.warpPairs && lvl.warpPairs.length) {
+        for (const [u, v] of lvl.warpPairs) {
+          const r1 = Math.floor(u / cols), c1 = u % cols;
+          const r2 = Math.floor(v / cols), c2 = v % cols;
+          if (r1 === r2 && ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1))) {
+            const lx = pad, rx = pad + cols * cell;
+            const y1 = pad + r1 * cell + 14, y2 = pad + (r1 + 1) * cell - 14;
+            out += `<line x1="${lx}" y1="${y1}" x2="${lx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+            out += `<line x1="${rx}" y1="${y1}" x2="${rx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+          } else if (c1 === c2 && ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1))) {
+            const ty = pad, by = pad + rows * cell;
+            const x1 = pad + c1 * cell + 14, x2 = pad + (c1 + 1) * cell - 14;
+            out += `<line x1="${x1}" y1="${ty}" x2="${x2}" y2="${ty}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+            out += `<line x1="${x1}" y1="${by}" x2="${x2}" y2="${by}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+          }
+        }
+      }
+
+      // Walls (drawn over pipes and under endpoints with dark halo for contrast)
+      if (lvl.wallPairs && lvl.wallPairs.length) {
+        for (const [u, v] of lvl.wallPairs) {
+          const r1 = Math.floor(u / cols), c1 = u % cols;
+          const r2 = Math.floor(v / cols), c2 = v % cols;
+          if (r1 === r2) {
+            const wx = pad + Math.max(c1, c2) * cell;
+            const wy1 = pad + r1 * cell + 2;
+            const wy2 = pad + (r1 + 1) * cell - 2;
+            out += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
+            out += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
+          } else {
+            const wy = pad + Math.max(r1, r2) * cell;
+            const wx1 = pad + c1 * cell + 2;
+            const wx2 = pad + (c1 + 1) * cell - 2;
+            out += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
+            out += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
+          }
+        }
+      }
+
+      // Linked color-handoff connector bars (golden/white double-bar between linked endpoints)
+      if (lvl.linkPairs && lvl.linkPairs.length) {
+        for (const [u, v] of lvl.linkPairs) {
+          if (isWarpBetween(lvl, u, v)) continue;
+          const x1 = cx(u), y1 = cy(u), x2 = cx(v), y2 = cy(v);
+          out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#fbbf24" stroke-width="18" stroke-linecap="round" opacity="0.92" />`;
+          out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#09090b" stroke-width="8" stroke-linecap="round" />`;
+        }
+      }
+
+      // Endpoints on top
+      for (const cKey of Object.keys(lvl.endpoints)) {
+        const c = Number(cKey);
+        const col = colorHex(c);
+        const done = !isPeeking && isColorComplete(lvl, c);
+        for (const idx of lvl.endpoints[c]) {
+          const isLinked = Boolean(lvl.linkPartner && lvl.linkPartner[idx]);
+          out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.30}" fill="${col}" stroke="${isLinked ? '#fbbf24' : (done ? '#ffffff' : '#09090b')}" stroke-width="${isLinked ? 6 : (done ? 4 : 5)}" />`;
+          out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
+        }
+      }
+
+      svg.innerHTML = out;
+    }
+
+    function cellFromEvent(e) {
+      const svg = $('boardSvg');
+      const lvl = currentLevel();
+      const rect = svg.getBoundingClientRect();
+      const pad = 8;
+      const cell = 100;
+      const vbW = lvl.cols * cell + pad * 2;
+      const vbH = lvl.rows * cell + pad * 2;
+      const x = ((e.clientX - rect.left) / rect.width) * vbW;
+      const y = ((e.clientY - rect.top) / rect.height) * vbH;
+      const c = Math.floor((x - pad) / cell);
+      const r = Math.floor((y - pad) / cell);
+      if (r < 0 || r >= lvl.rows || c < 0 || c >= lvl.cols) return -1;
+      return r * lvl.cols + c;
+    }
+
+    function trimOtherColorsAt(colorId, cellIdx) {
+      for (const k of Object.keys(paths)) {
+        const c = Number(k);
+        if (c === colorId) continue;
+        const pos = paths[c].indexOf(cellIdx);
+        if (pos >= 0) {
+          paths[c] = paths[c].slice(0, pos);
+          if (paths[c].length === 0) delete paths[c];
+        }
+      }
+    }
+
+    function onPointerDown(e) {
+      if (solved || isPeeking) return;
+      const idx = cellFromEvent(e);
+      if (idx < 0) return;
+      const lvl = currentLevel();
+
+      let color = isEndpoint(lvl, idx);
+      let startIdx = -1;
+
+      if (color >= 0) {
+        history.push(clonePaths(paths));
+        paths[color] = [idx];
+        draggingColor = color;
+      } else {
+        for (const k of Object.keys(paths)) {
+          const c = Number(k);
+          const pos = paths[c].indexOf(idx);
+          if (pos >= 0) {
+            color = c;
+            startIdx = pos;
+            break;
+          }
+        }
+        if (color < 0) return;
+        history.push(clonePaths(paths));
+        paths[color] = paths[color].slice(0, startIdx + 1);
+        draggingColor = color;
+      }
+
+      if (draggingColor !== lastColor) {
+        moves++;
+        lastColor = draggingColor;
+      }
+
+      $('boardSvg').setPointerCapture(e.pointerId);
+      renderBoard();
+      updateStats();
+    }
+
+    function onPointerMove(e) {
+      if (draggingColor < 0 || solved || isPeeking) return;
+      const idx = cellFromEvent(e);
+      if (idx < 0) return;
+      const lvl = currentLevel();
+      const p = paths[draggingColor];
+      if (!p || !p.length) return;
+      const head = p[p.length - 1];
+      if (idx === head) return;
+
+      // Backtrack on own path
+      const existingPos = p.indexOf(idx);
+      if (existingPos >= 0) {
+        paths[draggingColor] = p.slice(0, existingPos + 1);
+        renderBoard();
+        updateStats();
+        return;
+      }
+
+      // Cross-junction backtrack: dragging back onto the previous linked color's handoff cell.
+      const prevLink = lvl.linkPartner && lvl.linkPartner[p[0]];
+      if (prevLink && idx === prevLink.cell && paths[prevLink.color]) {
+        const pp = paths[prevLink.color];
+        if (pp.length >= 2 && pp[pp.length - 1] === prevLink.cell) {
+          delete paths[draggingColor];
+          draggingColor = prevLink.color;
+          lastColor = prevLink.color;
+          pp.pop();
+          renderBoard();
+          updateStats();
+          return;
+        }
+      }
+
+      const stepOk = (isAdjacent(lvl.cols, head, idx) && !isWallBetween(lvl, head, idx)) || isWarpBetween(lvl, head, idx);
+      if (!stepOk) return;
+
+      // Don't enter a foreign endpoint
+      const epColor = isEndpoint(lvl, idx);
+      if (epColor >= 0 && epColor !== draggingColor) return;
+
+      // Stop if already completed and trying to leave goal endpoint
+      if (isColorComplete(lvl, draggingColor)) return;
+
+      trimOtherColorsAt(draggingColor, idx);
+      p.push(idx);
+
+      // Seamless Links handoff: reaching a linked endpoint chains directly into the next color.
+      const linkInfo = lvl.linkPartner && lvl.linkPartner[idx];
+      if (linkInfo && isColorComplete(lvl, draggingColor) && linkInfo.color >= 0) {
+        const nextC = linkInfo.color;
+        const nextCell = linkInfo.cell;
+        if (!isColorComplete(lvl, nextC)) {
+          paths[nextC] = [nextCell];
+          draggingColor = nextC;
+          lastColor = nextC;
+        }
+      }
+
+      renderBoard();
+      updateStats();
+    }
+
+    function onPointerUp() {
+      if (draggingColor < 0) return;
+      draggingColor = -1;
+      if (checkSolved()) {
+        solved = true;
+        progress[levelIdx] = { solved: true, moves: Math.min(moves, progress[levelIdx]?.moves ?? moves) };
+        saveProgress();
+        $('solvedDetail').textContent = `Completed in ${moves} move${moves === 1 ? '' : 's'}`;
+        $('solvedBanner').classList.remove('hidden');
+      }
+    }
+
+    function reconstructSolutionPath(lvl, colorId) {
+      const pair = lvl.endpoints[colorId];
+      if (!pair) return null;
+      const start = pair[0], goal = pair[1];
+      const { rows, cols, sol } = lvl;
+      const path = [start];
+      let prev = -1, cur = start;
+      for (let guard = 0; guard < rows * cols; guard++) {
+        if (cur === goal) return path;
+        const r = Math.floor(cur / cols), c = cur % cols;
+        const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+        let next = -1;
+        for (const [dr, dc] of dirs) {
+          const nr = r + dr, nc = c + dc;
+          if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+          const ni = nr * cols + nc;
+          if (ni !== prev && sol[ni] === colorId && !isWallBetween(lvl, cur, ni)) { next = ni; break; }
+        }
+        if (next < 0 && lvl.warpPairs) {
+          for (const [u, v] of lvl.warpPairs) {
+            const ni = u === cur ? v : (v === cur ? u : -1);
+            if (ni >= 0 && ni !== prev && sol[ni] === colorId) { next = ni; break; }
+          }
+        }
+        if (next < 0) break;
+        prev = cur;
+        cur = next;
+        path.push(cur);
+      }
+      return null;
+    }
+
+    function giveHint() {
+      if (solved) return;
+      const lvl = currentLevel();
+      const unsolved = Object.keys(lvl.endpoints).map(Number).filter((c) => !isColorComplete(lvl, c));
+      if (!unsolved.length) return;
+      const pick = unsolved[0];
+      const solPath = reconstructSolutionPath(lvl, pick);
+      if (!solPath) return;
+      history.push(clonePaths(paths));
+      for (const idx of solPath) trimOtherColorsAt(pick, idx);
+      paths[pick] = solPath;
+      moves++;
+      lastColor = pick;
+      isPeeking = false;
+      $('btnPeek').textContent = 'Peek';
+      renderBoard();
+      updateStats();
+      if (checkSolved()) onPointerUp();
+    }
+
+    function renderLevelsModal() {
+      const grid = $('levelsGrid');
+      grid.innerHTML = '';
+      let doneCount = 0;
+      pack.levels.forEach((lvl, i) => {
+        const isDone = Boolean(progress[i]?.solved);
+        if (isDone) doneCount++;
+        const btn = document.createElement('button');
+        btn.className = `py-2.5 rounded-xl font-mono text-xs font-semibold border transition cursor-pointer ${
+          i === levelIdx
+            ? 'bg-indigo-600 border-indigo-400 text-white'
+            : isDone
+            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+            : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+        }`;
+        btn.textContent = `${i + 1}`;
+        btn.addEventListener('click', () => {
+          $('levelsModal').classList.add('hidden');
+          loadLevel(i);
+        });
+        grid.appendChild(btn);
+      });
+      $('levelsProgress').textContent = `${doneCount} / ${pack.levels.length} solved`;
+    }
+
+    // Wire events
+    const svgEl = $('boardSvg');
+    svgEl.addEventListener('pointerdown', onPointerDown);
+    svgEl.addEventListener('pointermove', onPointerMove);
+    svgEl.addEventListener('pointerup', onPointerUp);
+    svgEl.addEventListener('pointercancel', onPointerUp);
+
+    $('btnPrev').addEventListener('click', () => loadLevel(levelIdx - 1));
+    $('btnNext').addEventListener('click', () => loadLevel(levelIdx + 1));
+    $('btnNextSolved').addEventListener('click', () => loadLevel(levelIdx + 1));
+    $('btnReplay').addEventListener('click', () => loadLevel(levelIdx));
+    $('btnReset').addEventListener('click', () => {
+      if (Object.keys(paths).length === 0) return;
+      history.push(clonePaths(paths));
+      paths = {};
+      solved = false;
+      $('solvedBanner').classList.add('hidden');
+      renderBoard();
+      updateStats();
+    });
+    $('btnUndo').addEventListener('click', () => {
+      if (!history.length) return;
+      paths = history.pop();
+      solved = false;
+      $('solvedBanner').classList.add('hidden');
+      renderBoard();
+      updateStats();
+    });
+    $('btnHint').addEventListener('click', giveHint);
+    $('btnPeek').addEventListener('click', () => {
+      isPeeking = !isPeeking;
+      $('btnPeek').textContent = isPeeking ? 'Play' : 'Peek';
+      renderBoard();
+    });
+
+    function renderPacksModal() {
+      const list = $('packsList');
+      list.innerHTML = '';
+      if (!manifestPacks.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-xs text-zinc-400 text-center py-4';
+        empty.textContent = location.protocol === 'file:'
+          ? 'Open over HTTP(S) to load hosted packs, or pick a local file below.'
+          : 'No hosted packs found in ./packs/manifest.json.';
+        list.appendChild(empty);
+        $('packsSubtitle').textContent = 'Load a local .flp / .flp.gz file';
+        return;
+      }
+
+      $('packsSubtitle').textContent = `${manifestPacks.length} hosted pack${manifestPacks.length === 1 ? '' : 's'} available`;
+      for (const entry of manifestPacks) {
+        const id = entry.id || entry.file;
+        const isActive = currentPackId === id;
+        const btn = document.createElement('button');
+        btn.className = `w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-3 ${
+          isActive
+            ? 'bg-indigo-600/20 border-indigo-400 text-zinc-100'
+            : 'bg-zinc-950 border-zinc-800 hover:bg-zinc-800/80 text-zinc-200'
+        }`;
+
+        const left = document.createElement('div');
+        left.className = 'min-w-0';
+        const title = document.createElement('div');
+        title.className = 'text-xs font-semibold truncate';
+        title.textContent = entry.title || id;
+        const meta = document.createElement('div');
+        meta.className = 'text-[11px] font-mono text-zinc-400 truncate mt-0.5';
+        const parts = [];
+        if (entry.levels) parts.push(`${entry.levels} lvls`);
+        if (Array.isArray(entry.sizes) && entry.sizes.length) parts.push(entry.sizes.join(', '));
+        if (entry.fill_all === false) parts.push('partial');
+        const sz = formatBytes(entry.bytes);
+        if (sz) parts.push(sz);
+        meta.textContent = parts.join(' · ') || entry.file;
+        left.appendChild(title);
+        left.appendChild(meta);
+
+        const badge = document.createElement('span');
+        badge.className = `shrink-0 text-[10px] font-mono px-2 py-0.5 rounded-md ${
+          isActive ? 'bg-indigo-500 text-white' : 'bg-zinc-800 text-zinc-400'
+        }`;
+        badge.textContent = isActive ? 'Active' : 'Play';
+
+        btn.appendChild(left);
+        btn.appendChild(badge);
+        btn.addEventListener('click', async () => {
+          try {
+            await loadRemotePack(resolvePackUrl(entry.file), id);
+            $('packsModal').classList.add('hidden');
+          } catch (err) {
+            showToast('Failed to load pack: ' + err.message, true);
+          }
+        });
+        list.appendChild(btn);
+      }
+    }
+
+    $('btnOpenPacks').addEventListener('click', () => {
+      renderPacksModal();
+      $('packsModal').classList.remove('hidden');
+    });
+    $('btnClosePacks').addEventListener('click', () => $('packsModal').classList.add('hidden'));
+    $('btnLoadLocalPack').addEventListener('click', () => $('packInput').click());
+    $('packInput').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        await loadPackFile(file);
+        $('packsModal').classList.add('hidden');
+      } catch (err) {
+        showToast('Failed to load pack: ' + err.message, true);
+      }
+      e.target.value = '';
+    });
+
+    $('btnToggleLevels').addEventListener('click', () => {
+      renderLevelsModal();
+      $('levelsModal').classList.remove('hidden');
+    });
+    $('btnCloseLevels').addEventListener('click', () => $('levelsModal').classList.add('hidden'));
+
+    // Drag & Drop
+    let dragCounter = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      $('dropOverlay').classList.remove('hidden');
+    });
+    window.addEventListener('dragleave', () => {
+      dragCounter--;
+      if (dragCounter <= 0) { dragCounter = 0; $('dropOverlay').classList.add('hidden'); }
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      $('dropOverlay').classList.add('hidden');
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      try {
+        await loadPackFile(file);
+      } catch (err) {
+        showToast('Failed to load dropped pack: ' + err.message, true);
+      }
+    });
+
+    // Boot: load hosted packs manifest when served over HTTP(S), else sample pack.
+    async function boot() {
+      manifestPacks = await fetchManifest();
+      const params = new URLSearchParams(location.search);
+      const requested = params.get('pack');
+      if (requested) {
+        const match = manifestPacks.find((p) => (p.id || p.file) === requested || p.file === requested);
+        const url = match ? resolvePackUrl(match.file) : resolvePackUrl(requested);
+        const pid = match ? (match.id || match.file) : null;
+        try {
+          await loadRemotePack(url, pid, true);
+          return;
+        } catch (err) {
+          showToast('Failed to load requested pack: ' + err.message, true);
+        }
+      }
+      if (manifestPacks.length) {
+        let lastId = null;
+        try { lastId = localStorage.getItem(LAST_PACK_KEY); } catch {}
+        const target =
+          manifestPacks.find((p) => (p.id || p.file) === lastId) ||
+          manifestPacks.find((p) => p.default) ||
+          manifestPacks[0];
+        try {
+          await loadRemotePack(resolvePackUrl(target.file), target.id || target.file, true);
+          return;
+        } catch (err) {
+          showToast('Failed to load hosted pack: ' + err.message, true);
+        }
+      }
+      setPack(SAMPLE_PACK, null);
+    }
+
+    boot();
+  </script>
+</body>
+</html>

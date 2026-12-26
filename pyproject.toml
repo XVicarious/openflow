@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flowgame"
+version = "0.1.0"
+description = "Parallel Flow Free / Numberlink level generator, solver, auditor, and binary packer."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+sat = ["python-sat>=1.8"]
+
+[project.scripts]
+flow-gen = "flow_generator:main"
+flow-audit = "audit:main"
+flow-migrate = "migrate:main"
+flow-pack = "pack_levels:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+[tool.setuptools]
+py-modules = ["flow_generator", "audit", "migrate", "pack_levels"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

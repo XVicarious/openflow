@@ -1,0 +1,532 @@
+"""Unit tests for flow_generator, audit, and pack_levels."""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+from pathlib import Path
+
+import audit
+import flow_generator as fg
+import pack_levels
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _eps_from_puzzle(puzzle: list[list[int]]) -> dict[int, tuple[tuple[int, int], tuple[int, int]]]:
+    by_c: dict[int, list[tuple[int, int]]] = {}
+    for r, row in enumerate(puzzle):
+        for c, v in enumerate(row):
+            if v >= 0:
+                by_c.setdefault(v, []).append((r, c))
+    return {k: (v[0], v[1]) for k, v in by_c.items()}
+
+
+def test_cli_exposes_all_config_keys() -> None:
+    src = (ROOT / "flow_generator.py").read_text(encoding="utf-8")
+    cfg_keys = {m.group(2) for m in re.finditer(r'cfg(?:\.get\(\s*|\[)(["\'])([^"\']+)\1', src)}
+    for cfg_name in ("config.json", "jons-config.json"):
+        cfg_keys |= set(json.loads((ROOT / cfg_name).read_text(encoding="utf-8")).keys())
+
+    parser = fg.build_parser()
+    dests = {a.dest for a in parser._actions} - {"help", "config", "check", "reseed_cache"}
+    assert cfg_keys == dests
+
+
+def test_cli_overrides_preserve_and_clear_values() -> None:
+    base_cfg = json.loads((ROOT / "jons-config.json").read_text(encoding="utf-8"))
+    parser = fg.build_parser()
+
+    # Omitted flags preserve config verbatim
+    assert fg.apply_cli_overrides(base_cfg, parser.parse_args([])) == base_cfg
+
+    # Clearing nullable fields & flipping booleans
+    seeded = {**base_cfg, "seed": 42, "workers": 8, "cache_file": "x.db", "output_file": "y.jsonl"}
+    args = parser.parse_args(
+        [
+            "--rows", "6",
+            "--cols", "7",
+            "--colors", "5-6",
+            "--color-sampling", "random",
+            "--max-path-len", "none",
+            "--seed", "none",
+            "--workers", "auto",
+            "--cache-file", "null",
+            "--output", "none",
+            "--no-debug",
+            "--fill-all",
+        ]
+    )
+    merged = fg.apply_cli_overrides(seeded, args)
+    assert merged["rows"] == 6
+    assert merged["cols"] == 7
+    assert merged["num_colors"] == "5-6"
+    assert merged["color_sampling"] == "random"
+    assert merged["max_path_len"] is None
+    assert merged["seed"] is None
+    assert merged["workers"] is None
+    assert merged["cache_file"] is None
+    assert merged["output_file"] is None
+    assert merged["debug"] is False
+    assert merged["fill_all"] is True
+
+
+def test_cli_validation_errors() -> None:
+    base_cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    parser = fg.build_parser()
+    for bad in (
+        ["--rows", "0"],
+        ["--min-path-len", "1"],
+        ["--min-path-len", "5", "--max-path-len", "4"],
+        ["--num-colors", "6-4"],
+        ["--workers", "0"],
+    ):
+        try:
+            fg.apply_cli_overrides(base_cfg, parser.parse_args(bad))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected ValueError for {bad}")
+
+
+def test_should_skip_cached_modes() -> None:
+    rej_non_uniq = {
+        "status": "rejected_not_unique",
+        "solutions_found": 2,
+        "capped": False,
+        "max_solver_nodes": 50000,
+        "emitted": False,
+    }
+    assert fg.should_skip_cached(rej_non_uniq, "unique", 50000) == (True, "cached_non_unique")
+    assert fg.should_skip_cached(rej_non_uniq, "multi", 50000) == (False, "retry_multi_eligible")
+    assert fg.should_skip_cached(rej_non_uniq, "any", 50000) == (False, "retry_any_eligible")
+
+    emitted = {**rej_non_uniq, "emitted": True}
+    assert fg.should_skip_cached(emitted, "multi", 50000) == (True, "already_emitted")
+
+    unsolvable = {
+        "status": "unsolvable",
+        "solutions_found": 0,
+        "capped": False,
+        "max_solver_nodes": 50000,
+        "emitted": False,
+    }
+    assert fg.should_skip_cached(unsolvable, "any", 50000) == (True, "cached_unsolvable")
+
+    capped = {
+        "status": "rejected_not_multi",
+        "solutions_found": 1,
+        "capped": True,
+        "max_solver_nodes": 50000,
+        "emitted": False,
+    }
+    assert fg.should_skip_cached(capped, "multi", 100000) == (False, "retry_higher_node_budget")
+
+
+def test_verify_solution_paths_and_solver_non_contiguous() -> None:
+    # Branch/self-touch, cycle, and disconnected cases must be rejected
+    assert not fg.verify_solution_paths(
+        [[0, 0, -1], [0, 0, -1], [-1, 0, 0]],
+        [[0, -1, -1], [-1, -1, -1], [-1, -1, 0]],
+        3, 3, False, True,
+    )[0]
+    assert not fg.verify_solution_paths(
+        [[0, 0], [0, 0]],
+        [[0, -1], [-1, 0]],
+        2, 2, True, True,
+    )[0]
+    assert not fg.verify_solution_paths(
+        [[0, 0, -1, 0], [-1, -1, -1, 0]],
+        [[0, -1, -1, 0], [-1, -1, -1, -1]],
+        2, 4, False, True,
+    )[0]
+
+    # Solver handles non-contiguous color IDs and preserves them in output
+    eps = {2: ((0, 0), (2, 0)), 7: ((0, 2), (2, 2))}
+    puz = fg.endpoints_to_grid(3, 3, eps)
+    sols_fp, _, cap_fp = fg.solve_puzzle(3, 3, eps, False, True, 2, 50000, flood_prune=True)
+    sols_nofp, _, cap_nofp = fg.solve_puzzle(3, 3, eps, False, True, 2, 50000, flood_prune=False)
+    assert not cap_fp and not cap_nofp
+    assert len(sols_fp) == len(sols_nofp) >= 1
+    assert {v for row in sols_fp[0] for v in row if v != -1} == {2, 7}
+    assert fg.verify_solution_paths(sols_fp[0], puz, 3, 3, False, True)[0]
+
+
+def test_rewire_and_worker_determinism() -> None:
+    p1, _, c1 = fg.generate_partition_rewire(5, 5, 4, True, True, 3, None, random.Random(123))
+    p2, _, c2 = fg.generate_partition_rewire(5, 5, 4, True, True, 3, None, random.Random(123))
+    assert p1 is not None and not c1 and not c2
+    assert p1 == p2
+    sol, eps = p1
+    puz = fg.endpoints_to_grid(5, 5, eps)
+    assert fg.verify_solution_paths(sol, puz, 5, 5, True, True)[0]
+
+    w1 = fg._roll_partition_worker(1, 777, 5, 8, 5, True, True, 3, None, 100000)
+    w2 = fg._roll_partition_worker(1, 777, 5, 8, 5, True, True, 3, None, 100000)
+    assert w1["ok"] and w1["sig"] == w2["sig"]
+
+
+def test_d4_invariance_and_pack_roundtrip() -> None:
+    grid = [
+        [0, -1, 1],
+        [-1, -1, -1],
+        [1, -1, 0],
+    ]
+    # Rotate 90 deg and swap colors 0 <-> 1
+    rot_swap = [
+        [0 if v == 1 else (1 if v == 0 else -1) for v in col]
+        for col in zip(*grid[::-1], strict=True)
+    ]
+    assert fg.canonical_board_key(grid, 3, 3) == fg.canonical_board_key(rot_swap, 3, 3)
+    assert audit.canon_d4_color(grid, 3, 3) == audit.canon_d4_color(rot_swap, 3, 3)
+
+    # Round-trip FLPK encode/decode
+    eps = {0: ((0, 0), (2, 0)), 1: ((0, 2), (2, 2))}
+    puz = fg.endpoints_to_grid(3, 3, eps)
+    sols, _, _ = fg.solve_puzzle(3, 3, eps, False, True, 1, 50000)
+    lvl = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "fill_all": False,
+        "forbid_self_touch": True,
+        "puzzle": puz,
+        "solutions": [sols[0]],
+    }
+    raw = pack_levels.encode_pack([lvl], title="unit", fill_all=False, forbid_self_touch=True)
+    decoded = pack_levels.decode_pack(raw)
+    assert decoded["title"] == "unit"
+    assert decoded["fill_all"] is False
+    assert decoded["forbid_self_touch"] is True
+    assert len(decoded["levels"]) == 1
+    assert decoded["levels"][0][:3] == (3, 3, 2)
+
+
+def test_sat_solver_parity_if_installed() -> None:
+    if not fg.sat_available():
+        return
+    cases = [
+        (3, 3, {2: ((0, 0), (2, 0)), 7: ((0, 2), (2, 2))}, False, True, 5),
+        (5, 5, {
+            0: ((0, 4), (3, 4)),
+            1: ((1, 1), (4, 4)),
+            2: ((1, 2), (3, 1)),
+            3: ((0, 0), (3, 2)),
+        }, True, True, 5),
+    ]
+    for rows, cols, eps, fill_all, nst, max_sols in cases:
+        puz = fg.endpoints_to_grid(rows, cols, eps)
+        dfs_sols, _, dfs_cap = fg.solve_puzzle(rows, cols, eps, fill_all, nst, max_sols, 100000)
+        sat_sols, _, sat_cap = fg.solve_puzzle_sat(rows, cols, eps, fill_all, nst, max_sols, 100000)
+        assert not dfs_cap and not sat_cap
+        dfs_set = {tuple(tuple(r) for r in s) for s in dfs_sols}
+        sat_set = {tuple(tuple(r) for r in s) for s in sat_sols}
+        assert dfs_set == sat_set
+        for s in sat_sols:
+            assert fg.verify_solution_paths(s, puz, rows, cols, fill_all, nst)[0]
+
+
+def test_rem0_scramble_15x15_and_rectangular() -> None:
+    for rows, cols, nc in ((15, 15, 15), (15, 15, 16), (8, 12, 10)):
+        part, steps, capped = fg.generate_partition_rem0_scramble(
+            rows, cols, nc, True, True, 3, None, random.Random(42)
+        )
+        assert part is not None and not capped and steps > 0
+        sol, eps = part
+        puz = fg.endpoints_to_grid(rows, cols, eps)
+        ok, msg = fg.verify_solution_paths(sol, puz, rows, cols, True, True)
+        assert ok, f"{rows}x{cols} c={nc}: {msg}"
+        assert len(eps) == nc
+
+
+def test_build_manifest(tmp_path: Path) -> None:
+    eps = {0: ((0, 0), (2, 0)), 1: ((0, 2), (2, 2))}
+    puz = fg.endpoints_to_grid(3, 3, eps)
+    sols, _, _ = fg.solve_puzzle(3, 3, eps, False, True, 1, 50000)
+    lvl = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "fill_all": False,
+        "forbid_self_touch": True,
+        "puzzle": puz,
+        "solutions": [sols[0]],
+    }
+    raw = pack_levels.encode_pack([lvl], title="Demo 3x3", fill_all=False, forbid_self_touch=True)
+    import gzip
+
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    with gzip.open(packs_dir / "demo-3x3.flp.gz", "wb") as f:
+        f.write(raw)
+
+    manifest = pack_levels.build_manifest(packs_dir)
+    assert manifest["version"] == 1
+    assert len(manifest["packs"]) == 1
+    entry = manifest["packs"][0]
+    assert entry["id"] == "demo-3x3"
+    assert entry["title"] == "Demo 3x3"
+    assert entry["file"] == "demo-3x3.flp.gz"
+    assert entry["levels"] == 1
+    assert entry["sizes"] == ["3x3"]
+    assert entry["fill_all"] is False
+    assert entry["forbid_self_touch"] is True
+    assert entry["bytes"] > 0
+
+
+def test_stop_budget_cli_options() -> None:
+    base_cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    parser = fg.build_parser()
+    merged = fg.apply_cli_overrides(
+        base_cfg,
+        parser.parse_args(["--max-total-rolls", "none", "--max-seconds", "30.5", "--max-seed-rotations", "3"]),
+    )
+    assert merged["max_total_rolls"] is None
+    assert merged["max_seconds"] == 30.5
+    assert merged["max_seed_rotations"] == 3
+
+    for bad in (["--max-total-rolls", "-1"], ["--max-seconds", "-0.5"], ["--max-seed-rotations", "-1"]):
+        try:
+            fg.apply_cli_overrides(base_cfg, parser.parse_args(bad))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected ValueError for {bad}")
+
+
+def test_load_skippable_sigs(tmp_path: Path) -> None:
+    db = tmp_path / "cache.db"
+    cache = fg.SQLiteCache(str(db))
+    try:
+        rk = "5x5_c4-5_fill1_nst1"
+        s_emit = b"\x01" * 8
+        s_unsolv = b"\x02" * 8
+        s_nonuniq = b"\x03" * 8
+        s_capped = b"\x04" * 8
+        cache.upsert_entry(rk, s_emit, "accepted", 1, False, 50000, True)
+        cache.upsert_entry(rk, s_unsolv, "unsolvable", 0, False, 50000, False)
+        cache.upsert_entry(rk, s_nonuniq, "rejected_not_unique", 2, False, 50000, False)
+        cache.upsert_entry(rk, s_capped, "rejected_not_multi", 1, True, 50000, False)
+        cache.flush()
+
+        assert cache.load_skippable_sigs(rk, "unique", 50000) == {s_emit, s_unsolv, s_nonuniq, s_capped}
+        assert cache.load_skippable_sigs(rk, "multi", 100000) == {s_emit, s_unsolv}
+        assert cache.load_skippable_sigs(rk, "any", 50000) == {s_emit, s_unsolv}
+    finally:
+        cache.close()
+
+
+def test_format_progress_bar() -> None:
+    line = fg._format_progress_bar(
+        accepted=75,
+        target=150,
+        elapsed=10.0,
+        total_rolls=500,
+        cache_hits=300,
+        cache_streak=12,
+        part_fail=2,
+        rejected=5,
+        orbit_dup=1,
+        width=10,
+    )
+    assert "[█████░░░░░]" in line
+    assert "75/150" in line
+    assert "50%" in line
+    assert "rolls=500" in line
+    assert "hits=300" in line
+    assert "streak=12" in line
+    assert "ETA 10s" in line
+
+
+def test_walls_allow_self_touch_across_wall_and_block_crossing() -> None:
+    # 2x2 grid where color 0 winds (0,0)->(0,1)->(1,1)->(1,0) around a wall between (0,0) and (1,0).
+    puz = [
+        [0, -1],
+        [0, -1],
+    ]
+    sol = [
+        [0, 0],
+        [0, 0],
+    ]
+    eps = {0: ((0, 0), (1, 0))}
+    walls = [[(0, 0), (1, 0)]]
+
+    # Without the wall: invalid (cycle / self-touch) and unsolvable under fill_all=True.
+    assert not fg.verify_solution_paths(sol, puz, 2, 2, True, True)[0]
+
+    # With the wall separating (0,0) and (1,0): valid, and both DFS & SAT find the exact 1 path!
+    assert fg.verify_solution_paths(sol, puz, 2, 2, True, True, walls=walls)[0]
+    dfs_sols, _, dfs_cap = fg.solve_puzzle(2, 2, eps, True, True, 5, 50000, walls=walls)
+    assert not dfs_cap and dfs_sols == [sol]
+
+    if fg.sat_available():
+        sat_sols, _, sat_cap = fg.solve_puzzle_sat(2, 2, eps, True, True, 5, 50000, walls=walls)
+        assert not sat_cap and sat_sols == [sol]
+
+    # Wall also blocks direct crossing between (0,0) and (0,1) on a 1x2 board -> unsolvable.
+    eps_1x2 = {0: ((0, 0), (0, 1))}
+    dfs_blocked, _, _ = fg.solve_puzzle(1, 2, eps_1x2, True, True, 2, 50000, walls=[[(0, 0), (0, 1)]])
+    assert dfs_blocked == []
+
+
+def test_wall_generators_cache_keys_and_pack_roundtrip() -> None:
+    import random
+
+    for mode in ("random", "courtyard"):
+        walls = fg.generate_walls(6, 6, mode, 6, True, random.Random(42))
+        assert len(walls) > 0
+        assert fg._walls_graph_valid(6, 6, set(walls), min_degree=2)
+
+    # Rules key unchanged for wall_mode='none', distinct for walled modes
+    assert fg.color_rules_key(5, 5, 4, 5, True, True) == "5x5_c4-5_fill1_nst1"
+    assert fg.color_rules_key(5, 5, 4, 5, True, True, "courtyard") == "5x5_c4-5_fill1_nst1_wcourtyard"
+
+    # D4 invariance with walls + different walls produce different hashes
+    eps = {0: ((0, 0), (2, 0)), 1: ((0, 2), (2, 2))}
+    walls_a = [(0, 1)]  # horizontal (0,0)-(0,1) on 3x3
+    walls_b = [(0, 3)]  # vertical   (0,0)-(1,0) on 3x3 (distinct under D4 for these endpoints)
+    sig_a = fg.canonical_endpoint_signature(3, 3, eps, walls=walls_a)
+    sig_b = fg.canonical_endpoint_signature(3, 3, eps, walls=walls_b)
+    # 90-deg rotation of (0,0)-(0,1) is (0,2)-(1,2) -> flat (2, 5)
+    eps_rot = {0: ((0, 2), (0, 0)), 1: ((2, 2), (2, 0))}
+    sig_a_rot = fg.canonical_endpoint_signature(3, 3, eps_rot, walls=[(2, 5)])
+    assert sig_a == sig_a_rot
+    assert sig_a != sig_b
+
+    # End-to-end courtyard worker + SAT solve + FLPK bitmask round-trip
+    w = fg._roll_partition_worker(1, 123, 6, 6, 5, True, True, 3, None, 100000, wall_mode="courtyard")
+    assert w["ok"] and len(w["walls"]) > 0
+    walls_json = fg.walls_to_json(w["walls"], 6)
+    puz = fg.endpoints_to_grid(6, 6, w["endpoints"])
+    sols, _, cap = (
+        fg.solve_puzzle_sat(6, 6, w["endpoints"], True, True, 2, 100000, walls=w["walls"])
+        if fg.sat_available()
+        else fg.solve_puzzle(6, 6, w["endpoints"], True, True, 2, 100000, walls=w["walls"])
+    )
+    assert not cap and len(sols) >= 1
+    assert fg.verify_solution_paths(sols[0], puz, 6, 6, True, True, walls=w["walls"])[0]
+
+    lvl = {
+        "rows": 6,
+        "cols": 6,
+        "num_colors": 5,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": puz,
+        "solutions": [sols[0]],
+        "walls": walls_json,
+    }
+    raw = pack_levels.encode_pack([lvl], title="Courtyard 6x6", fill_all=True, forbid_self_touch=True)
+    dec = pack_levels.decode_pack(raw)
+    assert dec["has_walls"] is True
+    assert len(dec["levels"][0]) == 5
+    decoded_walls = pack_levels.decode_walls_bitmask(6, 6, dec["levels"][0][4])
+    assert sorted(decoded_walls) == sorted(walls_json)
+
+
+def test_warps_solver_verifier_and_combined_pack_roundtrip() -> None:
+    import random
+
+    # 1x3 row where color 0 connects (0,0) and (0,2) via horizontal warp (0,0)<->(0,2)
+    puz = [[0, -1, 0]]
+    sol = [[0, -1, 0]]
+    eps = {0: ((0, 0), (0, 2))}
+    warps = [[(0, 0), (0, 2)]]
+
+    assert not fg.verify_solution_paths(sol, puz, 1, 3, False, True)[0]
+    assert fg.verify_solution_paths(sol, puz, 1, 3, False, True, warps=warps)[0]
+    dfs_sols, _, dfs_cap = fg.solve_puzzle(1, 3, eps, False, True, 5, 50000, warps=warps)
+    assert not dfs_cap and sol in dfs_sols
+    if fg.sat_available():
+        sat_sols, _, sat_cap = fg.solve_puzzle_sat(1, 3, eps, False, True, 5, 50000, warps=warps)
+        assert not sat_cap
+        assert {tuple(tuple(r) for r in s) for s in sat_sols} == {tuple(tuple(r) for r in s) for s in dfs_sols}
+
+    # generate_warps modes
+    assert len(fg.generate_warps(5, 5, "horizontal", None, random.Random(1))) == 5
+    assert len(fg.generate_warps(5, 5, "vertical", None, random.Random(1))) == 5
+    assert len(fg.generate_warps(5, 5, "torus", None, random.Random(1))) == 10
+    assert len(fg.generate_warps(5, 5, "edges", 3, random.Random(1))) == 3
+    assert fg.color_rules_key(5, 5, 4, 5, True, True, "none", None, "torus") == "5x5_c4-5_fill1_nst1_wrtorus"
+
+    # End-to-end combined Courtyard walls + edge warps + FLPK round-trip
+    w = fg._roll_partition_worker(
+        1, 456, 6, 6, 5, True, True, 3, None, 100000, wall_mode="courtyard", warp_mode="edges", warp_count=2
+    )
+    assert w["ok"] and len(w["walls"]) > 0 and len(w["warps"]) == 2
+    walls_json = fg.walls_to_json(w["walls"], 6)
+    warps_json = fg.walls_to_json(w["warps"], 6)
+    puz6 = fg.endpoints_to_grid(6, 6, w["endpoints"])
+    sols6, _, cap6 = (
+        fg.solve_puzzle_sat(6, 6, w["endpoints"], True, True, 2, 100000, walls=w["walls"], warps=w["warps"])
+        if fg.sat_available()
+        else fg.solve_puzzle(6, 6, w["endpoints"], True, True, 2, 100000, walls=w["walls"], warps=w["warps"])
+    )
+    assert not cap6 and len(sols6) >= 1
+    assert fg.verify_solution_paths(sols6[0], puz6, 6, 6, True, True, walls=w["walls"], warps=w["warps"])[0]
+
+    lvl = {
+        "rows": 6,
+        "cols": 6,
+        "num_colors": 5,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": puz6,
+        "solutions": [sols6[0]],
+        "walls": walls_json,
+        "warps": warps_json,
+    }
+    raw = pack_levels.encode_pack([lvl], title="Courtyard Warps", fill_all=True, forbid_self_touch=True)
+    dec = pack_levels.decode_pack(raw)
+    assert dec["has_walls"] is True and dec["has_warps"] is True
+    assert len(dec["levels"][0]) == 6
+    assert sorted(pack_levels.decode_walls_bitmask(6, 6, dec["levels"][0][4])) == sorted(walls_json)
+    assert sorted(dec["levels"][0][5]) == sorted(warps_json)
+
+
+def test_links_modes_verifier_and_pack_roundtrip() -> None:
+    # End-to-end 6x6 chain Links + SAT solve + verifier + FLPK round-trip
+    w = fg._roll_partition_worker(
+        1, 909, 6, 6, 5, True, True, 3, None, 100000, link_mode="chain", link_count=3
+    )
+    assert w["ok"] and len(w["links"]) >= 1
+    links_json = fg.walls_to_json(w["links"], 6)
+    puz = fg.endpoints_to_grid(6, 6, w["endpoints"])
+    sols, _, cap = (
+        fg.solve_puzzle_sat(6, 6, w["endpoints"], True, True, 2, 100000)
+        if fg.sat_available()
+        else fg.solve_puzzle(6, 6, w["endpoints"], True, True, 2, 100000)
+    )
+    assert not cap and len(sols) >= 1
+    assert fg.verify_solution_paths(sols[0], puz, 6, 6, True, True, links=w["links"])[0]
+
+    # Bad link (non-adjacent cells) must be rejected
+    assert not fg.verify_solution_paths(sols[0], puz, 6, 6, True, True, links=[[(0, 0), (5, 5)]])[0]
+
+    assert fg.color_rules_key(6, 6, 5, 5, True, True, "none", None, "none", None, "chain", 3) == "6x6_c5_fill1_nst1_lkchain3"
+
+    lvl = {
+        "rows": 6,
+        "cols": 6,
+        "num_colors": 5,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": puz,
+        "solutions": [sols[0]],
+        "links": links_json,
+    }
+    raw = pack_levels.encode_pack([lvl], title="Links 6x6", fill_all=True, forbid_self_touch=True)
+    dec = pack_levels.decode_pack(raw)
+    assert dec["has_links"] is True
+    assert len(dec["levels"][0]) == 7
+    assert sorted(dec["levels"][0][6]) == sorted(links_json)
+
+
+
+
+
+
+
+
+

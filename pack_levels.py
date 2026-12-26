@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""
+Convert Flow generator output (.json, .jsonl, .json.gz, .jsonl.gz) into the
+compact binary Flow Level Pack (.flp or .flp.gz) format.
+
+Binary Format (.flp v1, little-endian):
+  Header (fixed 16 bytes + UTF-8 pack title):
+    0..3   4B   Magic: b"FLPK"
+    4      1B   Version: 1
+    5      1B   Flags: bit0 = fill_all, bit1 = forbid_self_touch
+    6..9   4B   uint32 level_count
+    10..11 2B   uint16 title_len (bytes, UTF-8)
+    12..15 4B   uint32 reserved (0)
+    16..   N B  UTF-8 pack title
+
+  Per-level record (3 + rows*cols bytes):
+    0      1B   rows (1..255)
+    1      1B   cols (1..255)
+    2      1B   num_colors (1..127)
+    3..    R*C  cell bytes (row-major):
+                  bit 7 (0x80): 1 if endpoint dot, 0 otherwise
+                  bits 0..6 (0x7F): color_id (0..126), or 0x7F for empty cell
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import struct
+import sys
+from pathlib import Path
+
+MAGIC = b"FLPK"
+VERSION = 1
+FLAG_FILL_ALL = 1 << 0
+FLAG_FORBID_SELF_TOUCH = 1 << 1
+FLAG_HAS_WALLS = 1 << 2
+FLAG_HAS_WARPS = 1 << 3
+FLAG_HAS_LINKS = 1 << 4
+EMPTY_BYTE = 0x7F
+ENDPOINT_BIT = 0x80
+HEADER_STRUCT = struct.Struct("<4sBBIHI")
+
+
+def _encode_edge_list(rows: int, cols: int, raw_edges: object) -> bytes:
+    """Encode arbitrary undirected cell pairs as uint16 count + (uint16 u, uint16 v)."""
+    pairs: list[tuple[int, int]] = []
+    if raw_edges:
+        seen: set[tuple[int, int]] = set()
+        for item in raw_edges:  # type: ignore[union-attr]
+            a, b = item
+            if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+                u = int(a[0]) * cols + int(a[1])
+                v = int(b[0]) * cols + int(b[1])
+            else:
+                u, v = int(a), int(b)
+            if u == v or not (0 <= u < rows * cols and 0 <= v < rows * cols):
+                continue
+            pair = (u, v) if u < v else (v, u)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+        pairs.sort()
+    out = bytearray(struct.pack("<H", len(pairs)))
+    for u, v in pairs:
+        out.extend(struct.pack("<HH", u, v))
+    return bytes(out)
+
+
+def decode_edge_list(rows: int, cols: int, data: bytes, pos: int) -> tuple[list[list[list[int]]], int]:
+    """Decode uint16 count + (uint16 u, uint16 v) pairs into JSON coord pairs."""
+    if pos + 2 > len(data):
+        raise ValueError("Truncated warp edge count")
+    (count,) = struct.unpack_from("<H", data, pos)
+    pos += 2
+    if pos + count * 4 > len(data):
+        raise ValueError("Truncated warp edge list")
+    warps: list[list[list[int]]] = []
+    for _ in range(count):
+        u, v = struct.unpack_from("<HH", data, pos)
+        pos += 4
+        r1, c1 = divmod(u, cols)
+        r2, c2 = divmod(v, cols)
+        warps.append([[r1, c1], [r2, c2]])
+    return warps, pos
+
+
+def _wall_bit_count(rows: int, cols: int) -> int:
+    return rows * (cols - 1) + (rows - 1) * cols
+
+
+def _encode_walls_bitmask(rows: int, cols: int, raw_walls: object) -> bytes:
+    """Encode undirected adjacent-cell walls as a compact little-endian bitmask.
+
+    Bit ordering:
+      0 .. R*(C-1)-1: horizontal edges (r, c) <-> (r, c+1) in row-major order
+      R*(C-1) .. end: vertical edges   (r, c) <-> (r+1, c) in row-major order
+    """
+    n_bits = _wall_bit_count(rows, cols)
+    n_bytes = (n_bits + 7) // 8
+    buf = bytearray(n_bytes)
+    if not raw_walls:
+        return bytes(buf)
+    h_count = rows * (cols - 1)
+    for item in raw_walls:  # type: ignore[union-attr]
+        a, b = item
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+            r1, c1 = int(a[0]), int(a[1])
+            r2, c2 = int(b[0]), int(b[1])
+        else:
+            r1, c1 = divmod(int(a), cols)
+            r2, c2 = divmod(int(b), cols)
+        if (r1, c1) > (r2, c2):
+            r1, c1, r2, c2 = r2, c2, r1, c1
+        if r1 == r2 and c2 == c1 + 1 and 0 <= r1 < rows and 0 <= c1 < cols - 1:
+            bit = r1 * (cols - 1) + c1
+        elif c1 == c2 and r2 == r1 + 1 and 0 <= r1 < rows - 1 and 0 <= c1 < cols:
+            bit = h_count + r1 * cols + c1
+        else:
+            continue
+        buf[bit >> 3] |= 1 << (bit & 7)
+    return bytes(buf)
+
+
+def decode_walls_bitmask(rows: int, cols: int, mask: bytes) -> list[list[list[int]]]:
+    """Decode a wall bitmask back into sorted JSON coord pairs [[[r1,c1],[r2,c2]],...]."""
+    walls: list[list[list[int]]] = []
+    h_count = rows * (cols - 1)
+    for r in range(rows):
+        for c in range(cols - 1):
+            bit = r * (cols - 1) + c
+            if mask[bit >> 3] & (1 << (bit & 7)):
+                walls.append([[r, c], [r, c + 1]])
+    for r in range(rows - 1):
+        for c in range(cols):
+            bit = h_count + r * cols + c
+            if mask[bit >> 3] & (1 << (bit & 7)):
+                walls.append([[r, c], [r + 1, c]])
+    return walls
+
+
+def _is_gzip(path: Path) -> bool:
+    return path.name.lower().endswith(".gz")
+
+
+def _is_jsonl(path: Path) -> bool:
+    name = path.name.lower()
+    return name.endswith(".jsonl") or name.endswith(".jsonl.gz")
+
+
+def load_levels(path: Path) -> list[dict]:
+    opener = gzip.open if _is_gzip(path) else open
+    if _is_jsonl(path):
+        levels: list[dict] = []
+        with opener(path, "rt", encoding="utf-8") as f:
+            for line_no, line in enumerate(f, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                obj = json.loads(line)
+                if not isinstance(obj, dict):
+                    raise ValueError(f"Line {line_no}: expected JSON object")
+                levels.append(obj)
+        return levels
+
+    with opener(path, "rt", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, list):
+        raise ValueError(f"Expected a JSON array in {path}")
+    return data
+
+
+def _extract_endpoints(level: dict, rows: int, cols: int) -> set[tuple[int, int]]:
+    eps: set[tuple[int, int]] = set()
+    puzzle = level.get("puzzle")
+    if isinstance(puzzle, list) and len(puzzle) == rows:
+        for r in range(rows):
+            row = puzzle[r]
+            for c in range(cols):
+                if row[c] >= 0:
+                    eps.add((r, c))
+        if eps:
+            return eps
+
+    raw_eps = level.get("endpoints")
+    if isinstance(raw_eps, dict):
+        for pair in raw_eps.values():
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                for p in pair:
+                    eps.add((int(p[0]), int(p[1])))
+    return eps
+
+
+def encode_pack(
+    levels: list[dict],
+    title: str,
+    fill_all: bool,
+    forbid_self_touch: bool,
+) -> bytes:
+    has_walls = any(bool(lvl.get("walls")) for lvl in levels)
+    has_warps = any(bool(lvl.get("warps")) for lvl in levels)
+    has_links = any(bool(lvl.get("links")) for lvl in levels)
+    flags = 0
+    if fill_all:
+        flags |= FLAG_FILL_ALL
+    if forbid_self_touch:
+        flags |= FLAG_FORBID_SELF_TOUCH
+    if has_walls:
+        flags |= FLAG_HAS_WALLS
+    if has_warps:
+        flags |= FLAG_HAS_WARPS
+    if has_links:
+        flags |= FLAG_HAS_LINKS
+
+    title_bytes = title.encode("utf-8")
+    if len(title_bytes) > 65535:
+        raise ValueError("Pack title exceeds 65535 UTF-8 bytes")
+
+    out = bytearray()
+    out.extend(HEADER_STRUCT.pack(MAGIC, VERSION, flags, len(levels), len(title_bytes), 0))
+    out.extend(title_bytes)
+
+    for idx, lvl in enumerate(levels):
+        rows = int(lvl["rows"])
+        cols = int(lvl["cols"])
+        num_colors = int(lvl.get("num_colors", 0))
+        sols = lvl.get("solutions") or []
+        if not sols:
+            raise ValueError(f"Level index {idx} (level={lvl.get('level')}) is missing solutions[0]")
+        sol = sols[0]
+        if len(sol) != rows or any(len(r) != cols for r in sol):
+            raise ValueError(f"Level index {idx}: solution dimensions do not match {rows}x{cols}")
+
+        if not (1 <= rows <= 255 and 1 <= cols <= 255):
+            raise ValueError(f"Level index {idx}: rows/cols out of byte range ({rows}x{cols})")
+
+        max_color = max((v for row in sol for v in row if v >= 0), default=-1)
+        if num_colors <= 0:
+            num_colors = max_color + 1
+        if max_color >= 127 or num_colors > 127:
+            raise ValueError(f"Level index {idx}: color count exceeds 7-bit limit (127)")
+
+        eps = _extract_endpoints(lvl, rows, cols)
+        out.extend((rows, cols, num_colors))
+
+        for r in range(rows):
+            row = sol[r]
+            for c in range(cols):
+                v = int(row[c])
+                if v < 0:
+                    out.append(EMPTY_BYTE)
+                else:
+                    b = v & 0x7F
+                    if (r, c) in eps:
+                        b |= ENDPOINT_BIT
+                    out.append(b)
+        if has_walls:
+            out.extend(_encode_walls_bitmask(rows, cols, lvl.get("walls")))
+        if has_warps:
+            out.extend(_encode_edge_list(rows, cols, lvl.get("warps")))
+        if has_links:
+            out.extend(_encode_edge_list(rows, cols, lvl.get("links")))
+
+    return bytes(out)
+
+
+def decode_pack(data: bytes) -> dict:
+    if len(data) < HEADER_STRUCT.size:
+        raise ValueError("Data too short for FLPK header")
+    magic, version, flags, count, title_len, _reserved = HEADER_STRUCT.unpack_from(data, 0)
+    if magic != MAGIC:
+        raise ValueError(f"Bad magic: {magic!r}")
+    if version != VERSION:
+        raise ValueError(f"Unsupported FLPK version: {version}")
+    pos = HEADER_STRUCT.size
+    title = data[pos : pos + title_len].decode("utf-8")
+    pos += title_len
+
+    has_walls = bool(flags & FLAG_HAS_WALLS)
+    has_warps = bool(flags & FLAG_HAS_WARPS)
+    has_links = bool(flags & FLAG_HAS_LINKS)
+    levels = []
+    for _ in range(count):
+        if pos + 3 > len(data):
+            raise ValueError("Truncated level header")
+        rows, cols, num_colors = data[pos], data[pos + 1], data[pos + 2]
+        pos += 3
+        n_cells = rows * cols
+        if pos + n_cells > len(data):
+            raise ValueError("Truncated level grid data")
+        cells = data[pos : pos + n_cells]
+        pos += n_cells
+        if not has_walls and not has_warps and not has_links:
+            levels.append((rows, cols, num_colors, cells))
+            continue
+        wall_bytes = b""
+        if has_walls:
+            n_wall_bytes = (_wall_bit_count(rows, cols) + 7) // 8
+            if pos + n_wall_bytes > len(data):
+                raise ValueError("Truncated level wall bitmask")
+            wall_bytes = data[pos : pos + n_wall_bytes]
+            pos += n_wall_bytes
+        warps_list: list[list[list[int]]] = []
+        if has_warps:
+            warps_list, pos = decode_edge_list(rows, cols, data, pos)
+        links_list: list[list[list[int]]] = []
+        if has_links:
+            links_list, pos = decode_edge_list(rows, cols, data, pos)
+            levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list, links_list))
+        elif has_warps:
+            levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list))
+        else:
+            levels.append((rows, cols, num_colors, cells, wall_bytes))
+
+    if pos != len(data):
+        raise ValueError(f"Trailing bytes in FLPK: {len(data) - pos}")
+
+    return {
+        "version": version,
+        "fill_all": bool(flags & FLAG_FILL_ALL),
+        "forbid_self_touch": bool(flags & FLAG_FORBID_SELF_TOUCH),
+        "has_walls": has_walls,
+        "has_warps": has_warps,
+        "has_links": has_links,
+        "title": title,
+        "levels": levels,
+    }
+
+
+def build_manifest(packs_dir: Path) -> dict:
+    """Scan a directory for .flp/.flp.gz files and build a GitHub Pages manifest."""
+    entries = []
+    pack_files = sorted(
+        (p for p in packs_dir.iterdir() if p.is_file() and p.name.lower().endswith((".flp", ".flp.gz"))),
+        key=lambda p: p.name.lower(),
+    )
+    for pf in pack_files:
+        if _is_gzip(pf):
+            with gzip.open(pf, "rb") as f:
+                raw = f.read()
+        else:
+            raw = pf.read_bytes()
+        decoded = decode_pack(raw)
+        sizes = sorted(
+            {f"{rec[0]}x{rec[1]}" for rec in decoded["levels"]},
+            key=lambda s: tuple(map(int, s.split("x"))),
+        )
+        stem = pf.name.removesuffix(".gz").removesuffix(".flp")
+        entries.append(
+            {
+                "id": stem,
+                "title": decoded["title"],
+                "file": pf.name,
+                "levels": len(decoded["levels"]),
+                "sizes": sizes,
+                "fill_all": decoded["fill_all"],
+                "forbid_self_touch": decoded["forbid_self_touch"],
+                "has_walls": decoded.get("has_walls", False),
+                "has_warps": decoded.get("has_warps", False),
+                "has_links": decoded.get("has_links", False),
+                "bytes": pf.stat().st_size,
+            }
+        )
+    return {"version": 1, "packs": entries}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Convert Flow levels JSON/JSONL(.gz) to binary .flp(.gz)")
+    parser.add_argument("input", help="Input .json, .jsonl, .json.gz, .jsonl.gz, .flp(.gz), or packs dir with --manifest")
+    parser.add_argument("output", nargs="?", help="Output .flp or .flp.gz file")
+    parser.add_argument("--title", default=None, help="Pack title stored in header")
+    parser.add_argument("--gzip", action="store_true", help="Force gzip compression even if output lacks .gz")
+    parser.add_argument("--inspect", action="store_true", help="Decode and print summary of an existing .flp(.gz) file")
+    parser.add_argument("--manifest", action="store_true", help="Generate packs/manifest.json for all .flp(.gz) files in input directory")
+    args = parser.parse_args()
+
+    in_path = Path(args.input)
+    if args.manifest:
+        manifest = build_manifest(in_path)
+        out_p = Path(args.output) if args.output else in_path / "manifest.json"
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out_p.with_name(f"{out_p.name}.tmp")
+        tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(out_p)
+        print(f"Wrote manifest with {len(manifest['packs'])} pack(s) -> {out_p}")
+        return
+    if args.inspect:
+        if _is_gzip(in_path):
+            with gzip.open(in_path, "rb") as f:
+                raw = f.read()
+        else:
+            raw = in_path.read_bytes()
+        pack = decode_pack(raw)
+        dims = {}
+        for rec in pack["levels"]:
+            r, c = rec[0], rec[1]
+            key = f"{r}x{c}"
+            dims[key] = dims.get(key, 0) + 1
+        print(f"Title: {pack['title']}")
+        print(f"Version: {pack['version']} | fill_all={pack['fill_all']} | forbid_self_touch={pack['forbid_self_touch']} | has_walls={pack.get('has_walls', False)} | has_warps={pack.get('has_warps', False)} | has_links={pack.get('has_links', False)}")
+        print(f"Levels: {len(pack['levels'])} | Sizes: {dims} | Raw bytes: {len(raw):,}")
+        return
+
+    levels = load_levels(in_path)
+    if not levels:
+        print("No levels found in input.", file=sys.stderr)
+        sys.exit(1)
+
+    first = levels[0]
+    fill_all = bool(first.get("fill_all", True))
+    forbid_self_touch = bool(first.get("forbid_self_touch", True))
+    title = args.title or in_path.name.split(".")[0]
+
+    raw = encode_pack(levels, title=title, fill_all=fill_all, forbid_self_touch=forbid_self_touch)
+    # Round-trip sanity check
+    _ = decode_pack(raw)
+
+    out_path = Path(args.output) if args.output else in_path.with_name(f"{in_path.name.split('.')[0]}.flp.gz")
+    use_gz = args.gzip or _is_gzip(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if use_gz:
+        with gzip.open(out_path, "wb", compresslevel=9) as f:
+            f.write(raw)
+    else:
+        out_path.write_bytes(raw)
+
+    in_size = in_path.stat().st_size
+    out_size = out_path.stat().st_size
+    ratio = (out_size / in_size * 100.0) if in_size else 0.0
+    print(
+        f"Packed {len(levels)} level(s) -> {out_path} | "
+        f"raw={len(raw):,} B | file={out_size:,} B "
+        f"(vs input {in_size:,} B, {ratio:.1f}%)"
+    )
+
+
+if __name__ == "__main__":
+    main()

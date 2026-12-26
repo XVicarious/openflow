@@ -1,0 +1,20 @@
+{
+  "rows": 5,
+  "cols": 10,
+  "color_min": 5,
+  "color_max": 6,
+  "fill_all": true,
+  "forbid_self_touch": true,
+  "uniqueness": "unique",
+  "max_solutions_to_find": 2,
+  "num_levels": 200,
+  "max_gen_attempts": 200,
+  "max_total_rolls": 200,
+  "max_gen_nodes": 100000,
+  "max_solver_nodes": 100000,
+  "use_cache": false,
+  "cache_file": "bench_3_cache.db",
+  "max_cache_streak": 0,
+  "seed": 1337,
+  "rotate_seed": false
+}

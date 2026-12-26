@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "id": "courtyard-6x6",
+      "title": "Courtyard 6x6",
+      "file": "courtyard-6x6.flp.gz",
+      "levels": 50,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 1245
+    },
+    {
+      "id": "courtyard-warps-6x6",
+      "title": "Courtyard Warps 6x6",
+      "file": "courtyard-warps-6x6.flp.gz",
+      "levels": 50,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 1454
+    },
+    {
+      "id": "links-6x6",
+      "title": "Links 6x6",
+      "file": "links-6x6.flp.gz",
+      "levels": 50,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "bytes": 1381
+    },
+    {
+      "id": "warps-6x6",
+      "title": "Warps 6x6",
+      "file": "warps-6x6.flp.gz",
+      "levels": 50,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 1048
+    }
+  ]
+}

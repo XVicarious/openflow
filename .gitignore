@@ -1,0 +1,27 @@
+# Python / uv / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Generated level packs and SQLite caches
+*.jsonl
+*.jsonl.gz
+*.json.gz
+*.flp
+*.flp.gz
+!packs/*.flp
+!packs/*.flp.gz
+*.db
+*.db-shm
+*.db-wal
+*.bak
+levels.json
+cache.json
+
+# Archived iterations, snapshots, and logs
+archive/
