@@ -370,6 +370,22 @@
       "bytes": 5418
     },
     {
+      "id": "mega-5x5",
+      "title": "Mega 5x5",
+      "file": "mega-5x5.flp.gz",
+      "levels": 22707,
+      "sizes": [
+        "5x5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "bytes": 248662
+    },
+    {
       "id": "standard-10x10",
       "title": "Standard 10x10",
       "file": "standard-10x10.flp.gz",
