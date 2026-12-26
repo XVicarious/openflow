@@ -26,6 +26,7 @@ dev = [
 ]
 
 [tool.setuptools]
+packages = ["openflow"]
 py-modules = ["flow_generator", "audit", "migrate", "pack_levels"]
 
 [tool.pytest.ini_options]

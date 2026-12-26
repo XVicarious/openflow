@@ -1,0 +1,905 @@
+"""Grid geometry, walls, warps, links, D4 signatures, and solution verification."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+
+Coord = tuple[int, int]
+WallEdge = tuple[int, int]
+DIRS: tuple[Coord, ...] = ((-1, 0), (1, 0), (0, -1), (0, 1))
+LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+def normalize_walls(
+    walls: object,
+    rows: int,
+    cols: int,
+) -> list[WallEdge]:
+    """Normalize walls from coord pairs [[[r1,c1],[r2,c2]],...] or flat (u,v) into sorted flat edges."""
+    if not walls:
+        return []
+    out: set[WallEdge] = set()
+    for item in walls:  # type: ignore[union-attr]
+        a, b = item
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+            u = int(a[0]) * cols + int(a[1])
+            v = int(b[0]) * cols + int(b[1])
+        else:
+            u = int(a)
+            v = int(b)
+        r1, c1 = divmod(u, cols)
+        r2, c2 = divmod(v, cols)
+        if not (0 <= r1 < rows and 0 <= c1 < cols and 0 <= r2 < rows and 0 <= c2 < cols):
+            continue
+        if abs(r1 - r2) + abs(c1 - c2) != 1:
+            continue
+        out.add((u, v) if u < v else (v, u))
+    return sorted(out)
+
+
+def walls_to_json(walls: list[WallEdge] | set[WallEdge], cols: int) -> list[list[list[int]]]:
+    """Convert flat wall edges to sorted JSON coordinate pairs [[[r1,c1],[r2,c2]],...]."""
+    out = []
+    for u, v in sorted(walls):
+        r1, c1 = divmod(u, cols)
+        r2, c2 = divmod(v, cols)
+        out.append([[r1, c1], [r2, c2]])
+    return out
+
+
+def build_grid_neighbors(
+    rows: int,
+    cols: int,
+    walls: set[WallEdge] | frozenset[WallEdge] | None = None,
+    warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+) -> tuple[tuple[int, ...], ...]:
+    """Precompute flat 1D neighbor table, omitting walls and adding warp portals."""
+    wall_set = walls or frozenset()
+    warp_set = warps or frozenset()
+    adj: list[list[int]] = []
+    for r in range(rows):
+        for c in range(cols):
+            u = r * cols + c
+            ns: list[int] = []
+            for dr, dc in DIRS:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols:
+                    v = nr * cols + nc
+                    edge = (u, v) if u < v else (v, u)
+                    if edge not in wall_set:
+                        ns.append(v)
+            adj.append(ns)
+    for u, v in warp_set:
+        if u < v and 0 <= u < len(adj) and 0 <= v < len(adj):
+            if v not in adj[u]:
+                adj[u].append(v)
+            if u not in adj[v]:
+                adj[v].append(u)
+    return tuple(tuple(ns) for ns in adj)
+
+
+def normalize_warps(
+    warps: object,
+    rows: int,
+    cols: int,
+) -> list[WallEdge]:
+    """Normalize warps from coord pairs [[[r1,c1],[r2,c2]],...] or flat (u,v) into sorted flat edges."""
+    if not warps:
+        return []
+    out: set[WallEdge] = set()
+    for item in warps:  # type: ignore[union-attr]
+        a, b = item
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+            u = int(a[0]) * cols + int(a[1])
+            v = int(b[0]) * cols + int(b[1])
+        else:
+            u = int(a)
+            v = int(b)
+        r1, c1 = divmod(u, cols)
+        r2, c2 = divmod(v, cols)
+        if not (0 <= r1 < rows and 0 <= c1 < cols and 0 <= r2 < rows and 0 <= c2 < cols):
+            continue
+        if u == v or abs(r1 - r2) + abs(c1 - c2) == 1:
+            continue
+        out.add((u, v) if u < v else (v, u))
+    return sorted(out)
+
+
+def generate_warps(
+    rows: int,
+    cols: int,
+    mode: str,
+    warp_count: int | None,
+    rng: random.Random,
+) -> list[WallEdge]:
+    """Generate border warp portal pairs for 'horizontal', 'vertical', 'torus', or 'edges'."""
+    m = mode.lower()
+    if m == "none" or (rows < 3 and cols < 3):
+        return []
+    h_warps: list[WallEdge] = (
+        [(r * cols, r * cols + (cols - 1)) for r in range(rows)] if cols >= 3 else []
+    )
+    v_warps: list[WallEdge] = (
+        [(c, (rows - 1) * cols + c) for c in range(cols)] if rows >= 3 else []
+    )
+    if m == "horizontal":
+        return sorted(h_warps)
+    if m == "vertical":
+        return sorted(v_warps)
+    if m == "torus":
+        return sorted(h_warps + v_warps)
+    if m == "edges":
+        pool = h_warps + v_warps
+        if not pool:
+            return []
+        target = warp_count if (warp_count is not None and warp_count > 0) else max(2, (rows + cols) // 4)
+        target = min(target, len(pool))
+        return sorted(rng.sample(pool, target))
+    return []
+
+
+def normalize_links(
+    links: object,
+    rows: int,
+    cols: int,
+) -> list[WallEdge]:
+    """Normalize link junction pairs from coord pairs or flat (u,v) into sorted flat edges."""
+    if not links:
+        return []
+    out: set[WallEdge] = set()
+    for item in links:  # type: ignore[union-attr]
+        a, b = item
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+            u = int(a[0]) * cols + int(a[1])
+            v = int(b[0]) * cols + int(b[1])
+        else:
+            u = int(a)
+            v = int(b)
+        if u == v or not (0 <= u < rows * cols and 0 <= v < rows * cols):
+            continue
+        out.add((u, v) if u < v else (v, u))
+    return sorted(out)
+
+
+def extract_links(
+    rows: int,
+    cols: int,
+    endpoints: dict[int, tuple[Coord, Coord]],
+    mode: str,
+    link_count: int | None,
+    nbrs: tuple[tuple[int, ...], ...],
+    rng: random.Random,
+) -> list[WallEdge]:
+    """Select linked endpoint junctions between adjacent distinct colors."""
+    m = mode.lower()
+    if m == "none" or len(endpoints) < 2:
+        return []
+
+    ep_to_color: dict[int, int] = {}
+    for c, ((r1, c1), (r2, c2)) in endpoints.items():
+        ep_to_color[r1 * cols + c1] = c
+        ep_to_color[r2 * cols + c2] = c
+
+    cand_edges: list[WallEdge] = []
+    seen_e: set[WallEdge] = set()
+    for u, cu in ep_to_color.items():
+        for v in nbrs[u]:
+            cv = ep_to_color.get(v)
+            if cv is not None and cv != cu:
+                edge = (u, v) if u < v else (v, u)
+                if edge not in seen_e:
+                    seen_e.add(edge)
+                    cand_edges.append(edge)
+    if not cand_edges:
+        return []
+
+    rng.shuffle(cand_edges)
+    if m == "pairs":
+        target = link_count if (link_count is not None and link_count > 0) else max(1, len(endpoints) // 2)
+        used_cells: set[int] = set()
+        used_colors: set[int] = set()
+        chosen: list[WallEdge] = []
+        for u, v in cand_edges:
+            if len(chosen) >= target:
+                break
+            cu, cv = ep_to_color[u], ep_to_color[v]
+            if u in used_cells or v in used_cells or cu in used_colors or cv in used_colors:
+                continue
+            used_cells.add(u)
+            used_cells.add(v)
+            used_colors.add(cu)
+            used_colors.add(cv)
+            chosen.append((u, v))
+        return sorted(chosen)
+
+    if m == "chain":
+        target = link_count if (link_count is not None and link_count > 0) else len(endpoints) - 1
+        # Greedy DFS-like extension from random starting endpoint edge
+        used_cells: set[int] = set()
+        best: list[WallEdge] = []
+        starts = cand_edges[: min(len(cand_edges), 12)]
+        for su, sv in starts:
+            # Track colors visited in this chain to keep it a simple color chain
+            chain = [(su, sv)]
+            u_cells = {su, sv}
+            u_colors = {ep_to_color[su], ep_to_color[sv]}
+            head_cell = sv
+            head_color = ep_to_color[sv]
+            while len(chain) < target:
+                # Move to the other endpoint of head_color
+                s_ep, e_ep = endpoints[head_color]
+                s_idx = s_ep[0] * cols + s_ep[1]
+                e_idx = e_ep[0] * cols + e_ep[1]
+                other_ep = e_idx if head_cell == s_idx else s_idx
+                if other_ep in u_cells:
+                    break
+                nxt_options = [
+                    ni
+                    for ni in nbrs[other_ep]
+                    if ni in ep_to_color
+                    and ni not in u_cells
+                    and ep_to_color[ni] not in u_colors
+                ]
+                if not nxt_options:
+                    break
+                nxt = nxt_options[int(rng.random() * len(nxt_options))]
+                edge = (other_ep, nxt) if other_ep < nxt else (nxt, other_ep)
+                chain.append(edge)
+                u_cells.add(other_ep)
+                u_cells.add(nxt)
+                u_colors.add(ep_to_color[nxt])
+                head_cell = nxt
+                head_color = ep_to_color[nxt]
+            if len(chain) > len(best):
+                best = chain
+                if len(best) >= target:
+                    break
+        return sorted(best)
+
+    if m == "loop":
+        # Close a full Hamiltonian cycle over all colors: c0->c1->...->c(K-1)->c0
+        k = len(endpoints)
+        if k < 2:
+            return []
+        ep_pair = {
+            c: (s[0] * cols + s[1], e[0] * cols + e[1])
+            for c, (s, e) in endpoints.items()
+        }
+
+        def _dfs_loop(
+            cur_exit: int,
+            start_entry: int,
+            used_colors: set[int],
+            chain_links: list[WallEdge],
+        ) -> bool:
+            if len(used_colors) == k:
+                if start_entry in nbrs[cur_exit]:
+                    edge = (cur_exit, start_entry) if cur_exit < start_entry else (start_entry, cur_exit)
+                    chain_links.append(edge)
+                    return True
+                return False
+            cands = [
+                ni for ni in nbrs[cur_exit]
+                if ni in ep_to_color and ep_to_color[ni] not in used_colors
+            ]
+            rng.shuffle(cands)
+            for ni in cands:
+                nc = ep_to_color[ni]
+                a, b = ep_pair[nc]
+                nxt_exit = b if ni == a else a
+                edge = (cur_exit, ni) if cur_exit < ni else (ni, cur_exit)
+                used_colors.add(nc)
+                chain_links.append(edge)
+                if _dfs_loop(nxt_exit, start_entry, used_colors, chain_links):
+                    return True
+                chain_links.pop()
+                used_colors.discard(nc)
+            return False
+
+        colors_list = list(endpoints.keys())
+        rng.shuffle(colors_list)
+        for start_c in colors_list[: min(k, 4)]:
+            s0, s1 = ep_pair[start_c]
+            for start_entry, start_exit in ((s0, s1), (s1, s0)):
+                used_colors = {start_c}
+                chain_links: list[WallEdge] = []
+                if _dfs_loop(start_exit, start_entry, used_colors, chain_links):
+                    return sorted(chain_links)
+        return []
+
+    return []
+
+
+def _walls_graph_valid(
+    rows: int,
+    cols: int,
+    walls: set[WallEdge],
+    min_degree: int = 2,
+) -> bool:
+    """Verify graph stays connected and every cell meets min_degree."""
+    total = rows * cols
+    nbrs = build_grid_neighbors(rows, cols, walls)
+    for ns in nbrs:
+        if len(ns) < min_degree:
+            return False
+    seen = bytearray(total)
+    stack = [0]
+    seen[0] = 1
+    count = 1
+    while stack:
+        cur = stack.pop()
+        for ni in nbrs[cur]:
+            if not seen[ni]:
+                seen[ni] = 1
+                count += 1
+                stack.append(ni)
+    return count == total
+
+
+def generate_walls(
+    rows: int,
+    cols: int,
+    mode: str,
+    wall_count: int | None,
+    fill_all: bool,
+    rng: random.Random,
+) -> list[WallEdge]:
+    """Generate interior edge walls for 'random' or 'courtyard' modes."""
+    m = mode.lower()
+    if m == "none" or rows * cols < 9:
+        return []
+    min_deg = 2 if fill_all else 1
+    walls: set[WallEdge] = set()
+
+    if m == "courtyard":
+        # Pick an interior rectangle and wall its perimeter except 2-3 doorways.
+        max_h = max(1, rows - 2)
+        max_w = max(1, cols - 2)
+        for _ in range(24):
+            rh = rng.randint(min(2, max_h), min(max_h, max(2, rows - 2)))
+            rw = rng.randint(min(2, max_w), min(max_w, max(2, cols - 2)))
+            r1 = rng.randint(1, max(1, rows - rh - 1)) if rows > rh + 1 else 0
+            c1 = rng.randint(1, max(1, cols - rw - 1)) if cols > rw + 1 else 0
+            r2 = r1 + rh - 1
+            c2 = c1 + rw - 1
+            perim: list[WallEdge] = []
+            for c in range(c1, c2 + 1):
+                if r1 > 0:
+                    u, v = (r1 - 1) * cols + c, r1 * cols + c
+                    perim.append((u, v))
+                if r2 + 1 < rows:
+                    u, v = r2 * cols + c, (r2 + 1) * cols + c
+                    perim.append((u, v))
+            for r in range(r1, r2 + 1):
+                if c1 > 0:
+                    u, v = r * cols + (c1 - 1), r * cols + c1
+                    perim.append((u, v))
+                if c2 + 1 < cols:
+                    u, v = r * cols + c2, r * cols + (c2 + 1)
+                    perim.append((u, v))
+            if len(perim) < 4:
+                continue
+            doors = rng.randint(2, min(4, max(2, len(perim) // 3)))
+            door_edges = set(rng.sample(perim, doors))
+            cand = set(perim) - door_edges
+            if _walls_graph_valid(rows, cols, cand, min_degree=min_deg):
+                walls = cand
+                break
+        if wall_count is not None and wall_count > len(walls):
+            extra_target = wall_count - len(walls)
+            all_edges = [
+                (r * cols + c, r * cols + c + 1)
+                for r in range(rows)
+                for c in range(cols - 1)
+            ] + [
+                (r * cols + c, (r + 1) * cols + c)
+                for r in range(rows - 1)
+                for c in range(cols)
+            ]
+            rng.shuffle(all_edges)
+            added = 0
+            for e in all_edges:
+                if added >= extra_target:
+                    break
+                if e in walls:
+                    continue
+                walls.add(e)
+                if _walls_graph_valid(rows, cols, walls, min_degree=min_deg):
+                    added += 1
+                else:
+                    walls.discard(e)
+        return sorted(walls)
+
+    if m == "random":
+        target = wall_count if (wall_count is not None and wall_count > 0) else max(1, (rows * cols) // 8)
+        all_edges = [
+            (r * cols + c, r * cols + c + 1)
+            for r in range(rows)
+            for c in range(cols - 1)
+        ] + [
+            (r * cols + c, (r + 1) * cols + c)
+            for r in range(rows - 1)
+            for c in range(cols)
+        ]
+        rng.shuffle(all_edges)
+        for e in all_edges:
+            if len(walls) >= target:
+                break
+            walls.add(e)
+            if not _walls_graph_valid(rows, cols, walls, min_degree=min_deg):
+                walls.discard(e)
+        return sorted(walls)
+
+    return []
+
+
+def infer_color_range(
+    rows: int,
+    cols: int,
+    fill_all: bool = True,
+    min_path_len: int = 3,
+) -> tuple[int, int]:
+    small, large = sorted((rows, cols))
+    area = rows * cols
+    square_table = {
+        5: (4, 5),
+        6: (5, 6),
+        7: (6, 7),
+        8: (7, 9),
+        9: (8, 10),
+        10: (9, 11),
+        11: (11, 12),
+        12: (12, 13),
+        13: (13, 14),
+        14: (14, 15),
+        15: (15, 16),
+    }
+    if small == large and small in square_table:
+        low, high = square_table[small]
+    elif small == 5 and 6 <= large <= 11:
+        low, high = 4, 6
+    elif small == 6 and 7 <= large <= 12:
+        low, high = 5, 7
+    elif small == 7 and 8 <= large <= 13:
+        low, high = 7, 9
+    elif small == 8 and 9 <= large <= 14:
+        low, high = 8, 11
+    elif small == 9 and 10 <= large <= 15:
+        low, high = 10, 13
+    elif (small, large) == (10, 12):
+        low, high = 11, 12
+    elif (small, large) == (11, 13):
+        low, high = 12, 13
+    elif (small, large) == (12, 14):
+        low, high = 13, 14
+    else:
+        target = max(1, round(area / (5.0 + 0.65 * small)))
+        low = max(1, target - 1)
+        high = max(low, target + 1)
+
+    max_cap = max(1, area // max(1, min_path_len)) if fill_all else max(1, area // 2)
+    return min(low, max_cap), min(high, max_cap)
+
+
+def parse_color_range(
+    raw_colors: object, rows: int, cols: int, fill_all: bool, min_path_len: int
+) -> tuple[int, int]:
+    max_cap = max(1, (rows * cols) // max(1, min_path_len)) if fill_all else max(1, (rows * cols) // 2)
+    if raw_colors is None or (
+        isinstance(raw_colors, str) and raw_colors.strip().lower() in ("auto", "infer")
+    ):
+        return infer_color_range(rows, cols, fill_all, min_path_len)
+    if isinstance(raw_colors, int) and not isinstance(raw_colors, bool):
+        low = high = raw_colors
+    elif isinstance(raw_colors, (list, tuple)) and len(raw_colors) == 2:
+        low, high = int(raw_colors[0]), int(raw_colors[1])
+    elif isinstance(raw_colors, str):
+        s = raw_colors.strip()
+        if "-" in s:
+            parts = [p.strip() for p in s.split("-", 1)]
+            low, high = int(parts[0]), int(parts[1])
+        else:
+            low = high = int(s)
+    else:
+        raise ValueError(f"Invalid num_colors specification: {raw_colors!r}")
+
+    if low < 1 or high < low:
+        raise ValueError(f"Invalid color range [{low}, {high}]")
+    if fill_all:
+        low = min(low, max_cap)
+        high = min(high, max_cap)
+    return low, high
+
+
+def color_rules_key(
+    rows: int,
+    cols: int,
+    color_min: int,
+    color_max: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    wall_mode: str = "none",
+    wall_count: int | None = None,
+    warp_mode: str = "none",
+    warp_count: int | None = None,
+    link_mode: str = "none",
+    link_count: int | None = None,
+) -> str:
+    color_tag = f"c{color_min}" if color_min == color_max else f"c{color_min}-{color_max}"
+    parts = [f"{rows}x{cols}_{color_tag}_fill{int(fill_all)}_nst{int(forbid_self_touch)}"]
+    wm = str(wall_mode).lower()
+    if wm and wm != "none":
+        wc = f"{wall_count}" if wall_count is not None else ""
+        parts.append(f"w{wm}{wc}")
+    wrm = str(warp_mode).lower()
+    if wrm and wrm != "none":
+        wrc = f"{warp_count}" if warp_count is not None else ""
+        parts.append(f"wr{wrm}{wrc}")
+    lkm = str(link_mode).lower()
+    if lkm and lkm != "none":
+        lkc = f"{link_count}" if link_count is not None else ""
+        parts.append(f"lk{lkm}{lkc}")
+    return "_".join(parts)
+
+
+def _raw_endpoint_string(endpoints: dict[int, tuple[Coord, Coord]]) -> str:
+    pairs = sorted((min(s, e), max(s, e)) for s, e in endpoints.values())
+    return "|".join(f"{r1},{c1}-{r2},{c2}" for (r1, c1), (r2, c2) in pairs)
+
+
+def _transform_coord(r: int, c: int, rows: int, cols: int, t: int) -> Coord:
+    if t == 0:
+        return (r, c)
+    if t == 1:
+        return (c, rows - 1 - r)
+    if t == 2:
+        return (rows - 1 - r, cols - 1 - c)
+    if t == 3:
+        return (cols - 1 - c, r)
+    if t == 4:
+        return (r, cols - 1 - c)
+    if t == 5:
+        return (rows - 1 - r, c)
+    if t == 6:
+        return (c, r)
+    return (cols - 1 - c, rows - 1 - r)
+
+
+def _raw_walls_string(walls: list[WallEdge], cols: int) -> str:
+    parts = []
+    for u, v in sorted(walls):
+        r1, c1 = divmod(u, cols)
+        r2, c2 = divmod(v, cols)
+        parts.append(f"{r1},{c1}-{r2},{c2}")
+    return "|".join(parts)
+
+
+def canonical_endpoint_signature(
+    rows: int,
+    cols: int,
+    endpoints: dict[int, tuple[Coord, Coord]],
+    as_blob: bool = True,
+    walls: list[WallEdge] | set[WallEdge] | None = None,
+    warps: list[WallEdge] | set[WallEdge] | None = None,
+    links: list[WallEdge] | set[WallEdge] | None = None,
+) -> bytes | str:
+    transforms = range(8) if rows == cols else (0, 2, 4, 5)
+    norm_walls = sorted(walls) if walls else []
+    norm_warps = sorted(warps) if warps else []
+    norm_links = sorted(links) if links else []
+    best: str | None = None
+    for t in transforms:
+        transformed = {
+            c: (
+                _transform_coord(s[0], s[1], rows, cols, t),
+                _transform_coord(e[0], e[1], rows, cols, t),
+            )
+            for c, (s, e) in endpoints.items()
+        }
+        sig = _raw_endpoint_string(transformed)
+        if norm_walls:
+            t_walls: list[WallEdge] = []
+            for u, v in norm_walls:
+                r1, c1 = divmod(u, cols)
+                r2, c2 = divmod(v, cols)
+                a = _transform_coord(r1, c1, rows, cols, t)
+                b = _transform_coord(r2, c2, rows, cols, t)
+                ua = a[0] * cols + a[1]
+                ub = b[0] * cols + b[1]
+                t_walls.append((ua, ub) if ua < ub else (ub, ua))
+            sig = f"{sig}||{_raw_walls_string(t_walls, cols)}"
+        if norm_warps:
+            t_warps: list[WallEdge] = []
+            for u, v in norm_warps:
+                r1, c1 = divmod(u, cols)
+                r2, c2 = divmod(v, cols)
+                a = _transform_coord(r1, c1, rows, cols, t)
+                b = _transform_coord(r2, c2, rows, cols, t)
+                ua = a[0] * cols + a[1]
+                ub = b[0] * cols + b[1]
+                t_warps.append((ua, ub) if ua < ub else (ub, ua))
+            sig = f"{sig}##{_raw_walls_string(t_warps, cols)}"
+        if norm_links:
+            t_links: list[WallEdge] = []
+            for u, v in norm_links:
+                r1, c1 = divmod(u, cols)
+                r2, c2 = divmod(v, cols)
+                a = _transform_coord(r1, c1, rows, cols, t)
+                b = _transform_coord(r2, c2, rows, cols, t)
+                ua = a[0] * cols + a[1]
+                ub = b[0] * cols + b[1]
+                t_links.append((ua, ub) if ua < ub else (ub, ua))
+            sig = f"{sig}@@{_raw_walls_string(t_links, cols)}"
+        if best is None or sig < best:
+            best = sig
+    assert best is not None
+    digest = hashlib.sha256(best.encode("utf-8")).digest()
+    return digest[:8] if as_blob else digest[:8].hex()
+
+
+def canonical_board_key(
+    grid: list[list[int]],
+    rows: int,
+    cols: int,
+    empty: int = -1,
+    walls: list[WallEdge] | set[WallEdge] | None = None,
+    warps: list[WallEdge] | set[WallEdge] | None = None,
+    links: list[WallEdge] | set[WallEdge] | None = None,
+) -> str:
+    """D4 dihedral + color-permutation canonical hash for deduplication."""
+    transforms = range(8) if rows == cols else (0, 2, 4, 5)
+    norm_walls = sorted(walls) if walls else []
+    norm_warps = sorted(warps) if warps else []
+    norm_links = sorted(links) if links else []
+    need_map = bool(norm_walls or norm_warps or norm_links)
+    best_obj: tuple[object, ...] | None = None
+    best_payload: bytes | None = None
+    for t in transforms:
+        remap: dict[int, int] = {}
+        next_id = 0
+        canon_rows = []
+        coord_map: dict[Coord, Coord] = {}
+        for r in range(rows):
+            row_vals = []
+            for c in range(cols):
+                sr, sc = _transform_coord(r, c, rows, cols, t)
+                if need_map:
+                    coord_map[(sr, sc)] = (r, c)
+                val = grid[sr][sc]
+                if val == empty:
+                    row_vals.append(empty)
+                else:
+                    if val not in remap:
+                        remap[val] = next_id
+                        next_id += 1
+                    row_vals.append(remap[val])
+            canon_rows.append(tuple(row_vals))
+        cand_grid = tuple(canon_rows)
+        if need_map:
+            t_walls: list[WallEdge] = []
+            for u, v in norm_walls:
+                a = coord_map[divmod(u, cols)]
+                b = coord_map[divmod(v, cols)]
+                ua = a[0] * cols + a[1]
+                ub = b[0] * cols + b[1]
+                t_walls.append((ua, ub) if ua < ub else (ub, ua))
+            t_warps: list[WallEdge] = []
+            for u, v in norm_warps:
+                a = coord_map[divmod(u, cols)]
+                b = coord_map[divmod(v, cols)]
+                ua = a[0] * cols + a[1]
+                ub = b[0] * cols + b[1]
+                t_warps.append((ua, ub) if ua < ub else (ub, ua))
+            t_links: list[WallEdge] = []
+            for u, v in norm_links:
+                a = coord_map[divmod(u, cols)]
+                b = coord_map[divmod(v, cols)]
+                ua = a[0] * cols + a[1]
+                ub = b[0] * cols + b[1]
+                t_links.append((ua, ub) if ua < ub else (ub, ua))
+            if norm_links:
+                cand_obj: tuple[object, ...] = (cand_grid, tuple(sorted(t_walls)), tuple(sorted(t_warps)), tuple(sorted(t_links)))
+            elif norm_warps:
+                cand_obj = (cand_grid, tuple(sorted(t_walls)), tuple(sorted(t_warps)))
+            else:
+                cand_obj = (cand_grid, tuple(sorted(t_walls)))
+            if best_obj is None or cand_obj < best_obj:
+                best_obj = cand_obj
+                best_payload = json.dumps(cand_obj, separators=(",", ":")).encode("utf-8")
+        else:
+            cand_obj = cand_grid
+            if best_obj is None or cand_obj < best_obj:
+                best_obj = cand_obj
+                best_payload = json.dumps(cand_grid, separators=(",", ":")).encode("utf-8")
+    assert best_payload is not None
+    return hashlib.sha256(best_payload).hexdigest()
+
+
+def level_dedupe_key(item: dict) -> str:
+    rows = int(item["rows"])
+    cols = int(item["cols"])
+    fill_all = int(bool(item.get("fill_all", True)))
+    nst = int(bool(item.get("forbid_self_touch", True)))
+    walls = normalize_walls(item.get("walls"), rows, cols)
+    warps = normalize_warps(item.get("warps"), rows, cols)
+    links = normalize_links(item.get("links"), rows, cols)
+    p_key = canonical_board_key(item["puzzle"], rows, cols, walls=walls, warps=warps, links=links)
+    sols = item.get("solutions") or []
+    if sols:
+        s_key = canonical_board_key(sols[0], rows, cols, walls=walls, warps=warps, links=links)
+        return f"f{fill_all}n{nst}:{p_key}:{s_key}"
+    return f"f{fill_all}n{nst}:{p_key}"
+
+
+def neighbors(r: int, c: int, rows: int, cols: int) -> list[Coord]:
+    out = []
+    for dr, dc in DIRS:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < rows and 0 <= nc < cols:
+            out.append((nr, nc))
+    return out
+
+
+def touches_own_path_illegally(
+    grid: list[list[int]],
+    color: int,
+    nr: int,
+    nc: int,
+    prev: Coord,
+    rows: int,
+    cols: int,
+    goal: Coord | None = None,
+) -> bool:
+    for ar, ac in neighbors(nr, nc, rows, cols):
+        if (ar, ac) == prev:
+            continue
+        if goal is not None and (ar, ac) == goal:
+            continue
+        if grid[ar][ac] == color:
+            return True
+    return False
+
+
+def verify_solution_paths(
+    sol: list[list[int]],
+    puzzle: list[list[int]],
+    rows: int,
+    cols: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    walls: object = None,
+    warps: object = None,
+    links: object = None,
+) -> tuple[bool, str]:
+    if len(sol) != rows or any(len(row) != cols for row in sol):
+        return False, "dimensions_mismatch"
+    for r in range(rows):
+        for c in range(cols):
+            pe = puzzle[r][c]
+            if pe != -1 and sol[r][c] != pe:
+                return False, f"endpoint_mismatch@({r},{c})"
+            if fill_all and sol[r][c] == -1:
+                return False, f"unfilled@({r},{c})"
+
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    link_list = normalize_links(links, rows, cols) if links else []
+    nbrs_table = build_grid_neighbors(rows, cols, wall_set, warp_set)
+    colors = {v for row in sol for v in row if v != -1}
+    for col in colors:
+        cells = [r * cols + c for r in range(rows) for c in range(cols) if sol[r][c] == col]
+        cell_set = set(cells)
+        adj = {u: [v for v in nbrs_table[u] if v in cell_set] for u in cells}
+        ends = [p for p, nbrs in adj.items() if len(nbrs) == 1]
+        if len(ends) != 2 or any(len(nbrs) > 2 for nbrs in adj.values()):
+            return False, f"branch_or_cycle_color_{col}"
+
+        seen = {ends[0]}
+        stack = [ends[0]]
+        while stack:
+            cur = stack.pop()
+            for nxt in adj[cur]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        if len(seen) != len(cells):
+            return False, f"disconnected_color_{col}"
+
+    for u, v in link_list:
+        r1, c1 = divmod(u, cols)
+        r2, c2 = divmod(v, cols)
+        pu, pv = puzzle[r1][c1], puzzle[r2][c2]
+        if pu == -1 or pv == -1 or pu == pv:
+            return False, f"invalid_link_endpoints@({r1},{c1})-({r2},{c2})"
+        if v not in nbrs_table[u]:
+            return False, f"link_not_adjacent@({r1},{c1})-({r2},{c2})"
+
+    return True, "ok"
+
+
+def compute_level_metrics(level: dict) -> dict:
+    rows = int(level["rows"])
+    cols = int(level["cols"])
+    puzzle = level["puzzle"]
+    sols = level.get("solutions") or []
+    sol = sols[0] if sols else puzzle
+    endpoints = level.get("endpoints") or {}
+
+    manhattan_sum = 0
+    border_eps = 0
+    interior_eps = 0
+    for _label, pts in endpoints.items():
+        if not isinstance(pts, (list, tuple)) or len(pts) != 2:
+            continue
+        p1, p2 = pts[0], pts[1]
+        manhattan_sum += abs(p1[0] - p2[0]) + abs(p1[1] - p2[1])
+        for r, c in (p1, p2):
+            if r == 0 or r == rows - 1 or c == 0 or c == cols - 1:
+                border_eps += 1
+            else:
+                interior_eps += 1
+
+    total_eps = max(1, border_eps + interior_eps)
+    interior_ratio = round(interior_eps / total_eps, 4)
+
+    wall_set = set(normalize_walls(level.get("walls"), rows, cols)) if level.get("walls") else set()
+    turns = 0
+    colors = {v for row in sol for v in row if v != -1}
+    for col in colors:
+        cells = [(r, c) for r in range(rows) for c in range(cols) if sol[r][c] == col]
+        cell_set = set(cells)
+        deg: dict[Coord, list[Coord]] = {}
+        for r, c in cells:
+            u = r * cols + c
+            ns_list: list[Coord] = []
+            for dr, dc in DIRS:
+                nr, nc = r + dr, c + dc
+                if (nr, nc) in cell_set:
+                    if wall_set:
+                        v = nr * cols + nc
+                        edge = (u, v) if u < v else (v, u)
+                        if edge in wall_set:
+                            continue
+                    ns_list.append((nr, nc))
+            deg[(r, c)] = ns_list
+        ends = [p for p, nbrs in deg.items() if len(nbrs) == 1]
+        if len(ends) != 2:
+            continue
+        prev = None
+        curr = ends[0]
+        prev_dir = None
+        while True:
+            nxt = next((n for n in deg[curr] if n != prev), None)
+            if nxt is None:
+                break
+            step_dir = (nxt[0] - curr[0], nxt[1] - curr[1])
+            if prev_dir is not None and step_dir != prev_dir:
+                turns += 1
+            prev_dir = step_dir
+            prev, curr = curr, nxt
+
+    puzzle_eps = sum(1 for row in puzzle for v in row if v != -1)
+    return {
+        "manhattan_sum": manhattan_sum,
+        "turn_count": turns,
+        "interior_endpoint_ratio": interior_ratio,
+        "endpoint_cells": puzzle_eps,
+    }
+
+
+def format_grid(grid: list[list[int]]) -> str:
+    return "\n".join(
+        " ".join("." if v == -1 else LABELS[v] for v in row) for row in grid
+    )
+
+
+def endpoints_to_grid(
+    rows: int, cols: int, endpoints: dict[int, tuple[Coord, Coord]]
+) -> list[list[int]]:
+    grid = [[-1] * cols for _ in range(rows)]
+    for c, (s, e) in endpoints.items():
+        grid[s[0]][s[1]] = c
+        grid[e[0]][e[1]] = c
+    return grid

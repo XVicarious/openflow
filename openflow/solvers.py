@@ -1,0 +1,445 @@
+"""Puzzle solvers: flat 1D DFS backtracking and optional python-sat CEGAR solver."""
+
+from __future__ import annotations
+
+from openflow.geometry import (
+    Coord,
+    build_grid_neighbors,
+    normalize_walls,
+    normalize_warps,
+)
+
+
+def solve_puzzle(
+    rows: int,
+    cols: int,
+    endpoints: dict[int, tuple[Coord, Coord]],
+    fill_all: bool,
+    forbid_self_touch: bool,
+    max_solutions: int = 2,
+    max_nodes: int = 150000,
+    flood_prune: bool = True,
+    walls: object = None,
+    warps: object = None,
+) -> tuple[list[list[list[int]]], int, bool]:
+    total_cells = rows * cols
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    nbrs = build_grid_neighbors(rows, cols, wall_set, warp_set)
+
+    orig_colors = sorted(endpoints.keys())
+    num_colors = len(orig_colors)
+    grid: list[int] = [-1] * total_cells
+    heads: list[int] = [0] * num_colors
+    goals: list[int] = [0] * num_colors
+    done: list[bool] = [False] * num_colors
+
+    for ci, orig_c in enumerate(orig_colors):
+        (sr, sc), (er, ec) = endpoints[orig_c]
+        si = sr * cols + sc
+        ei = er * cols + ec
+        grid[si] = ci
+        grid[ei] = ci
+        heads[ci] = si
+        goals[ci] = ei
+
+    rem = total_cells - 2 * num_colors
+    active_count = num_colors
+    visited: list[int] = [0] * total_cells
+    stamp = 0
+    solutions: list[list[list[int]]] = []
+    seen: set = set()
+    nodes = 0
+    hit_limit = False
+
+    def has_dead_end(last_placed: int) -> bool:
+        nonlocal stamp
+        if not fill_all:
+            return False
+
+        for i in range(total_cells):
+            if grid[i] != -1:
+                continue
+            deg = 0
+            for ni in nbrs[i]:
+                val = grid[ni]
+                if val == -1:
+                    deg += 1
+                elif not done[val] and (ni == heads[val] or ni == goals[val]):
+                    deg += 1
+            if deg < 2:
+                return True
+
+        if not flood_prune or rem == 0:
+            return False
+
+        # Pinch check: skip flood-fill unless we're at root (-1), just finished
+        # a color (-2), or the last placed cell touched >=2 occupied/wall edges.
+        if last_placed >= 0:
+            pn = nbrs[last_placed]
+            occ_or_edge = 4 - len(pn)
+            for ni in pn:
+                if grid[ni] != -1:
+                    occ_or_edge += 1
+            if occ_or_edge < 2:
+                return False
+
+        stamp += 1
+        cur_stamp = stamp
+        for i in range(total_cells):
+            if grid[i] != -1 or visited[i] == cur_stamp:
+                continue
+            touches_active = False
+            stack = [i]
+            visited[i] = cur_stamp
+            while stack:
+                cur = stack.pop()
+                for ni in nbrs[cur]:
+                    val = grid[ni]
+                    if val == -1:
+                        if visited[ni] != cur_stamp:
+                            visited[ni] = cur_stamp
+                            stack.append(ni)
+                    elif not done[val] and (ni == heads[val] or ni == goals[val]):
+                        touches_active = True
+            if not touches_active:
+                return True
+        return False
+
+    def dfs(last_placed: int) -> None:
+        nonlocal nodes, hit_limit, rem, active_count
+        if len(solutions) >= max_solutions or hit_limit:
+            return
+        nodes += 1
+        if nodes > max_nodes:
+            hit_limit = True
+            return
+
+        if active_count == 0:
+            if fill_all and rem != 0:
+                return
+            sig = tuple(grid)
+            if sig not in seen:
+                seen.add(sig)
+                mapped = [v if v == -1 else orig_colors[v] for v in grid]
+                solutions.append([mapped[r * cols : (r + 1) * cols] for r in range(rows)])
+            return
+
+        best_c = -1
+        best_moves: list[int] = []
+        best_len = 5
+        for c in range(num_colors):
+            if done[c]:
+                continue
+            h = heads[c]
+            g = goals[c]
+            mv: list[int] = []
+            for ni in nbrs[h]:
+                if ni == g or grid[ni] == -1:
+                    if forbid_self_touch:
+                        bad = False
+                        for ai in nbrs[ni]:
+                            if ai != h and ai != g and grid[ai] == c:
+                                bad = True
+                                break
+                        if bad:
+                            continue
+                    mv.append(ni)
+            n_mv = len(mv)
+            if n_mv == 0:
+                return
+            if n_mv < best_len:
+                best_len = n_mv
+                best_c = c
+                best_moves = mv
+
+        if has_dead_end(last_placed):
+            return
+
+        prev_head = heads[best_c]
+        goal = goals[best_c]
+        for ni in best_moves:
+            if ni == goal:
+                done[best_c] = True
+                active_count -= 1
+                heads[best_c] = goal
+                dfs(-2)
+                heads[best_c] = prev_head
+                active_count += 1
+                done[best_c] = False
+            else:
+                grid[ni] = best_c
+                rem -= 1
+                heads[best_c] = ni
+                dfs(ni)
+                heads[best_c] = prev_head
+                rem += 1
+                grid[ni] = -1
+            if len(solutions) >= max_solutions or hit_limit:
+                return
+
+    dfs(-1)
+    return solutions, nodes, hit_limit
+
+
+def sat_available() -> bool:
+    """Return True if python-sat (pysat) is importable."""
+    try:
+        from pysat.solvers import Solver  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _at_most_k_clauses(lits: list[int], k: int) -> list[list[int]]:
+    """Return exact CNF clauses enforcing sum(lits) <= k for small len(lits) (<= 4)."""
+    from itertools import combinations
+
+    if k >= len(lits):
+        return []
+    return [[-x for x in combo] for combo in combinations(lits, k + 1)]
+
+
+def _at_least_k_clauses(lits: list[int], k: int) -> list[list[int]]:
+    """Return exact CNF clauses enforcing sum(lits) >= k for small len(lits) (<= 4)."""
+    from itertools import combinations
+
+    n = len(lits)
+    if k <= 0:
+        return []
+    if k > n:
+        return [[]]
+    return [list(combo) for combo in combinations(lits, n - k + 1)]
+
+
+def solve_puzzle_sat(
+    rows: int,
+    cols: int,
+    endpoints: dict[int, tuple[Coord, Coord]],
+    fill_all: bool,
+    forbid_self_touch: bool,
+    max_solutions: int = 2,
+    max_nodes: int = 150000,
+    solver_name: str = "cadical195",
+    walls: object = None,
+    warps: object = None,
+) -> tuple[list[list[list[int]]], int, bool]:
+    """Solve a Flow Free puzzle using python-sat with lazy cycle elimination."""
+    from pysat.solvers import Solver
+
+    total_cells = rows * cols
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    orig_colors = sorted(endpoints.keys())
+    num_colors = len(orig_colors)
+
+    if num_colors == 0:
+        return ([[[-1] * cols for _ in range(rows)]] if not fill_all else []), 0, False
+
+    # Variable allocator (1-indexed positive integers for DIMACS CNF).
+    next_var = 1
+
+    def new_var() -> int:
+        nonlocal next_var
+        v = next_var
+        next_var += 1
+        return v
+
+    # x[i][c]: cell i has internal color c.
+    ep_color: dict[int, int] = {}
+    for ci, orig_c in enumerate(orig_colors):
+        (sr, sc), (er, ec) = endpoints[orig_c]
+        ep_color[sr * cols + sc] = ci
+        ep_color[er * cols + ec] = ci
+
+    x: list[list[int]] = [[new_var() for _ in range(num_colors)] for _ in range(total_cells)]
+
+    # Undirected grid edges u < v (omits walled pairs, so walls also exempt self-touch).
+    edge_var: dict[tuple[int, int], int] = {}
+    inc: list[list[int]] = [[] for _ in range(total_cells)]
+    for r in range(rows):
+        for c in range(cols):
+            u = r * cols + c
+            if r + 1 < rows:
+                v = u + cols
+                if (u, v) not in wall_set:
+                    ev = new_var()
+                    edge_var[(u, v)] = ev
+                    inc[u].append(ev)
+                    inc[v].append(ev)
+            if c + 1 < cols:
+                v = u + 1
+                if (u, v) not in wall_set:
+                    ev = new_var()
+                    edge_var[(u, v)] = ev
+                    inc[u].append(ev)
+                    inc[v].append(ev)
+    for u, v in sorted(warp_set):
+        if (u, v) not in edge_var:
+            ev = new_var()
+            edge_var[(u, v)] = ev
+            inc[u].append(ev)
+            inc[v].append(ev)
+
+    # Optional occupancy vars when fill_all is False.
+    occ: list[int] | None = None if fill_all else [new_var() for _ in range(total_cells)]
+
+    clauses: list[list[int]] = []
+
+    # 1. Color assignment per cell.
+    for i in range(total_cells):
+        xi = x[i]
+        fixed_c = ep_color.get(i)
+        if fixed_c is not None:
+            for c in range(num_colors):
+                clauses.append([xi[c] if c == fixed_c else -xi[c]])
+            if occ is not None:
+                clauses.append([occ[i]])
+        else:
+            # At most one color per cell.
+            for c1 in range(num_colors):
+                v1 = xi[c1]
+                for c2 in range(c1 + 1, num_colors):
+                    clauses.append([-v1, -xi[c2]])
+            if fill_all:
+                clauses.append(list(xi))
+            else:
+                assert occ is not None
+                oi = occ[i]
+                for c in range(num_colors):
+                    clauses.append([-xi[c], oi])
+                clauses.append([-oi, *xi])
+
+    # 2. Degree constraints on active edges.
+    for i in range(total_cells):
+        ev_list = inc[i]
+        if i in ep_color:
+            clauses.extend(_at_least_k_clauses(ev_list, 1))
+            clauses.extend(_at_most_k_clauses(ev_list, 1))
+        elif fill_all:
+            clauses.extend(_at_least_k_clauses(ev_list, 2))
+            clauses.extend(_at_most_k_clauses(ev_list, 2))
+        else:
+            assert occ is not None
+            oi = occ[i]
+            for ev in ev_list:
+                clauses.append([-ev, oi])
+            for cl in _at_least_k_clauses(ev_list, 2):
+                clauses.append([-oi, *cl])
+            for cl in _at_most_k_clauses(ev_list, 2):
+                clauses.append([-oi, *cl])
+
+    # 3. Edge <-> same-color linking (and optional forbid_self_touch).
+    for (u, v), ev in edge_var.items():
+        xu = x[u]
+        xv = x[v]
+        for c in range(num_colors):
+            clauses.append([-ev, -xu[c], xv[c]])
+            clauses.append([-ev, xu[c], -xv[c]])
+            if forbid_self_touch:
+                clauses.append([-xu[c], -xv[c], ev])
+
+    # Fallback solver name if cadical195 isn't bundled in the installed pysat build.
+    chosen_name = solver_name
+    try:
+        sat = Solver(name=chosen_name, bootstrap_with=clauses)
+    except Exception:
+        chosen_name = "g4"
+        sat = Solver(name=chosen_name, bootstrap_with=clauses)
+
+    # Precompute inverse lookup for fast cycle extraction from model.
+    edge_items = list(edge_var.items())
+    solutions: list[list[list[int]]] = []
+    seen_grids: set[tuple[int, ...]] = set()
+    conflicts = 0
+    hit_limit = False
+
+    try:
+        while len(solutions) < max_solutions:
+            if max_nodes > 0:
+                sat.conf_budget(max(1000, max_nodes - conflicts))
+                res = sat.solve_limited(expect_interrupt=True)
+            else:
+                res = sat.solve()
+
+            stats = sat.accum_stats()
+            conflicts = int(stats.get("conflicts", conflicts))
+            if res is None:
+                hit_limit = True
+                break
+            if not res:
+                break
+
+            model = sat.get_model()
+            if model is None:
+                break
+            # Build fast truth table indexed by var id (1-based).
+            model_len = next_var
+            truth = bytearray(model_len)
+            for lit in model:
+                if lit > 0 and lit < model_len:
+                    truth[lit] = 1
+
+            # Build adjacency from active edges and eliminate disconnected cycles lazily.
+            adj: list[list[tuple[int, int]]] = [[] for _ in range(total_cells)]
+            for (u, v), ev in edge_items:
+                if truth[ev]:
+                    adj[u].append((v, ev))
+                    adj[v].append((u, ev))
+
+            visited = bytearray(total_cells)
+            cycle_clauses: list[list[int]] = []
+            for start in range(total_cells):
+                if visited[start] or not adj[start]:
+                    continue
+                comp_edges: set[int] = set()
+                has_endpoint = False
+                stack = [start]
+                visited[start] = 1
+                while stack:
+                    cur = stack.pop()
+                    if cur in ep_color:
+                        has_endpoint = True
+                    for nxt, ev in adj[cur]:
+                        comp_edges.add(ev)
+                        if not visited[nxt]:
+                            visited[nxt] = 1
+                            stack.append(nxt)
+                if not has_endpoint and comp_edges:
+                    cycle_clauses.append([-ev for ev in comp_edges])
+
+            if cycle_clauses:
+                for cl in cycle_clauses:
+                    sat.add_clause(cl)
+                continue
+
+            # Valid cycle-free solution: extract color grid.
+            flat_grid = [-1] * total_cells
+            block_clause: list[int] = []
+            for i in range(total_cells):
+                xi = x[i]
+                assigned = -1
+                for c in range(num_colors):
+                    if truth[xi[c]]:
+                        assigned = c
+                        break
+                if assigned != -1:
+                    flat_grid[i] = orig_colors[assigned]
+                if i not in ep_color:
+                    if assigned == -1:
+                        block_clause.extend(xi)
+                    else:
+                        block_clause.append(-xi[assigned])
+
+            sig = tuple(flat_grid)
+            if sig not in seen_grids:
+                seen_grids.add(sig)
+                solutions.append([flat_grid[r * cols : (r + 1) * cols] for r in range(rows)])
+
+            if not block_clause:
+                break
+            sat.add_clause(block_clause)
+    finally:
+        sat.delete()
+
+    return solutions, conflicts, hit_limit

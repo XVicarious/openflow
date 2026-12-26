@@ -1,0 +1,1330 @@
+"""Partition generators: backtracking, rewire, rem=0 scramble, and constructive links-loop."""
+
+from __future__ import annotations
+
+import random
+from collections import deque
+
+from openflow.geometry import (
+    Coord,
+    WallEdge,
+    build_grid_neighbors,
+    canonical_endpoint_signature,
+    endpoints_to_grid,
+    extract_links,
+    generate_walls,
+    generate_warps,
+    verify_solution_paths,
+)
+from openflow.solvers import sat_available, solve_puzzle, solve_puzzle_sat
+
+
+def _partition_state_viable_flat(
+    grid: list[int],
+    nbrs: tuple[tuple[int, ...], ...],
+    head: int,
+    placed: int,
+    rem: int,
+    colors_left_after: int,
+    min_path_len: int,
+    fill_all: bool,
+) -> bool:
+    if not fill_all:
+        return True
+    if rem < colors_left_after * min_path_len:
+        return False
+    # Only check for stranded empty components once no future colors remain
+    # to start fresh in those cells (dropping the false-positive exits < 2 check).
+    if colors_left_after != 0 or rem == 0:
+        return True
+
+    # Pinch check: only flood-fill if placing `placed` touches >=2 occupied/wall edges.
+    placed_nbrs = nbrs[placed]
+    occ_or_edge = 4 - len(placed_nbrs)
+    for ni in placed_nbrs:
+        if grid[ni] != -1:
+            occ_or_edge += 1
+    if occ_or_edge < 2:
+        return True
+
+    visited = bytearray(len(grid))
+    for i, val in enumerate(grid):
+        if val != -1 or visited[i]:
+            continue
+        touches_head = False
+        stack = [i]
+        visited[i] = 1
+        while stack:
+            cur = stack.pop()
+            for ni in nbrs[cur]:
+                if ni == head:
+                    touches_head = True
+                elif grid[ni] == -1 and not visited[ni]:
+                    visited[ni] = 1
+                    stack.append(ni)
+        if not touches_head:
+            return False
+
+    return True
+
+
+def generate_partition(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    max_nodes: int = 100000,
+    walls: set[WallEdge] | frozenset[WallEdge] | None = None,
+    warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+) -> tuple[tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None, int, bool]:
+    total_cells = rows * cols
+    if fill_all and num_colors * min_path_len > total_cells:
+        return None, 0, False
+    if max_path_len is not None and fill_all and num_colors * max_path_len < total_cells:
+        return None, 0, False
+
+    # Precompute flat 1D neighbor table (omits walls, adds warp portals).
+    nbrs = build_grid_neighbors(rows, cols, walls, warps)
+
+    grid: list[int] = [-1] * total_cells
+    paths: list[list[int]] = []
+    nodes = 0
+    hit_limit = False
+    _rand = rng.random
+    _shuffle = rng.shuffle
+    _max_len = max_path_len
+
+    def extend_path(color: int, path: list[int], colors_left_after: int, rem: int) -> bool:
+        nonlocal nodes, hit_limit
+        nodes += 1
+        if nodes > max_nodes:
+            hit_limit = True
+            return False
+
+        if fill_all and rem < colors_left_after * min_path_len:
+            return False
+        if (
+            _max_len is not None
+            and fill_all
+            and rem > (_max_len - len(path)) + colors_left_after * _max_len
+        ):
+            return False
+
+        plen = len(path)
+        can_finish = plen >= min_path_len
+        if colors_left_after == 0 and fill_all and rem != 0:
+            can_finish = False
+
+        head = path[-1]
+        cands: list[int] = []
+        if _max_len is None or plen < _max_len:
+            for ni in nbrs[head]:
+                if grid[ni] != -1:
+                    continue
+                if forbid_self_touch:
+                    bad = False
+                    for ai in nbrs[ni]:
+                        if ai != head and grid[ai] == color:
+                            bad = True
+                            break
+                    if bad:
+                        continue
+                cands.append(ni)
+
+        nc = len(cands)
+        if nc == 2:
+            if _rand() < 0.5:
+                cands[0], cands[1] = cands[1], cands[0]
+        elif nc == 3:
+            if _rand() < 0.5:
+                cands[0], cands[1] = cands[1], cands[0]
+            r = _rand()
+            if r < 0.3333333333333333:
+                cands[0], cands[2] = cands[2], cands[0]
+            elif r < 0.6666666666666667:
+                cands[1], cands[2] = cands[2], cands[1]
+        elif nc > 3:
+            _shuffle(cands)
+
+        if colors_left_after == 0 and fill_all:
+            if rem == 0 and can_finish:
+                paths.append(path.copy())
+                return True
+            next_rem = rem - 1
+            for ni in cands:
+                grid[ni] = color
+                path.append(ni)
+                if _partition_state_viable_flat(
+                    grid, nbrs, ni, ni, next_rem, colors_left_after, min_path_len, fill_all
+                ) and extend_path(color, path, colors_left_after, next_rem):
+                    return True
+                path.pop()
+                grid[ni] = -1
+            return False
+
+        if can_finish and nc:
+            if _rand() < 0.5:
+                actions = (True, False)
+            else:
+                actions = (False, True)
+        elif can_finish:
+            actions = (True,)
+        elif nc:
+            actions = (False,)
+        else:
+            return False
+
+        next_rem = rem - 1
+        for do_finish in actions:
+            if do_finish:
+                paths.append(path.copy())
+                if build_color(color + 1, rem):
+                    return True
+                paths.pop()
+            else:
+                for ni in cands:
+                    grid[ni] = color
+                    path.append(ni)
+                    if extend_path(color, path, colors_left_after, next_rem):
+                        return True
+                    path.pop()
+                    grid[ni] = -1
+        return False
+
+    def build_color(color: int, rem: int) -> bool:
+        nonlocal hit_limit
+        if color == num_colors:
+            return (not fill_all) or (rem == 0)
+        if rem == 0:
+            return False
+
+        # Bucket empty cells by empty-neighbor degree (0..4) instead of full sort.
+        buckets: list[list[int]] = [[], [], [], [], []]
+        for i, val in enumerate(grid):
+            if val != -1:
+                continue
+            deg = 0
+            for ni in nbrs[i]:
+                if grid[ni] == -1:
+                    deg += 1
+            buckets[deg].append(i)
+
+        chosen: list[int] = []
+        for b in buckets:
+            if not b:
+                continue
+            need = 6 - len(chosen)
+            if len(b) <= need:
+                if len(b) > 1:
+                    _shuffle(b)
+                chosen.extend(b)
+            else:
+                _shuffle(b)
+                chosen.extend(b[:need])
+            if len(chosen) >= 6:
+                break
+
+        next_colors = num_colors - color - 1
+        next_rem = rem - 1
+        for si in chosen:
+            grid[si] = color
+            if extend_path(color, [si], next_colors, next_rem):
+                return True
+            grid[si] = -1
+            if hit_limit:
+                return False
+        return False
+
+    if not build_color(0, total_cells):
+        return None, nodes, hit_limit
+
+    grid_2d = [grid[r * cols : (r + 1) * cols] for r in range(rows)]
+    endpoints: dict[int, tuple[Coord, Coord]] = {
+        c: (divmod(p[0], cols), divmod(p[-1], cols)) for c, p in enumerate(paths)
+    }
+    return (grid_2d, endpoints), nodes, hit_limit
+
+def _check_self_touch_cell(
+    grid: list[int],
+    nbrs: tuple[tuple[int, ...], ...],
+    color: int,
+    cell: int,
+    allowed_neighbor: int,
+) -> bool:
+    """Return True if placing `color` at `cell` (extending from `allowed_neighbor`)
+    would illegally touch another cell of the same `color`."""
+    for ai in nbrs[cell]:
+        if ai != allowed_neighbor and grid[ai] == color:
+            return True
+    return False
+
+
+def _verify_flat_partition(
+    grid: list[int],
+    paths: list[deque[int]],
+    nbrs: tuple[tuple[int, ...], ...],
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+) -> bool:
+    if fill_all and any(v == -1 for v in grid):
+        return False
+    for color, p in enumerate(paths):
+        plen = len(p)
+        if plen < min_path_len:
+            return False
+        if max_path_len is not None and plen > max_path_len:
+            return False
+        if forbid_self_touch:
+            prev_u = -1
+            p_list = list(p)
+            for k in range(plen):
+                u = p_list[k]
+                next_u = p_list[k + 1] if k + 1 < plen else -1
+                for ai in nbrs[u]:
+                    if ai != prev_u and ai != next_u and grid[ai] == color:
+                        return False
+                prev_u = u
+    return True
+
+
+def generate_partition_rewire(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    max_iters: int = 25000,
+    restarts: int = 12,
+    walls: set[WallEdge] | frozenset[WallEdge] | None = None,
+    warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+) -> tuple[tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None, int, bool]:
+    """Seed-and-rewire partition generator for larger grids (e.g. 8x10, 15x15, 16x16).
+
+    Seeds `num_colors` valid simple paths, then iteratively extends into empty
+    cells and steals boundary endpoints from neighboring paths while preserving
+    connectivity and `forbid_self_touch`.
+    """
+    total_cells = rows * cols
+    if fill_all and num_colors * min_path_len > total_cells:
+        return None, 0, False
+    if max_path_len is not None and fill_all and num_colors * max_path_len < total_cells:
+        return None, 0, False
+
+    nbrs = build_grid_neighbors(rows, cols, walls, warps)
+
+    _rand = rng.random
+    _shuffle = rng.shuffle
+    steps_total = 0
+    iters_per_restart = max(500, max_iters // max(1, restarts))
+    order = list(range(num_colors))
+
+    def _mark_len(
+        col: int,
+        plens: list[int],
+        short_list: list[int],
+        short_pos: list[int],
+    ) -> None:
+        is_short = plens[col] < min_path_len
+        pos = short_pos[col]
+        if is_short and pos == -1:
+            short_pos[col] = len(short_list)
+            short_list.append(col)
+        elif not is_short and pos != -1:
+            last_col = short_list.pop()
+            if col != last_col:
+                short_list[pos] = last_col
+                short_pos[last_col] = pos
+            short_pos[col] = -1
+
+    for _attempt in range(restarts):
+        grid: list[int] = [-1] * total_cells
+        starts = list(range(total_cells))
+        _shuffle(starts)
+
+        paths: list[deque[int]] = []
+        plens: list[int] = [1] * num_colors
+        for c in range(num_colors):
+            si = starts[c]
+            grid[si] = c
+            paths.append(deque((si,)))
+        rem = total_cells - num_colors
+
+        # Round-robin greedy seed growth
+        progressed = True
+        while progressed and rem > 0:
+            progressed = False
+            _shuffle(order)
+            for c in order:
+                if max_path_len is not None and plens[c] >= max_path_len:
+                    continue
+                p = paths[c]
+                ends = (True, False) if _rand() < 0.5 else (False, True)
+                for at_head in ends:
+                    end_cell = p[-1] if at_head else p[0]
+                    cands: list[int] = []
+                    for ni in nbrs[end_cell]:
+                        if grid[ni] != -1:
+                            continue
+                        if forbid_self_touch and _check_self_touch_cell(grid, nbrs, c, ni, end_cell):
+                            continue
+                        cands.append(ni)
+                    if cands:
+                        nc = len(cands)
+                        pick = cands[0] if nc == 1 else cands[int(_rand() * nc)]
+                        grid[pick] = c
+                        if at_head:
+                            p.append(pick)
+                        else:
+                            p.appendleft(pick)
+                        plens[c] += 1
+                        rem -= 1
+                        progressed = True
+                        break
+
+        # Track colors below min_path_len in O(1) via swap-pop array.
+        short_list: list[int] = []
+        short_pos: list[int] = [-1] * num_colors
+        for c in range(num_colors):
+            if plens[c] < min_path_len:
+                short_pos[c] = len(short_list)
+                short_list.append(c)
+
+        # Rewire loop: fill empties and repair length constraints
+        stagnant = 0
+        for _step in range(iters_per_restart):
+            steps_total += 1
+            if not short_list and (not fill_all or rem == 0) and _verify_flat_partition(
+                grid, paths, nbrs, fill_all, forbid_self_touch, min_path_len, max_path_len
+            ):
+                grid_2d = [grid[r * cols : (r + 1) * cols] for r in range(rows)]
+                endpoints: dict[int, tuple[Coord, Coord]] = {
+                    c: (divmod(p[0], cols), divmod(p[-1], cols)) for c, p in enumerate(paths)
+                }
+                return (grid_2d, endpoints), steps_total, False
+
+            moved = False
+            n_short = len(short_list)
+            if n_short and _rand() < 0.6:
+                c = short_list[int(_rand() * n_short)]
+            else:
+                c = int(_rand() * num_colors)
+
+            p = paths[c]
+            can_grow = max_path_len is None or plens[c] < max_path_len
+            at_head = _rand() < 0.5
+            end_cell = p[-1] if at_head else p[0]
+
+            # Move 1: extend directly into an empty neighbor
+            if can_grow and rem > 0:
+                cands = []
+                for ni in nbrs[end_cell]:
+                    if grid[ni] != -1:
+                        continue
+                    if forbid_self_touch and _check_self_touch_cell(grid, nbrs, c, ni, end_cell):
+                        continue
+                    cands.append(ni)
+                if cands:
+                    nc = len(cands)
+                    pick = cands[0] if nc == 1 else cands[int(_rand() * nc)]
+                    grid[pick] = c
+                    if at_head:
+                        p.append(pick)
+                    else:
+                        p.appendleft(pick)
+                    plens[c] += 1
+                    _mark_len(c, plens, short_list, short_pos)
+                    rem -= 1
+                    moved = True
+
+            # Move 2: steal an endpoint cell from a neighboring color
+            if not moved and can_grow:
+                steal_cands: list[tuple[int, int, bool]] = []
+                for ni in nbrs[end_cell]:
+                    other = grid[ni]
+                    if other == -1 or other == c:
+                        continue
+                    if plens[other] <= 2:
+                        continue
+                    if stagnant < 40 and plens[other] <= min_path_len and plens[c] >= min_path_len:
+                        continue
+                    op = paths[other]
+                    if ni == op[-1]:
+                        o_head = True
+                    elif ni == op[0]:
+                        o_head = False
+                    else:
+                        continue
+                    if forbid_self_touch and _check_self_touch_cell(grid, nbrs, c, ni, end_cell):
+                        continue
+                    steal_cands.append((ni, other, o_head))
+                if steal_cands:
+                    nsc = len(steal_cands)
+                    ni, other, o_head = steal_cands[0] if nsc == 1 else steal_cands[int(_rand() * nsc)]
+                    if o_head:
+                        paths[other].pop()
+                    else:
+                        paths[other].popleft()
+                    plens[other] -= 1
+                    _mark_len(other, plens, short_list, short_pos)
+                    grid[ni] = c
+                    if at_head:
+                        p.append(ni)
+                    else:
+                        p.appendleft(ni)
+                    plens[c] += 1
+                    _mark_len(c, plens, short_list, short_pos)
+                    moved = True
+
+            # Move 3: perturbation on plateau — shrink a long path end by 1 cell
+            if not moved and stagnant > 25:
+                rc = int(_rand() * num_colors)
+                if plens[rc] > 2:
+                    rp = paths[rc]
+                    freed = rp.pop() if _rand() < 0.5 else rp.popleft()
+                    plens[rc] -= 1
+                    _mark_len(rc, plens, short_list, short_pos)
+                    grid[freed] = -1
+                    rem += 1
+                    moved = True
+                    stagnant = 0
+
+            if moved:
+                stagnant = 0 if (rem == 0 or _rand() < 0.5) else stagnant + 1
+            else:
+                stagnant += 1
+
+    return None, steps_total, True
+
+
+def compute_scaled_budgets(
+    rows: int,
+    cols: int,
+    base_gen_nodes: int,
+    base_solver_nodes: int,
+    scale_with_area: bool,
+) -> tuple[int, int]:
+    if not scale_with_area:
+        return base_gen_nodes, base_solver_nodes
+    area = rows * cols
+    factor = max(1.0, area / 25.0) ** 1.35
+    return int(round(base_gen_nodes * factor)), int(round(base_solver_nodes * factor))
+
+
+def _init_valid_strips(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+) -> tuple[list[int], list[deque[int]]] | None:
+    """Build a valid rem=0 partition from straight row/column strips."""
+    warp_set = warps or frozenset()
+    orientations = [(rows, cols, False), (cols, rows, True)]
+    if rng.random() < 0.5:
+        orientations.reverse()
+    for R, C, transposed in orientations:
+        if num_colors < R:
+            continue
+        if R * (C // max(1, min_path_len)) < num_colors:
+            continue
+        # Any strip whose two ends are linked by a warp must be split into >=2 segments
+        # so it doesn't wrap around and touch itself on initialization.
+        counts = [1] * R
+        if warp_set:
+            for r in range(R):
+                if transposed:
+                    u, v = r, (rows - 1) * cols + r
+                else:
+                    u, v = r * cols, r * cols + (cols - 1)
+                edge = (u, v) if u < v else (v, u)
+                if edge in warp_set:
+                    counts[r] = 2
+        if sum(counts) > num_colors:
+            continue
+        if any(C // counts[r] < min_path_len for r in range(R)):
+            continue
+        rem = num_colors - sum(counts)
+        ok = True
+        for _ in range(rem):
+            cands = [r for r in range(R) if C // (counts[r] + 1) >= min_path_len]
+            if not cands:
+                ok = False
+                break
+            counts[cands[int(rng.random() * len(cands))]] += 1
+        if not ok:
+            continue
+        paths: list[deque[int]] = []
+        for r in range(R):
+            k = counts[r]
+            base, extra = divmod(C, k)
+            lens = [base + (1 if i < extra else 0) for i in range(k)]
+            rng.shuffle(lens)
+            if any(ln < min_path_len for ln in lens):
+                ok = False
+                break
+            if max_path_len is not None and any(ln > max_path_len for ln in lens):
+                ok = False
+                break
+            col_cur = 0
+            for ln in lens:
+                if transposed:
+                    seg = [c * cols + r for c in range(col_cur, col_cur + ln)]
+                else:
+                    seg = [r * cols + c for c in range(col_cur, col_cur + ln)]
+                paths.append(deque(seg))
+                col_cur += ln
+        if ok and len(paths) == num_colors:
+            grid = [-1] * (rows * cols)
+            for c, p in enumerate(paths):
+                for u in p:
+                    grid[u] = c
+            return grid, paths
+    # On even square torus grids (rows == cols >= 6), straight strips wrap into cycles
+    # and require >= 2*rows colors; fall back to 2-diagonal staircase rings which need >= rows colors.
+    if warp_set and rows == cols and rows >= 6 and rows % 2 == 0 and num_colors >= rows:
+        return _init_torus_staircases(rows, num_colors, min_path_len, max_path_len, rng)
+    return None
+
+
+def _init_torus_staircases(
+    n: int,
+    num_colors: int,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+) -> tuple[list[int], list[deque[int]]] | None:
+    """Tile an even n x n torus with num_colors >= n self-touch-free staircase paths."""
+    n_rings = n // 2
+    if num_colors < 2 * n_rings:
+        return None
+    if 2 * n // 2 < min_path_len:
+        return None
+
+    # Build n/2 disjoint closed staircase rings of length 2*n from adjacent diagonals.
+    rings: list[list[int]] = []
+    for m in range(n_rings):
+        d = 2 * m
+        ring: list[int] = []
+        for s in range(n):
+            ring.append(((d + s) % n) * n + (s % n))
+            ring.append(((d + s) % n) * n + ((s + 1) % n))
+        rot = int(rng.random() * len(ring))
+        rings.append(ring[rot:] + ring[:rot])
+
+    counts = [2] * n_rings
+    rem = num_colors - 2 * n_rings
+    ring_len = 2 * n
+    for _ in range(rem):
+        cands = [i for i in range(n_rings) if ring_len // (counts[i] + 1) >= min_path_len]
+        if not cands:
+            return None
+        counts[cands[int(rng.random() * len(cands))]] += 1
+
+    paths: list[deque[int]] = []
+    for ring, k in zip(rings, counts, strict=True):
+        base, extra = divmod(ring_len, k)
+        lens = [base + (1 if i < extra else 0) for i in range(k)]
+        rng.shuffle(lens)
+        if any(ln < min_path_len for ln in lens):
+            return None
+        if max_path_len is not None and any(ln > max_path_len for ln in lens):
+            return None
+        cur = 0
+        for ln in lens:
+            paths.append(deque(ring[cur : cur + ln]))
+            cur += ln
+
+    grid = [-1] * (n * n)
+    for c, p in enumerate(paths):
+        for u in p:
+            grid[u] = c
+    return grid, paths
+
+
+def generate_walls_for_solution(
+    rows: int,
+    cols: int,
+    mode: str,
+    wall_count: int | None,
+    grid_2d: list[list[int]],
+    rng: random.Random,
+) -> list[WallEdge]:
+    """Place walls only between different-color cells of an already-valid solution."""
+    m = mode.lower()
+    if m == "none" or rows * cols < 9:
+        return []
+
+    def is_diff(u: int, v: int) -> bool:
+        r1, c1 = divmod(u, cols)
+        r2, c2 = divmod(v, cols)
+        return grid_2d[r1][c1] != grid_2d[r2][c2]
+
+    if m == "courtyard":
+        max_h = max(2, rows - 2)
+        max_w = max(2, cols - 2)
+        best: list[WallEdge] = []
+        for _ in range(16):
+            rh = rng.randint(2, max_h)
+            rw = rng.randint(2, max_w)
+            r1 = rng.randint(1, max(1, rows - rh - 1)) if rows > rh + 1 else 0
+            c1 = rng.randint(1, max(1, cols - rw - 1)) if cols > rw + 1 else 0
+            r2 = r1 + rh - 1
+            c2 = c1 + rw - 1
+            cand: list[WallEdge] = []
+            for c in range(c1, c2 + 1):
+                if r1 > 0:
+                    e = ((r1 - 1) * cols + c, r1 * cols + c)
+                    if is_diff(e[0], e[1]):
+                        cand.append(e)
+                if r2 + 1 < rows:
+                    e = (r2 * cols + c, (r2 + 1) * cols + c)
+                    if is_diff(e[0], e[1]):
+                        cand.append(e)
+            for r in range(r1, r2 + 1):
+                if c1 > 0:
+                    e = (r * cols + (c1 - 1), r * cols + c1)
+                    if is_diff(e[0], e[1]):
+                        cand.append(e)
+                if c2 + 1 < cols:
+                    e = (r * cols + c2, r * cols + (c2 + 1))
+                    if is_diff(e[0], e[1]):
+                        cand.append(e)
+            if len(cand) > len(best):
+                best = cand
+            if len(best) >= 4:
+                break
+        if wall_count is not None and wall_count > 0 and len(best) > wall_count:
+            best = rng.sample(best, wall_count)
+        return sorted(set(best))
+
+    if m == "random":
+        target = wall_count if (wall_count is not None and wall_count > 0) else max(1, (rows * cols) // 8)
+        candidates: list[WallEdge] = []
+        for r in range(rows):
+            for c in range(cols - 1):
+                u, v = r * cols + c, r * cols + c + 1
+                if grid_2d[r][c] != grid_2d[r][c + 1]:
+                    candidates.append((u, v))
+        for r in range(rows - 1):
+            for c in range(cols):
+                u, v = r * cols + c, (r + 1) * cols + c
+                if grid_2d[r][c] != grid_2d[r + 1][c]:
+                    candidates.append((u, v))
+        rng.shuffle(candidates)
+        return sorted(candidates[:target])
+
+    return []
+
+
+def generate_partition_rem0_scramble(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    steps: int | None = None,
+    warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+) -> tuple[tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None, int, bool]:
+    """Generate a guaranteed rem=0 full-board partition by scrambling valid strips.
+
+    Starts from straight row/column strips (100% valid, zero empties, zero
+    self-touches) and applies invariant-preserving endpoint-steal and
+    split-and-merge moves. Ideal for dense large grids such as 10x10 and 15x15.
+    """
+    if not fill_all:
+        return None, 0, False
+    total_cells = rows * cols
+    if num_colors * min_path_len > total_cells:
+        return None, 0, False
+    if max_path_len is not None and num_colors * max_path_len < total_cells:
+        return None, 0, False
+
+    init = _init_valid_strips(rows, cols, num_colors, min_path_len, max_path_len, rng, warps=warps)
+    if init is None:
+        return None, 0, False
+    grid, paths = init
+    plens = [len(p) for p in paths]
+
+    nbrs = build_grid_neighbors(rows, cols, None, warps)
+    _rand = rng.random
+    total_steps = steps if steps is not None else total_cells * 40
+
+    def can_append_seq(target_c: int, target_h: bool, seq: list[int]) -> bool:
+        if max_path_len is not None and plens[target_c] + len(seq) > max_path_len:
+            return False
+        if not forbid_self_touch:
+            return True
+        tp = paths[target_c]
+        te = tp[-1] if target_h else tp[0]
+        for idx, u in enumerate(seq):
+            for v in nbrs[u]:
+                if grid[v] == target_c and not (idx == 0 and v == te):
+                    return False
+        return True
+
+    def try_split_merge(c: int) -> bool:
+        plen = plens[c]
+        if plen < 2 * min_path_len:
+            return False
+        pl = list(paths[c])
+        k = min_path_len + int(_rand() * (plen - 2 * min_path_len + 1))
+        if _rand() < 0.5:
+            keep, detach = pl[:k], pl[k:]
+        else:
+            keep, detach = pl[k:], pl[:k]
+        revs = (False, True) if _rand() < 0.5 else (True, False)
+        for rev in revs:
+            seq = list(reversed(detach)) if rev else detach
+            u = seq[0]
+            for ni in nbrs[u]:
+                o = grid[ni]
+                if o == c:
+                    continue
+                op = paths[o]
+                if ni == op[-1]:
+                    oh = True
+                elif ni == op[0]:
+                    oh = False
+                else:
+                    continue
+                if can_append_seq(o, oh, seq):
+                    if oh:
+                        op.extend(seq)
+                    else:
+                        for ru in seq:
+                            op.appendleft(ru)
+                    for ru in seq:
+                        grid[ru] = o
+                    plens[o] += len(seq)
+                    paths[c] = deque(keep)
+                    plens[c] = len(keep)
+                    return True
+        return False
+
+    for _ in range(total_steps):
+        c = int(_rand() * num_colors)
+        if _rand() < 0.12:
+            try_split_merge(c)
+            continue
+        if max_path_len is not None and plens[c] >= max_path_len:
+            continue
+        p = paths[c]
+        at_head = _rand() < 0.5
+        e = p[-1] if at_head else p[0]
+        steal: list[tuple[int, int, bool]] = []
+        for ni in nbrs[e]:
+            o = grid[ni]
+            if o == c or plens[o] <= min_path_len:
+                continue
+            op = paths[o]
+            if ni == op[-1]:
+                oh = True
+            elif ni == op[0]:
+                oh = False
+            else:
+                continue
+            if forbid_self_touch and _check_self_touch_cell(grid, nbrs, c, ni, e):
+                continue
+            steal.append((ni, o, oh))
+        if steal:
+            n_st = len(steal)
+            ni, o, oh = steal[0] if n_st == 1 else steal[int(_rand() * n_st)]
+            if oh:
+                paths[o].pop()
+            else:
+                paths[o].popleft()
+            plens[o] -= 1
+            grid[ni] = c
+            if at_head:
+                p.append(ni)
+            else:
+                p.appendleft(ni)
+            plens[c] += 1
+
+    grid_2d = [grid[r * cols : (r + 1) * cols] for r in range(rows)]
+    endpoints: dict[int, tuple[Coord, Coord]] = {
+        c: (divmod(p[0], cols), divmod(p[-1], cols)) for c, p in enumerate(paths)
+    }
+    return (grid_2d, endpoints), total_steps, False
+
+
+def _canonical_hamiltonian_cycle(rows: int, cols: int) -> list[int] | None:
+    """Return a canonical snake Hamiltonian cycle for any even-sized grid."""
+    if rows < 2 or cols < 2 or (rows * cols) % 2 == 1:
+        return None
+    transpose = rows % 2 == 1
+    r_cnt, c_cnt = (cols, rows) if transpose else (rows, cols)
+    pts: list[tuple[int, int]] = []
+    for r in range(r_cnt):
+        if r % 2 == 0:
+            for c in range(1, c_cnt):
+                pts.append((r, c))
+        else:
+            for c in range(c_cnt - 1, 0, -1):
+                pts.append((r, c))
+    for r in range(r_cnt - 1, -1, -1):
+        pts.append((r, 0))
+    if transpose:
+        return [c * cols + r for r, c in pts]
+    return [r * cols + c for r, c in pts]
+
+
+def _cut_cycle_into_segments(
+    cycle: list[int],
+    rows: int,
+    cols: int,
+    num_colors: int,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+) -> list[list[int]] | None:
+    """Partition a Hamiltonian cycle into num_colors valid contiguous segments."""
+    n = len(cycle)
+    if forbid_self_touch:
+        pos = [0] * n
+        for idx, cell in enumerate(cycle):
+            pos[cell] = idx
+        fwd_chord = [n] * n
+        for i in range(n):
+            u = cycle[i]
+            r, c = divmod(u, cols)
+            best = n
+            if r > 0:
+                d = (pos[u - cols] - i) % n
+                if 2 <= d < best:
+                    best = d
+            if r + 1 < rows:
+                d = (pos[u + cols] - i) % n
+                if 2 <= d < best:
+                    best = d
+            if c > 0:
+                d = (pos[u - 1] - i) % n
+                if 2 <= d < best:
+                    best = d
+            if c + 1 < cols:
+                d = (pos[u + 1] - i) % n
+                if 2 <= d < best:
+                    best = d
+            fwd_chord[i] = best
+        max_end = [0] * (2 * n)
+        lim = 2 * n
+        for i in range(2 * n - 1, -1, -1):
+            lim = min(lim, i + fwd_chord[i % n])
+            max_end[i] = lim
+    else:
+        max_end = [i + n for i in range(2 * n)]
+
+    _rand = rng.random
+    for _ in range(12):
+        s = int(_rand() * n)
+        end_target = s + n
+        cur = s
+        cuts = [s]
+        ok = True
+        while cur < end_target:
+            nxt = max_end[cur]
+            if max_path_len is not None:
+                nxt = min(nxt, cur + max_path_len)
+            if nxt >= end_target:
+                break
+            if nxt - cur < min_path_len:
+                ok = False
+                break
+            cuts.append(nxt)
+            cur = nxt
+            if len(cuts) > num_colors:
+                ok = False
+                break
+        if not ok or len(cuts) > num_colors:
+            continue
+        last_len = end_target - cuts[-1]
+        if last_len < min_path_len or (max_path_len is not None and last_len > max_path_len):
+            continue
+
+        # Split longest segments until we have exactly num_colors segments.
+        lens = [
+            (cuts[i + 1] if i + 1 < len(cuts) else end_target) - cuts[i]
+            for i in range(len(cuts))
+        ]
+        while len(cuts) < num_colors:
+            best_i = -1
+            best_l = -1
+            for i, seg_len in enumerate(lens):
+                if seg_len >= 2 * min_path_len and seg_len > best_l:
+                    best_l = seg_len
+                    best_i = i
+            if best_i < 0:
+                break
+            half = lens[best_i] // 2
+            mid = cuts[best_i] + half
+            cuts.insert(best_i + 1, mid)
+            lens[best_i] = half
+            lens.insert(best_i + 1, best_l - half)
+        if len(cuts) != num_colors:
+            continue
+
+        # Gently slide boundaries left/right to balance and randomize segment lengths.
+        for _ in range(num_colors * 6):
+            bi = int(_rand() * num_colors)
+            prev_i = (bi - 1) % num_colors
+            delta = -1 if _rand() < 0.5 else 1
+            if delta == -1:
+                if lens[prev_i] <= min_path_len:
+                    continue
+                if max_path_len is not None and lens[bi] >= max_path_len:
+                    continue
+                new_cut = cuts[bi] - 1
+                seg_end = cuts[bi] + lens[bi]
+                if seg_end <= max_end[new_cut % n] + (new_cut - new_cut % n):
+                    cuts[bi] = new_cut
+                    lens[prev_i] -= 1
+                    lens[bi] += 1
+            else:
+                if lens[bi] <= min_path_len:
+                    continue
+                if max_path_len is not None and lens[prev_i] >= max_path_len:
+                    continue
+                prev_start = cuts[bi] - lens[prev_i]
+                new_cut = cuts[bi] + 1
+                if new_cut <= max_end[prev_start % n] + (prev_start - prev_start % n):
+                    cuts[bi] = new_cut
+                    lens[prev_i] += 1
+                    lens[bi] -= 1
+
+        # Recompute segments using cyclic cuts to avoid wraparound edge bugs.
+        segs: list[list[int]] = []
+        base_start = cuts[0]
+        cur_pos = base_start
+        for i in range(num_colors):
+            seg_len = lens[i]
+            segs.append([cycle[(cur_pos + offset) % n] for offset in range(seg_len)])
+            cur_pos += seg_len
+        return segs
+    return None
+
+
+def generate_partition_links_loop(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+    rounds: int | None = None,
+) -> tuple[
+    tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None,
+    list[WallEdge],
+    int,
+    bool,
+]:
+    """Constructively generate a full-board closed-cycle links-loop partition.
+
+    On an unwarped grid graph (bipartite), a closed Hamiltonian cycle only exists
+    when rows * cols is even. Starts from a canonical snake Hamiltonian cycle and
+    applies accepted backbite-close mutations that preserve valid K-color cutting
+    with zero self-touches.
+    """
+    if not fill_all or num_colors < 2:
+        return None, [], 0, False
+    total_cells = rows * cols
+    if total_cells % 2 == 1:
+        return None, [], 0, False
+    if num_colors * min_path_len > total_cells:
+        return None, [], 0, False
+    if max_path_len is not None and num_colors * max_path_len < total_cells:
+        return None, [], 0, False
+
+    cyc = _canonical_hamiltonian_cycle(rows, cols)
+    if cyc is None:
+        return None, [], 0, False
+
+    nbrs = build_grid_neighbors(rows, cols, None, None)
+    _rand = rng.random
+    n_rounds = rounds if rounds is not None else min(100, max(40, total_cells))
+    best_segs: list[list[int]] | None = None
+    work_steps = 0
+
+    for _ in range(n_rounds):
+        rot = int(_rand() * total_cells)
+        p = cyc[rot:] + cyc[:rot]
+        pos = [0] * total_cells
+        for idx, u in enumerate(p):
+            pos[u] = idx
+        closed: list[int] | None = None
+        for step in range(40):
+            work_steps += 1
+            if _rand() < 0.5:
+                u = p[-1]
+                ns = nbrs[u]
+                v = ns[int(_rand() * len(ns))]
+                iv = pos[v]
+                if iv < total_cells - 2:
+                    lo, hi = iv + 1, total_cells - 1
+                    while lo < hi:
+                        a, b = p[lo], p[hi]
+                        p[lo], p[hi] = b, a
+                        pos[a], pos[b] = hi, lo
+                        lo += 1
+                        hi -= 1
+            else:
+                u = p[0]
+                ns = nbrs[u]
+                v = ns[int(_rand() * len(ns))]
+                iv = pos[v]
+                if iv > 1:
+                    lo, hi = 0, iv - 1
+                    while lo < hi:
+                        a, b = p[lo], p[hi]
+                        p[lo], p[hi] = b, a
+                        pos[a], pos[b] = hi, lo
+                        lo += 1
+                        hi -= 1
+            if step >= 1 and p[0] in nbrs[p[-1]]:
+                closed = p
+                break
+        if closed is not None:
+            segs = _cut_cycle_into_segments(
+                closed, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+            )
+            if segs is not None:
+                cyc = closed
+                best_segs = segs
+
+    if best_segs is None:
+        best_segs = _cut_cycle_into_segments(
+            cyc, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+        )
+    if best_segs is None:
+        return None, [], work_steps, False
+
+    grid_2d = [[-1] * cols for _ in range(rows)]
+    endpoints: dict[int, tuple[Coord, Coord]] = {}
+    links: list[WallEdge] = []
+    for c, seg in enumerate(best_segs):
+        for cell in seg:
+            r, col = divmod(cell, cols)
+            grid_2d[r][col] = c
+        endpoints[c] = (divmod(seg[0], cols), divmod(seg[-1], cols))
+        nxt_seg = best_segs[(c + 1) % num_colors]
+        u, v = seg[-1], nxt_seg[0]
+        links.append((u, v) if u < v else (v, u))
+    links.sort()
+    return (grid_2d, endpoints), links, work_steps, False
+
+
+def _roll_partition_worker(
+    roll: int,
+    roll_seed: int,
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    min_path_len: int,
+    max_path_len: int | None,
+    max_gen_nodes: int = 100000,
+    wall_mode: str = "none",
+    wall_count: int | None = None,
+    warp_mode: str = "none",
+    warp_count: int | None = None,
+    link_mode: str = "none",
+    link_count: int | None = None,
+) -> dict:
+    rng = random.Random(roll_seed)
+    warps = generate_warps(rows, cols, warp_mode, warp_count, rng)
+    warp_set = set(warps) if warps else None
+    part = None
+    walls: list[WallEdge] = []
+    wall_set: set[WallEdge] | None = None
+    links_preset: list[WallEdge] | None = None
+    gen_nodes = 0
+    gen_capped = False
+
+    lm = str(link_mode).lower()
+    if lm == "loop" and fill_all and link_count is None and wall_mode == "none" and warp_mode == "none":
+        if (rows * cols) % 2 == 1:
+            return {"roll": roll, "ok": False, "gen_nodes": 0, "gen_capped": False}
+        part, links_loop, gen_nodes, gen_capped = generate_partition_links_loop(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+        )
+        if part is not None:
+            links_preset = links_loop
+
+    # On larger boards (or unwalled boards), run fast rem=0 scramble first
+    # (with warp-aware neighbors) and place walls post-hoc between distinct colors.
+    use_scramble = fill_all and num_colors >= min(rows, cols) and rows * cols >= 36
+    if part is None and use_scramble and (wall_mode == "none" or rows * cols >= 64):
+        part, gen_nodes, gen_capped = generate_partition_rem0_scramble(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+            warps=warp_set,
+        )
+        if part is not None and wall_mode != "none":
+            walls = generate_walls_for_solution(rows, cols, wall_mode, wall_count, part[0], rng)
+            wall_set = set(walls) if walls else None
+
+    if part is None:
+        walls = generate_walls(rows, cols, wall_mode, wall_count, fill_all, rng)
+        wall_set = set(walls) if walls else None
+        rewire_iters = max(25000, rows * cols * 400)
+        part, gen_nodes, gen_capped = generate_partition_rewire(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+            max_iters=rewire_iters,
+            walls=wall_set,
+            warps=warp_set,
+        )
+    if part is None and rows * cols <= 49:
+        fb_part, fb_nodes, fb_capped = generate_partition(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+            max_nodes=max_gen_nodes,
+            walls=wall_set,
+            warps=warp_set,
+        )
+        if fb_part is not None:
+            part = fb_part
+            gen_nodes = fb_nodes
+            gen_capped = False
+        else:
+            gen_capped = fb_capped
+    if part is None:
+        return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": gen_capped}
+    _, endpoints = part
+    links: list[WallEdge] = []
+    if links_preset is not None:
+        links = links_preset
+    elif lm != "none":
+        nbrs_eff = build_grid_neighbors(rows, cols, wall_set, warp_set)
+        links = extract_links(rows, cols, endpoints, link_mode, link_count, nbrs_eff, rng)
+        if not links:
+            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
+        if lm == "chain" and link_count is None and len(links) < len(endpoints) - 1:
+            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
+        if lm == "loop" and len(links) != len(endpoints):
+            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
+    sig = canonical_endpoint_signature(
+        rows, cols, endpoints, as_blob=True, walls=walls, warps=warps, links=links
+    )
+    return {
+        "roll": roll,
+        "ok": True,
+        "gen_nodes": gen_nodes,
+        "gen_capped": gen_capped,
+        "endpoints": endpoints,
+        "walls": walls,
+        "warps": warps,
+        "links": links,
+        "sig": sig,
+    }
+
+
+def _solve_worker(
+    roll: int,
+    sig: bytes,
+    endpoints: dict[int, tuple[Coord, Coord]],
+    gen_nodes: int,
+    rows: int,
+    cols: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    max_solutions: int,
+    max_solver_nodes: int,
+    flood_prune: bool = True,
+    solver_backend: str = "auto",
+    walls: list[WallEdge] | None = None,
+    warps: list[WallEdge] | None = None,
+    links: list[WallEdge] | None = None,
+) -> dict:
+    use_sat = solver_backend == "sat" or (
+        solver_backend == "auto"
+        and sat_available()
+        and (rows * cols >= 49 or (not fill_all and rows * cols >= 36))
+    )
+    if use_sat:
+        sols, solve_nodes, solve_capped = solve_puzzle_sat(
+            rows=rows,
+            cols=cols,
+            endpoints=endpoints,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            max_solutions=max_solutions,
+            max_nodes=max_solver_nodes,
+            walls=walls,
+            warps=warps,
+        )
+    else:
+        sols, solve_nodes, solve_capped = solve_puzzle(
+            rows=rows,
+            cols=cols,
+            endpoints=endpoints,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            max_solutions=max_solutions,
+            max_nodes=max_solver_nodes,
+            flood_prune=flood_prune,
+            walls=walls,
+            warps=warps,
+        )
+    puzzle_grid = endpoints_to_grid(rows, cols, endpoints)
+    verified_sols = []
+    for sol in sols:
+        ok, _ = verify_solution_paths(
+            sol, puzzle_grid, rows, cols, fill_all, forbid_self_touch, walls=walls, warps=warps, links=links
+        )
+        if ok:
+            verified_sols.append(sol)
+    return {
+        "roll": roll,
+        "sig": sig,
+        "endpoints": endpoints,
+        "walls": walls or [],
+        "warps": warps or [],
+        "links": links or [],
+        "gen_nodes": gen_nodes,
+        "sols": verified_sols,
+        "solve_nodes": solve_nodes,
+        "solve_capped": solve_capped,
+    }
