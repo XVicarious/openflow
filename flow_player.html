@@ -162,9 +162,10 @@
       <button id="btnPeek" class="px-2 py-2 text-xs font-medium rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Peek</button>
     </div>
 
-    <div class="w-full max-w-[460px] flex items-center justify-center gap-2">
+    <div class="w-full max-w-[460px] flex items-center justify-center gap-2 flex-wrap">
       <button id="btnCutMode" title="Cycle Flow Cutting mode (Auto / On / Off)" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Cut: Auto</button>
       <button id="btnLinkMode" title="Toggle Flow Linking (auto handoff on linked dots)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 transition cursor-pointer">Link: On</button>
+      <button id="btnHaptics" title="Toggle vibration haptics (Android/supported browsers)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Vibe: On</button>
     </div>
 
     <p class="text-[11px] text-zinc-500 text-center">
@@ -229,6 +230,7 @@
     const STORAGE_PREFIX = 'flow_player_progress_v1::';
     const LAST_PACK_KEY = 'flow_player_last_pack_v1';
     const SOUND_KEY = 'flow_player_sound_v1';
+    const HAPTICS_KEY = 'flow_player_haptics_v1';
     const CUT_KEY = 'flow_player_cut_v1';
     const LINK_KEY = 'flow_player_link_v1';
     const MANIFEST_URL = './packs/manifest.json';
@@ -254,7 +256,36 @@
       const savedSound = localStorage.getItem(SOUND_KEY);
       if (savedSound !== null) soundEnabled = savedSound !== '0';
     } catch {}
+    const hapticsSupported = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+    let hapticsEnabled = hapticsSupported;
+    try {
+      const savedHaptics = localStorage.getItem(HAPTICS_KEY);
+      if (savedHaptics !== null && hapticsSupported) hapticsEnabled = savedHaptics !== '0';
+    } catch {}
     let audioCtx = null;
+
+    function triggerHaptic(kind) {
+      if (!hapticsEnabled || !hapticsSupported) return;
+      try {
+        if (kind === 'start') navigator.vibrate(8);
+        else if (kind === 'connect') navigator.vibrate(18);
+        else if (kind === 'link') navigator.vibrate([12, 24, 16]);
+        else if (kind === 'block') navigator.vibrate([20, 20, 20]);
+        else if (kind === 'solve') navigator.vibrate([20, 30, 25, 30, 45]);
+      } catch {}
+    }
+
+    function updateHapticsButton() {
+      const btn = $('btnHaptics');
+      if (!btn || !hapticsSupported) return;
+      btn.classList.remove('hidden');
+      btn.textContent = `Vibe: ${hapticsEnabled ? 'On' : 'Off'}`;
+      btn.className = `px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer ${
+        hapticsEnabled
+          ? 'bg-zinc-900 hover:bg-zinc-800 border-zinc-700 text-zinc-200'
+          : 'bg-zinc-950 hover:bg-zinc-800 border-zinc-800 text-zinc-500'
+      }`;
+    }
 
     function getAudioCtx() {
       if (!soundEnabled) return null;
@@ -284,6 +315,7 @@
     }
 
     function playPlop(kind, extra = 0) {
+      triggerHaptic(kind);
       const ctx = getAudioCtx();
       if (!ctx) return;
       try {
@@ -1871,7 +1903,14 @@
     $('btnSound').addEventListener('click', () => {
       soundEnabled = !soundEnabled;
       try { localStorage.setItem(SOUND_KEY, soundEnabled ? '1' : '0'); } catch {}
-      updateSoundButton();
+      $('btnHaptics').addEventListener('click', () => {
+      hapticsEnabled = !hapticsEnabled;
+      try { localStorage.setItem(HAPTICS_KEY, hapticsEnabled ? '1' : '0'); } catch {}
+      updateHapticsButton();
+      if (hapticsEnabled) triggerHaptic('connect');
+    });
+    updateHapticsButton();
+    updateSoundButton();
       if (soundEnabled) playPlop('connect', 2);
     });
     $('btnCutMode').addEventListener('click', () => {
@@ -1886,6 +1925,13 @@
       const lvl = pack ? currentLevel() : null;
       updateModeButtons(Boolean(lvl && lvl.linkPairs && lvl.linkPairs.length > 0));
     });
+    $('btnHaptics').addEventListener('click', () => {
+      hapticsEnabled = !hapticsEnabled;
+      try { localStorage.setItem(HAPTICS_KEY, hapticsEnabled ? '1' : '0'); } catch {}
+      updateHapticsButton();
+      if (hapticsEnabled) triggerHaptic('connect');
+    });
+    updateHapticsButton();
     updateSoundButton();
 
     boot();
