@@ -152,8 +152,13 @@
       <button id="btnPeek" class="px-2 py-2 text-xs font-medium rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Peek</button>
     </div>
 
+    <div class="w-full max-w-[460px] flex items-center justify-center gap-2">
+      <button id="btnCutMode" title="Cycle Flow Cutting mode (Auto / On / Off)" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Cut: Auto</button>
+      <button id="btnLinkMode" title="Toggle Flow Linking (auto handoff on linked dots)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 transition cursor-pointer">Link: On</button>
+    </div>
+
     <p class="text-[11px] text-zinc-500 text-center">
-      Drag from any dot to connect matching pairs. Crossed pipes trim automatically.
+      Drag from any dot to connect matching pairs. Crossed pipes follow your Cut setting.
     </p>
     </div>
   </main>
@@ -214,7 +219,20 @@
     const STORAGE_PREFIX = 'flow_player_progress_v1::';
     const LAST_PACK_KEY = 'flow_player_last_pack_v1';
     const SOUND_KEY = 'flow_player_sound_v1';
+    const CUT_KEY = 'flow_player_cut_v1';
+    const LINK_KEY = 'flow_player_link_v1';
     const MANIFEST_URL = './packs/manifest.json';
+
+    let flowCutMode = 'auto'; // 'auto' | 'on' | 'off'
+    try {
+      const savedCut = localStorage.getItem(CUT_KEY);
+      if (savedCut === 'on' || savedCut === 'off' || savedCut === 'auto') flowCutMode = savedCut;
+    } catch {}
+    let flowLinking = true;
+    try {
+      const savedLink = localStorage.getItem(LINK_KEY);
+      if (savedLink !== null) flowLinking = savedLink !== '0';
+    } catch {}
 
     const linkIcon = (cls = 'w-3 h-3', strokeW = 2.5) =>
       `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
@@ -709,7 +727,33 @@
       const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
       $('statLinesWrap').classList.toggle('hidden', !hasLinks);
       if (hasLinks) $('statLines').textContent = strokes;
+      updateModeButtons(hasLinks);
       updateHeaderCounters();
+    }
+
+    function updateModeButtons(hasLinks) {
+      const cutBtn = $('btnCutMode');
+      if (cutBtn) {
+        const label = flowCutMode === 'on' ? 'On' : (flowCutMode === 'off' ? 'Off' : 'Auto');
+        cutBtn.textContent = `Cut: ${label}`;
+        cutBtn.className = `px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer ${
+          flowCutMode === 'off'
+            ? 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:bg-zinc-800'
+            : flowCutMode === 'on'
+            ? 'bg-rose-500/10 border-rose-500/30 text-rose-200 hover:bg-rose-500/20'
+            : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+        }`;
+      }
+      const linkBtn = $('btnLinkMode');
+      if (linkBtn) {
+        linkBtn.classList.toggle('hidden', !hasLinks);
+        linkBtn.textContent = `Link: ${flowLinking ? 'On' : 'Off'}`;
+        linkBtn.className = `${hasLinks ? '' : 'hidden '}px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer ${
+          flowLinking
+            ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-200'
+            : 'bg-zinc-950 hover:bg-zinc-800 border-zinc-800 text-zinc-500'
+        }`;
+      }
     }
 
     function updateHeaderCounters() {
@@ -1048,27 +1092,39 @@
       updateStats();
     }
 
-    function onPointerMove(e) {
-      if (draggingColor < 0 || solved || isPeeking) return;
-      const idx = cellFromEvent(e);
-      if (idx < 0) return;
-      const lvl = currentLevel();
+    function isBlockedByCutRule(lvl, colorId, cellIdx, axis) {
+      if (flowCutMode === 'on') return false;
+      const isBridge = Boolean(lvl.bridges && lvl.bridges.has(cellIdx));
+      for (const k of Object.keys(paths)) {
+        const c = Number(k);
+        if (c === colorId) continue;
+        const p = paths[c];
+        const pos = p.indexOf(cellIdx);
+        if (pos < 0) continue;
+        if (isBridge && axis && pos > 0 && moveAxis(lvl.cols, p[pos - 1], p[pos]) !== axis) {
+          continue; // perpendicular crossing on bridge never cuts
+        }
+        if (flowCutMode === 'off') return true;
+        if (flowCutMode === 'auto' && isColorComplete(lvl, c)) return true;
+      }
+      return false;
+    }
+
+    function trySingleStep(lvl, idx) {
       const p = paths[draggingColor];
-      if (!p || !p.length) return;
+      if (!p || !p.length) return false;
       const head = p[p.length - 1];
-      if (idx === head) return;
+      if (idx === head) return false;
 
       // Backtrack on own path
       const existingPos = p.indexOf(idx);
       if (existingPos >= 0) {
         paths[draggingColor] = p.slice(0, existingPos + 1);
-        renderBoard();
-        updateStats();
-        return;
+        return true;
       }
 
       // Cross-junction backtrack: dragging back onto the previous linked color's handoff cell.
-      const prevLink = lvl.linkPartner && lvl.linkPartner[p[0]];
+      const prevLink = flowLinking && lvl.linkPartner && lvl.linkPartner[p[0]];
       if (prevLink && idx === prevLink.cell && paths[prevLink.color]) {
         const pp = paths[prevLink.color];
         if (pp.length >= 2 && pp[pp.length - 1] === prevLink.cell) {
@@ -1076,31 +1132,32 @@
           draggingColor = prevLink.color;
           lastColor = prevLink.color;
           pp.pop();
-          renderBoard();
-          updateStats();
-          return;
+          return true;
         }
       }
 
       const stepOk = (isAdjacent(lvl.cols, head, idx) && !isWallBetween(lvl, head, idx)) || isWarpBetween(lvl, head, idx);
-      if (!stepOk) return;
+      if (!stepOk) return false;
 
       // Don't enter a foreign endpoint
       const epColor = isEndpoint(lvl, idx);
-      if (epColor >= 0 && epColor !== draggingColor) return;
+      if (epColor >= 0 && epColor !== draggingColor) return false;
 
       // Stop if already completed and trying to leave goal endpoint
-      if (isColorComplete(lvl, draggingColor)) return;
+      if (isColorComplete(lvl, draggingColor)) return false;
 
+      const axis = moveAxis(lvl.cols, head, idx);
       // Bridge rule: leaving a bridge cell must continue straight along the same axis.
       if (lvl.bridges && lvl.bridges.has(head) && p.length >= 2) {
         const entryAxis = moveAxis(lvl.cols, p[p.length - 2], head);
-        const exitAxis = moveAxis(lvl.cols, head, idx);
-        if (entryAxis !== exitAxis) return;
+        if (entryAxis !== axis) return false;
       }
 
+      // Flow Cutting rule (On / Off / Auto)
+      if (isBlockedByCutRule(lvl, draggingColor, idx, axis)) return false;
+
       const wasComplete = isColorComplete(lvl, draggingColor);
-      trimOtherColorsAt(draggingColor, idx, moveAxis(lvl.cols, head, idx));
+      trimOtherColorsAt(draggingColor, idx, axis);
       p.push(idx);
       const justCompleted = !wasComplete && isColorComplete(lvl, draggingColor);
       const doneNow = justCompleted
@@ -1108,7 +1165,7 @@
         : 0;
 
       // Seamless Links handoff: reaching a linked endpoint chains directly into the next color.
-      const linkInfo = lvl.linkPartner && lvl.linkPartner[idx];
+      const linkInfo = flowLinking && lvl.linkPartner && lvl.linkPartner[idx];
       let handedOff = false;
       if (linkInfo && isColorComplete(lvl, draggingColor) && linkInfo.color >= 0) {
         const nextC = linkInfo.color;
@@ -1123,9 +1180,58 @@
 
       if (handedOff) playPlop('link', doneNow);
       else if (justCompleted) playPlop('connect', doneNow);
+      return true;
+    }
 
-      renderBoard();
-      updateStats();
+    function onPointerMove(e) {
+      if (draggingColor < 0 || solved || isPeeking) return;
+      const target = cellFromEvent(e);
+      if (target < 0) return;
+      const lvl = currentLevel();
+      let changed = false;
+
+      // Direct warp jump (single step across portal edge)
+      const p0 = paths[draggingColor];
+      if (!p0 || !p0.length) return;
+      const startHead = p0[p0.length - 1];
+      if (target === startHead) return;
+      if (isWarpBetween(lvl, startHead, target) || isAdjacent(lvl.cols, startHead, target)) {
+        changed = trySingleStep(lvl, target);
+      } else {
+        // Fast/diagonal drag: greedily interpolate orthogonally toward target
+        const maxSteps = Math.max(lvl.rows, lvl.cols) * 2;
+        for (let step = 0; step < maxSteps; step++) {
+          const p = paths[draggingColor];
+          if (!p || !p.length) break;
+          const head = p[p.length - 1];
+          if (head === target) break;
+          const hr = Math.floor(head / lvl.cols), hc = head % lvl.cols;
+          const tr = Math.floor(target / lvl.cols), tc = target % lvl.cols;
+          const dr = tr - hr, dc = tc - hc;
+          const cands = [];
+          if (Math.abs(dc) >= Math.abs(dr)) {
+            if (dc !== 0) cands.push(hr * lvl.cols + hc + Math.sign(dc));
+            if (dr !== 0) cands.push((hr + Math.sign(dr)) * lvl.cols + hc);
+          } else {
+            if (dr !== 0) cands.push((hr + Math.sign(dr)) * lvl.cols + hc);
+            if (dc !== 0) cands.push(hr * lvl.cols + hc + Math.sign(dc));
+          }
+          let moved = false;
+          for (const nxt of cands) {
+            if (trySingleStep(lvl, nxt)) {
+              changed = true;
+              moved = true;
+              break;
+            }
+          }
+          if (!moved) break;
+        }
+      }
+
+      if (changed) {
+        renderBoard();
+        updateStats();
+      }
     }
 
     function onPointerUp() {
@@ -1682,6 +1788,18 @@
       try { localStorage.setItem(SOUND_KEY, soundEnabled ? '1' : '0'); } catch {}
       updateSoundButton();
       if (soundEnabled) playPlop('connect', 2);
+    });
+    $('btnCutMode').addEventListener('click', () => {
+      flowCutMode = flowCutMode === 'auto' ? 'on' : (flowCutMode === 'on' ? 'off' : 'auto');
+      try { localStorage.setItem(CUT_KEY, flowCutMode); } catch {}
+      const lvl = pack ? currentLevel() : null;
+      updateModeButtons(Boolean(lvl && lvl.linkPairs && lvl.linkPairs.length > 0));
+    });
+    $('btnLinkMode').addEventListener('click', () => {
+      flowLinking = !flowLinking;
+      try { localStorage.setItem(LINK_KEY, flowLinking ? '1' : '0'); } catch {}
+      const lvl = pack ? currentLevel() : null;
+      updateModeButtons(Boolean(lvl && lvl.linkPairs && lvl.linkPairs.length > 0));
     });
     updateSoundButton();
 
