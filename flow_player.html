@@ -91,6 +91,7 @@
           <button data-cat="walls" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Walls</button>
           <button data-cat="warps" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Warps</button>
           <button data-cat="links" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Links</button>
+          <button data-cat="bridges" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Bridges</button>
         </div>
       </div>
       <div id="packsList" class="flex-1 p-3 overflow-y-auto space-y-2"></div>
@@ -202,6 +203,7 @@
     const FLAG_HAS_WALLS = 1 << 2;
     const FLAG_HAS_WARPS = 1 << 3;
     const FLAG_HAS_LINKS = 1 << 4;
+    const FLAG_HAS_BRIDGES = 1 << 5;
     const EMPTY_BYTE = 0x7F;
     const ENDPOINT_BIT = 0x80;
     const STORAGE_PREFIX = 'flow_player_progress_v1::';
@@ -415,6 +417,7 @@
       const hasWalls = Boolean(flags & FLAG_HAS_WALLS);
       const hasWarps = Boolean(flags & FLAG_HAS_WARPS);
       const hasLinks = Boolean(flags & FLAG_HAS_LINKS);
+      const hasBridges = Boolean(flags & FLAG_HAS_BRIDGES);
       const count = view.getUint32(6, true);
       const titleLen = view.getUint16(10, true);
       let pos = 16;
@@ -513,7 +516,23 @@
             linkPartner[v] = { cell: u, color: cu };
           }
         }
-        levels.push({ rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner });
+        const bridges = new Set();
+        const bridgeColors = {}; // cellIdx -> [hColor, vColor]
+        if (hasBridges) {
+          if (pos + 2 > bytes.length) throw new Error(`Truncated level ${i + 1} bridge count`);
+          const bCount = view.getUint16(pos, true);
+          pos += 2;
+          if (pos + bCount * 4 > bytes.length) throw new Error(`Truncated level ${i + 1} bridges`);
+          for (let bi = 0; bi < bCount; bi++) {
+            const cellIdx = view.getUint16(pos, true);
+            const hc = bytes[pos + 2];
+            const vc = bytes[pos + 3];
+            pos += 4;
+            bridges.add(cellIdx);
+            bridgeColors[cellIdx] = [hc, vc];
+          }
+        }
+        levels.push({ rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors });
       }
       return {
         title,
@@ -522,6 +541,7 @@
         hasWalls,
         hasWarps,
         hasLinks,
+        hasBridges,
         levels,
       };
     }
@@ -789,19 +809,42 @@
         }
       }
 
+      // Bridge tile bases (behind pipes)
+      if (lvl.bridges && lvl.bridges.size) {
+        for (const bi of lvl.bridges) {
+          const bx = cx(bi), by = cy(bi);
+          out += `<rect x="${bx - cell * 0.44}" y="${by - cell * 0.44}" width="${cell * 0.88}" height="${cell * 0.88}" rx="12" fill="#09090b" stroke="#71717a" stroke-width="4" stroke-dasharray="10 6" />`;
+        }
+      }
+
       if (isPeeking) {
-        // Render solution preview
+        // Render solution preview (including two-layer bridge crossings)
         for (let i = 0; i < rows * cols; i++) {
+          const r = Math.floor(i / cols), c = i % cols;
+          if (lvl.bridges && lvl.bridges.has(i) && lvl.bridgeColors[i]) {
+            const [hc, vc] = lvl.bridgeColors[i];
+            const hCol = colorHex(hc), vCol = colorHex(vc);
+            // Under (vertical) + dark gap + over (horizontal)
+            out += `<line x1="${cx(i)}" y1="${cy(i) - cell / 2}" x2="${cx(i)}" y2="${cy(i) + cell / 2}" stroke="${vCol}" stroke-width="${cell * 0.34}" stroke-linecap="butt" opacity="0.7" />`;
+            out += `<rect x="${cx(i) - cell * 0.44}" y="${cy(i) - cell * 0.24}" width="${cell * 0.88}" height="${cell * 0.48}" rx="6" fill="#09090b" opacity="0.88" />`;
+            out += `<line x1="${cx(i) - cell / 2}" y1="${cy(i)}" x2="${cx(i) + cell / 2}" y2="${cy(i)}" stroke="${hCol}" stroke-width="${cell * 0.36}" stroke-linecap="butt" opacity="0.8" />`;
+            continue;
+          }
           const v = lvl.sol[i];
           if (v < 0) continue;
           const col = colorHex(v);
-          const r = Math.floor(i / cols), c = i % cols;
           out += `<rect x="${pad + c * cell + 3}" y="${pad + r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${col}" fill-opacity="0.16" />`;
-          if (c + 1 < cols && lvl.sol[i + 1] === v && !isWallBetween(lvl, i, i + 1)) {
-            out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+          if (c + 1 < cols && !isWallBetween(lvl, i, i + 1)) {
+            const nr = lvl.bridges && lvl.bridges.has(i + 1) ? lvl.bridgeColors[i + 1]?.[0] : lvl.sol[i + 1];
+            if (nr === v) {
+              out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+            }
           }
-          if (r + 1 < rows && lvl.sol[i + cols] === v && !isWallBetween(lvl, i, i + cols)) {
-            out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + cols)}" y2="${cy(i + cols)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+          if (r + 1 < rows && !isWallBetween(lvl, i, i + cols)) {
+            const nd = lvl.bridges && lvl.bridges.has(i + cols) ? lvl.bridgeColors[i + cols]?.[1] : lvl.sol[i + cols];
+            if (nd === v) {
+              out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + cols)}" y2="${cy(i + cols)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+            }
           }
         }
       } else {
@@ -895,6 +938,15 @@
         }
       }
 
+      // Bridge crossing rails (subtle overlay over pipes)
+      if (lvl.bridges && lvl.bridges.size) {
+        for (const bi of lvl.bridges) {
+          const bx = cx(bi), by = cy(bi);
+          out += `<line x1="${bx - cell * 0.42}" y1="${by - cell * 0.23}" x2="${bx + cell * 0.42}" y2="${by - cell * 0.23}" stroke="#e4e4e7" stroke-width="3" opacity="0.55" />`;
+          out += `<line x1="${bx - cell * 0.42}" y1="${by + cell * 0.23}" x2="${bx + cell * 0.42}" y2="${by + cell * 0.23}" stroke="#e4e4e7" stroke-width="3" opacity="0.55" />`;
+        }
+      }
+
       // Endpoints on top
       for (const cKey of Object.keys(lvl.endpoints)) {
         const c = Number(cKey);
@@ -926,13 +978,24 @@
       return r * lvl.cols + c;
     }
 
-    function trimOtherColorsAt(colorId, cellIdx) {
+    function moveAxis(cols, a, b) {
+      return Math.floor(a / cols) === Math.floor(b / cols) ? 'h' : 'v';
+    }
+
+    function trimOtherColorsAt(colorId, cellIdx, axis = null) {
+      const lvl = currentLevel();
+      const isBridge = Boolean(lvl.bridges && lvl.bridges.has(cellIdx));
       for (const k of Object.keys(paths)) {
         const c = Number(k);
         if (c === colorId) continue;
-        const pos = paths[c].indexOf(cellIdx);
+        const p = paths[c];
+        const pos = p.indexOf(cellIdx);
         if (pos >= 0) {
-          paths[c] = paths[c].slice(0, pos);
+          if (isBridge && axis && pos > 0) {
+            const otherAxis = moveAxis(lvl.cols, p[pos - 1], p[pos]);
+            if (otherAxis !== axis) continue; // perpendicular crossing coexists on bridge
+          }
+          paths[c] = p.slice(0, pos);
           if (paths[c].length === 0) delete paths[c];
         }
       }
@@ -1023,8 +1086,15 @@
       // Stop if already completed and trying to leave goal endpoint
       if (isColorComplete(lvl, draggingColor)) return;
 
+      // Bridge rule: leaving a bridge cell must continue straight along the same axis.
+      if (lvl.bridges && lvl.bridges.has(head) && p.length >= 2) {
+        const entryAxis = moveAxis(lvl.cols, p[p.length - 2], head);
+        const exitAxis = moveAxis(lvl.cols, head, idx);
+        if (entryAxis !== exitAxis) return;
+      }
+
       const wasComplete = isColorComplete(lvl, draggingColor);
-      trimOtherColorsAt(draggingColor, idx);
+      trimOtherColorsAt(draggingColor, idx, moveAxis(lvl.cols, head, idx));
       p.push(idx);
       const justCompleted = !wasComplete && isColorComplete(lvl, draggingColor);
       const doneNow = justCompleted
@@ -1106,12 +1176,21 @@
         if (cur === goal) return path;
         const r = Math.floor(cur / cols), c = cur % cols;
         const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+        const curIsBridge = Boolean(lvl.bridges && lvl.bridges.has(cur));
+        const curAxis = (curIsBridge && prev >= 0) ? moveAxis(cols, prev, cur) : null;
         let next = -1;
         for (const [dr, dc] of dirs) {
           const nr = r + dr, nc = c + dc;
           if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
           const ni = nr * cols + nc;
-          if (ni !== prev && sol[ni] === colorId && !isWallBetween(lvl, cur, ni)) { next = ni; break; }
+          if (ni === prev || isWallBetween(lvl, cur, ni)) continue;
+          const axis = dr === 0 ? 'h' : 'v';
+          if (curAxis && axis !== curAxis) continue;
+          const niIsBridge = Boolean(lvl.bridges && lvl.bridges.has(ni));
+          const niColor = niIsBridge
+            ? (lvl.bridgeColors[ni]?.[axis === 'h' ? 0 : 1] ?? -1)
+            : sol[ni];
+          if (niColor === colorId) { next = ni; break; }
         }
         if (next < 0 && lvl.warpPairs) {
           for (const [u, v] of lvl.warpPairs) {
@@ -1136,7 +1215,10 @@
       const solPath = reconstructSolutionPath(lvl, pick);
       if (!solPath) return;
       history.push(clonePaths(paths));
-      for (const idx of solPath) trimOtherColorsAt(pick, idx);
+      for (let si = 0; si < solPath.length; si++) {
+        const ax = si > 0 ? moveAxis(lvl.cols, solPath[si - 1], solPath[si]) : null;
+        trimOtherColorsAt(pick, solPath[si], ax);
+      }
       paths[pick] = solPath;
       strokes++;
       moves++;
@@ -1284,6 +1366,7 @@
     });
 
     function packCategoryOf(entry) {
+      if (entry.has_bridges) return 'bridges';
       if (entry.has_links) return 'links';
       if (entry.has_warps) return 'warps';
       if (entry.has_walls) return 'walls';
@@ -1332,7 +1415,7 @@
         .filter((e) => packCategory === 'all' || packCategoryOf(e) === packCategory)
         .slice()
         .sort((a, b) => {
-          const catOrder = { standard: 0, walls: 1, warps: 2, links: 3 };
+          const catOrder = { standard: 0, walls: 1, warps: 2, links: 3, bridges: 4 };
           const ca = catOrder[packCategoryOf(a)] ?? 9;
           const cb = catOrder[packCategoryOf(b)] ?? 9;
           if (ca !== cb) return ca - cb;
@@ -1489,6 +1572,12 @@
       } else if (k === 'l') {
         if ($('levelsModal').classList.contains('hidden')) openLevelsModal();
         else $('levelsModal').classList.add('hidden');
+      } else if (k === 'z') {
+        $('btnUndo').click();
+      } else if (k === 'r') {
+        $('btnReset').click();
+      } else if (k === 'h') {
+        $('btnHint').click();
       } else if (e.key === 'ArrowLeft') {
         loadLevel(levelIdx - 1);
       } else if (e.key === 'ArrowRight') {
