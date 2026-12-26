@@ -2,6 +2,38 @@
   "version": 1,
   "packs": [
     {
+      "id": "bridges-6x6",
+      "title": "Bridges 6x6",
+      "file": "bridges-6x6.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": true,
+      "bytes": 2813
+    },
+    {
+      "id": "bridges-8x8",
+      "title": "Bridges 8x8",
+      "file": "bridges-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": true,
+      "bytes": 5297
+    },
+    {
       "id": "courtyard-10x10",
       "title": "Courtyard 10x10",
       "file": "courtyard-10x10.flp.gz",
@@ -14,6 +46,7 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 8728
     },
     {
@@ -29,6 +62,7 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 12083
     },
     {
@@ -44,6 +78,7 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 16908
     },
     {
@@ -59,6 +94,7 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 18577
     },
     {
@@ -74,6 +110,7 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 2378
     },
     {
@@ -89,6 +126,7 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 3437
     },
     {
@@ -104,7 +142,152 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 5884
+    },
+    {
+      "id": "links-2loop-6x6",
+      "title": "Links 2-Loop 6x6",
+      "file": "links-2loop-6x6.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 3800
+    },
+    {
+      "id": "links-2loop-8x8",
+      "title": "Links 2-Loop 8x8",
+      "file": "links-2loop-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 6461
+    },
+    {
+      "id": "links-chain-10x10",
+      "title": "Links Chain 10x10",
+      "file": "links-chain-10x10.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "10x10"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 6893
+    },
+    {
+      "id": "links-chain-12x12",
+      "title": "Links Chain 12x12",
+      "file": "links-chain-12x12.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "12x12"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 8046
+    },
+    {
+      "id": "links-chain-5x5",
+      "title": "Links Chain 5x5",
+      "file": "links-chain-5x5.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "5x5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 2386
+    },
+    {
+      "id": "links-chain-6x6",
+      "title": "Links Chain 6x6",
+      "file": "links-chain-6x6.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 3233
+    },
+    {
+      "id": "links-chain-8x8",
+      "title": "Links Chain 8x8",
+      "file": "links-chain-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 5125
+    },
+    {
+      "id": "links-line-6x6",
+      "title": "Single Line 6x6",
+      "file": "links-line-6x6.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 3743
+    },
+    {
+      "id": "links-line-8x8",
+      "title": "Single Line 8x8",
+      "file": "links-line-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "bytes": 6278
     },
     {
       "id": "links-loop-10x10",
@@ -119,6 +302,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": true,
+      "has_bridges": false,
       "bytes": 7503
     },
     {
@@ -134,6 +318,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": true,
+      "has_bridges": false,
       "bytes": 8486
     },
     {
@@ -149,6 +334,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": true,
+      "has_bridges": false,
       "bytes": 11419
     },
     {
@@ -164,6 +350,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": true,
+      "has_bridges": false,
       "bytes": 3532
     },
     {
@@ -179,6 +366,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": true,
+      "has_bridges": false,
       "bytes": 5418
     },
     {
@@ -194,6 +382,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 7395
     },
     {
@@ -209,6 +398,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 10185
     },
     {
@@ -224,6 +414,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 14584
     },
     {
@@ -239,6 +430,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 15906
     },
     {
@@ -254,6 +446,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 1772
     },
     {
@@ -269,6 +462,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 2649
     },
     {
@@ -284,6 +478,7 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 4733
     },
     {
@@ -299,6 +494,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 7690
     },
     {
@@ -314,6 +510,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 11223
     },
     {
@@ -329,6 +526,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 16181
     },
     {
@@ -344,6 +542,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 18010
     },
     {
@@ -359,6 +558,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 2038
     },
     {
@@ -374,6 +574,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 2901
     },
     {
@@ -389,6 +590,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 5063
     },
     {
@@ -404,6 +606,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 8274
     },
     {
@@ -419,6 +622,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 11642
     },
     {
@@ -434,6 +638,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 5224
     },
     {
@@ -449,6 +654,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 2174
     },
     {
@@ -464,6 +670,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 3078
     },
     {
@@ -479,6 +686,7 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
+      "has_bridges": false,
       "bytes": 5362
     }
   ]
