@@ -57,14 +57,17 @@
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5 shrink-0 lg:hidden">
-      <input type="file" id="packInput" accept=".flp,.gz,application/octet-stream,application/gzip" class="hidden" />
-      <button id="btnOpenPacks" title="Browse packs (P)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer inline-flex items-center gap-1">
-        <span>Packs</span><span id="headerPacksCount" class="hidden sm:inline text-[10px] font-mono bg-indigo-500/60 px-1.5 py-0.5 rounded">0</span>
-      </button>
-      <button id="btnToggleLevels" title="Select level (L)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1">
-        <span>Levels</span><span id="headerLevelsDone" class="hidden sm:inline text-[10px] font-mono text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded">0/0</span>
-      </button>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btnSound" title="Toggle sound effects" aria-label="Toggle sound effects" class="px-2 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center justify-center"></button>
+      <div class="flex items-center gap-1.5 shrink-0 lg:hidden">
+        <input type="file" id="packInput" accept=".flp,.gz,application/octet-stream,application/gzip" class="hidden" />
+        <button id="btnOpenPacks" title="Browse packs (P)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer inline-flex items-center gap-1">
+          <span>Packs</span><span id="headerPacksCount" class="hidden sm:inline text-[10px] font-mono bg-indigo-500/60 px-1.5 py-0.5 rounded">0</span>
+        </button>
+        <button id="btnToggleLevels" title="Select level (L)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1">
+          <span>Levels</span><span id="headerLevelsDone" class="hidden sm:inline text-[10px] font-mono text-emerald-300 bg-emerald-500/15 px-1.5 py-0.5 rounded">0/0</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -203,7 +206,75 @@
     const ENDPOINT_BIT = 0x80;
     const STORAGE_PREFIX = 'flow_player_progress_v1::';
     const LAST_PACK_KEY = 'flow_player_last_pack_v1';
+    const SOUND_KEY = 'flow_player_sound_v1';
     const MANIFEST_URL = './packs/manifest.json';
+
+    let soundEnabled = true;
+    try {
+      const savedSound = localStorage.getItem(SOUND_KEY);
+      if (savedSound !== null) soundEnabled = savedSound !== '0';
+    } catch {}
+    let audioCtx = null;
+
+    function getAudioCtx() {
+      if (!soundEnabled) return null;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function playTone(ctx, freqStart, freqEnd, startOffset, duration, gainPeak, type = 'sine') {
+      const t0 = ctx.currentTime + startOffset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, t0);
+      if (freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + duration);
+      }
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(gainPeak, t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.02);
+    }
+
+    function playPlop(kind, extra = 0) {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      try {
+        if (kind === 'start') {
+          playTone(ctx, 210, 320, 0, 0.06, 0.07);
+        } else if (kind === 'connect') {
+          const lift = Math.min(extra, 10) * 28;
+          playTone(ctx, 280 + lift, 610 + lift, 0, 0.11, 0.12);
+        } else if (kind === 'link') {
+          const lift = Math.min(extra, 10) * 24;
+          playTone(ctx, 420 + lift, 790 + lift, 0, 0.095, 0.11);
+        } else if (kind === 'solve') {
+          const notes = extra ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
+          notes.forEach((f, i) => playTone(ctx, f * 0.94, f, i * 0.07, 0.19, 0.11));
+        }
+      } catch {}
+    }
+
+    function updateSoundButton() {
+      const btn = $('btnSound');
+      if (!btn) return;
+      btn.title = soundEnabled ? 'Sound on (click to mute)' : 'Sound muted (click to unmute)';
+      btn.className = `px-2 py-1.5 text-xs rounded-lg border transition cursor-pointer inline-flex items-center justify-center ${
+        soundEnabled
+          ? 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'
+          : 'bg-zinc-950 hover:bg-zinc-800 border-zinc-800 text-zinc-500'
+      }`;
+      btn.innerHTML = soundEnabled
+        ? '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'
+        : '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+    }
 
     const SAMPLE_PACK = {
       title: 'Sample Pack',
@@ -889,6 +960,7 @@
         lastColor = draggingColor;
       }
 
+      playPlop('start');
       $('boardSvg').setPointerCapture(e.pointerId);
       renderBoard();
       updateStats();
@@ -938,11 +1010,17 @@
       // Stop if already completed and trying to leave goal endpoint
       if (isColorComplete(lvl, draggingColor)) return;
 
+      const wasComplete = isColorComplete(lvl, draggingColor);
       trimOtherColorsAt(draggingColor, idx);
       p.push(idx);
+      const justCompleted = !wasComplete && isColorComplete(lvl, draggingColor);
+      const doneNow = justCompleted
+        ? Object.keys(lvl.endpoints).filter((c) => isColorComplete(lvl, Number(c))).length
+        : 0;
 
       // Seamless Links handoff: reaching a linked endpoint chains directly into the next color.
       const linkInfo = lvl.linkPartner && lvl.linkPartner[idx];
+      let handedOff = false;
       if (linkInfo && isColorComplete(lvl, draggingColor) && linkInfo.color >= 0) {
         const nextC = linkInfo.color;
         const nextCell = linkInfo.cell;
@@ -950,8 +1028,12 @@
           paths[nextC] = [nextCell];
           draggingColor = nextC;
           lastColor = nextC;
+          handedOff = true;
         }
       }
+
+      if (handedOff) playPlop('link', doneNow);
+      else if (justCompleted) playPlop('connect', doneNow);
 
       renderBoard();
       updateStats();
@@ -975,6 +1057,7 @@
         const minLines = hasLinks ? countLinkComponents(lvl) : 0;
         const perfectNow = moves <= levelColorCount(lvl);
         const minLineNow = hasLinks && strokes <= minLines;
+        playPlop('solve', perfectNow || minLineNow ? 1 : 0);
         const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
         if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
         $('solvedDetail').textContent = detailParts.join(' · ');
@@ -1455,6 +1538,14 @@
       }
       setPack(SAMPLE_PACK, null);
     }
+
+    $('btnSound').addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      try { localStorage.setItem(SOUND_KEY, soundEnabled ? '1' : '0'); } catch {}
+      updateSoundButton();
+      if (soundEnabled) playPlop('connect', 2);
+    });
+    updateSoundButton();
 
     boot();
   </script>
