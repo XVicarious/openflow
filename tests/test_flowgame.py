@@ -594,6 +594,13 @@ def test_html_inline_js_syntax() -> None:
                 proc = subprocess.run([node, "--check", tmp.name], capture_output=True, text=True)
                 assert proc.returncode == 0, f"{name} script[{idx}] failed node --check:\n{proc.stderr}"
 
+    # Ensure flow_player.html has no Tailwind hidden + flex/inline-flex conflicts on the same element.
+    player_html = (root / "flow_player.html").read_text(encoding="utf-8")
+    for cls in re.findall(r'class="([^"]*)"', player_html):
+        tokens = set(cls.split())
+        if "hidden" in tokens:
+            assert "flex" not in tokens and "inline-flex" not in tokens, f"Conflicting hidden+flex classes: {cls}"
+
 
 def test_torus_staircase_init_and_scramble() -> None:
     import random

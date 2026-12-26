@@ -31,12 +31,15 @@
       user-select: none;
       -webkit-user-select: none;
     }
+    @media (min-width: 1024px) {
+      #packsModal, #levelsModal { display: flex !important; }
+    }
   </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen lg:h-screen lg:overflow-hidden flex flex-col overflow-x-hidden selection:bg-indigo-500/30">
 
   <!-- Drag & Drop Overlay -->
-  <div id="dropOverlay" class="fixed inset-0 z-50 hidden bg-zinc-950/90 backdrop-blur-sm border-2 border-dashed border-indigo-500 m-3 rounded-2xl flex items-center justify-center pointer-events-none">
+  <div id="dropOverlay" class="fixed inset-0 z-50 hidden bg-zinc-950/90 backdrop-blur-sm border-2 border-dashed border-indigo-500 m-3 rounded-2xl items-center justify-center pointer-events-none">
     <div class="text-center space-y-2">
       <p class="text-lg font-semibold text-zinc-100">Drop <span class="font-mono text-indigo-400">.flp</span> or <span class="font-mono text-indigo-400">.flp.gz</span> pack</p>
       <p class="text-xs text-zinc-400">Binary Flow Level Pack (FLPK v1)</p>
@@ -75,7 +78,7 @@
   <div class="flex-1 flex min-h-0 overflow-hidden">
 
   <!-- Pack Picker Modal / Desktop Left Sidebar -->
-  <div id="packsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4 lg:static lg:inset-auto lg:z-auto lg:flex lg:bg-transparent lg:backdrop-blur-none lg:p-0 lg:w-72 lg:shrink-0 lg:border-r lg:border-zinc-800">
+  <div id="packsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4 lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:p-0 lg:w-72 lg:shrink-0 lg:border-r lg:border-zinc-800">
     <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden lg:border-0 lg:rounded-none lg:max-w-none lg:max-h-none lg:h-full lg:shadow-none lg:bg-zinc-900/50">
       <div class="px-4 py-3 border-b border-zinc-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
@@ -104,7 +107,8 @@
   </div>
 
   <!-- Main Player -->
-  <main class="flex-1 flex flex-col items-center justify-center px-3 py-4 sm:py-6 gap-4 max-w-2xl w-full mx-auto overflow-y-auto">
+  <main class="flex-1 flex flex-col items-center px-3 py-4 sm:py-6 gap-4 max-w-2xl w-full mx-auto overflow-y-auto">
+    <div class="w-full flex flex-col items-center gap-4 my-auto">
 
     <!-- Status Bar -->
     <div class="w-full flex items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono">
@@ -127,11 +131,11 @@
       <svg id="boardSvg" class="w-full h-full rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl" viewBox="0 0 100 100"></svg>
 
       <!-- Solved Overlay -->
-      <div id="solvedBanner" class="hidden absolute inset-0 rounded-2xl bg-zinc-950/75 backdrop-blur-[2px] flex items-center justify-center p-4">
+      <div id="solvedBanner" class="hidden absolute inset-0 rounded-2xl bg-zinc-950/75 backdrop-blur-[2px] items-center justify-center p-4">
         <div class="bg-zinc-900 border border-emerald-500/40 rounded-2xl p-5 text-center space-y-3 shadow-2xl max-w-xs w-full">
           <div class="text-2xl font-bold text-emerald-400">Solved!</div>
           <p id="solvedDetail" class="text-xs font-mono text-zinc-300">Completed in 4 moves</p>
-          <div id="solvedBadges" class="hidden flex items-center justify-center gap-1.5 flex-wrap"></div>
+          <div id="solvedBadges" class="hidden items-center justify-center gap-1.5 flex-wrap"></div>
           <div class="flex items-center justify-center gap-2 pt-1">
             <button id="btnReplay" class="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Replay</button>
             <button id="btnNextSolved" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Next Level</button>
@@ -151,10 +155,11 @@
     <p class="text-[11px] text-zinc-500 text-center">
       Drag from any dot to connect matching pairs. Crossed pipes trim automatically.
     </p>
+    </div>
   </main>
 
   <!-- Level Picker Modal / Desktop Right Sidebar -->
-  <div id="levelsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4 lg:static lg:inset-auto lg:z-auto lg:flex lg:bg-transparent lg:backdrop-blur-none lg:p-0 lg:w-80 lg:shrink-0 lg:border-l lg:border-zinc-800">
+  <div id="levelsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4 lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:p-0 lg:w-80 lg:shrink-0 lg:border-l lg:border-zinc-800">
     <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden lg:border-0 lg:rounded-none lg:max-w-none lg:max-h-none lg:h-full lg:shadow-none lg:bg-zinc-900/50">
       <div class="px-4 py-3 border-b border-zinc-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
@@ -178,7 +183,7 @@
       <div id="levelsLegend" class="px-4 py-2 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-center gap-4 text-[10px] font-mono text-zinc-400">
         <span class="inline-flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-sm bg-emerald-500/40 border border-emerald-400"></span>Solved</span>
         <span class="inline-flex items-center gap-1"><span class="text-amber-300">★</span>Perfect (N moves)</span>
-        <span id="legendMinLines" class="hidden inline-flex items-center gap-1 text-cyan-300">
+        <span id="legendMinLines" class="hidden items-center gap-1 text-cyan-300">
           <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           Min lines
         </span>
@@ -632,6 +637,7 @@
       solved = false;
       $('btnPeek').textContent = 'Peek';
       $('solvedBanner').classList.add('hidden');
+      $('solvedBanner').classList.remove('flex');
       $('levelLabel').textContent = `${levelIdx + 1} / ${pack.levels.length}`;
       renderBoard();
       updateStats();
@@ -1157,11 +1163,14 @@
         if (badges.length) {
           badgesEl.innerHTML = badges.join('');
           badgesEl.classList.remove('hidden');
+          badgesEl.classList.add('flex');
         } else {
           badgesEl.innerHTML = '';
           badgesEl.classList.add('hidden');
+          badgesEl.classList.remove('flex');
         }
         $('solvedBanner').classList.remove('hidden');
+        $('solvedBanner').classList.add('flex');
       }
     }
 
@@ -1310,7 +1319,7 @@
         }
         btn.innerHTML = `${markers}<span>${i + 1}</span>`;
         btn.addEventListener('click', () => {
-          $('levelsModal').classList.add('hidden');
+          hideOverlay($('levelsModal'));
           loadLevel(i);
         });
         grid.appendChild(btn);
@@ -1327,7 +1336,9 @@
       if (perfectCount > 0) stats.push(`${perfectCount} ★`);
       if (packHasLinks && minLineCount > 0) stats.push(`${minLineCount} min-line`);
       $('levelsProgress').textContent = stats.join(' · ');
-      $('legendMinLines').classList.toggle('hidden', !packHasLinks);
+      const leg = $('legendMinLines');
+      leg.classList.toggle('hidden', !packHasLinks);
+      leg.classList.toggle('inline-flex', packHasLinks);
     }
 
     // Wire events
@@ -1347,6 +1358,7 @@
       paths = {};
       solved = false;
       $('solvedBanner').classList.add('hidden');
+      $('solvedBanner').classList.remove('flex');
       renderBoard();
       updateStats();
     });
@@ -1355,6 +1367,7 @@
       paths = history.pop();
       solved = false;
       $('solvedBanner').classList.add('hidden');
+      $('solvedBanner').classList.remove('flex');
       renderBoard();
       updateStats();
     });
@@ -1495,7 +1508,7 @@
         btn.addEventListener('click', async () => {
           try {
             await loadRemotePack(resolvePackUrl(entry.file), id);
-            $('packsModal').classList.add('hidden');
+            hideOverlay($('packsModal'));
           } catch (err) {
             showToast('Failed to load pack: ' + err.message, true);
           }
@@ -1504,21 +1517,35 @@
       }
     }
 
+    function showOverlay(el) {
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    }
+
+    function hideOverlay(el) {
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function isDesktopLayout() {
+      return window.matchMedia('(min-width: 1024px)').matches;
+    }
+
     function openPacksModal() {
       renderPacksModal();
-      $('packsModal').classList.remove('hidden');
+      if (!isDesktopLayout()) showOverlay($('packsModal'));
     }
 
     function openLevelsModal() {
       renderLevelsModal();
-      $('levelsModal').classList.remove('hidden');
+      if (!isDesktopLayout()) showOverlay($('levelsModal'));
     }
 
     $('btnOpenPacks').addEventListener('click', openPacksModal);
     $('headerPackTrigger').addEventListener('click', openPacksModal);
-    $('btnClosePacks').addEventListener('click', () => $('packsModal').classList.add('hidden'));
+    $('btnClosePacks').addEventListener('click', () => hideOverlay($('packsModal')));
     $('packsModal').addEventListener('click', (e) => {
-      if (e.target === $('packsModal')) $('packsModal').classList.add('hidden');
+      if (!isDesktopLayout() && e.target === $('packsModal')) hideOverlay($('packsModal'));
     });
     $('packFilterTabs').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-cat]');
@@ -1533,7 +1560,7 @@
       if (!file) return;
       try {
         await loadPackFile(file);
-        $('packsModal').classList.add('hidden');
+        hideOverlay($('packsModal'));
       } catch (err) {
         showToast('Failed to load pack: ' + err.message, true);
       }
@@ -1542,9 +1569,9 @@
 
     $('btnToggleLevels').addEventListener('click', openLevelsModal);
     $('levelLabel').addEventListener('click', openLevelsModal);
-    $('btnCloseLevels').addEventListener('click', () => $('levelsModal').classList.add('hidden'));
+    $('btnCloseLevels').addEventListener('click', () => hideOverlay($('levelsModal')));
     $('levelsModal').addEventListener('click', (e) => {
-      if (e.target === $('levelsModal')) $('levelsModal').classList.add('hidden');
+      if (!isDesktopLayout() && e.target === $('levelsModal')) hideOverlay($('levelsModal'));
     });
     $('levelFilterTabs').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-filter]');
@@ -1554,24 +1581,30 @@
     });
     $('btnNextUnsolved').addEventListener('click', jumpToNextUnsolved);
     $('btnModalNextUnsolved').addEventListener('click', () => {
-      if (jumpToNextUnsolved()) $('levelsModal').classList.add('hidden');
+      if (jumpToNextUnsolved()) hideOverlay($('levelsModal'));
     });
 
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       if (e.key === 'Escape') {
-        $('levelsModal').classList.add('hidden');
-        $('packsModal').classList.add('hidden');
+        if (!isDesktopLayout()) {
+          hideOverlay($('levelsModal'));
+          hideOverlay($('packsModal'));
+        }
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'p') {
-        if ($('packsModal').classList.contains('hidden')) openPacksModal();
-        else $('packsModal').classList.add('hidden');
+        if (!isDesktopLayout()) {
+          if ($('packsModal').classList.contains('hidden')) openPacksModal();
+          else hideOverlay($('packsModal'));
+        }
       } else if (k === 'l') {
-        if ($('levelsModal').classList.contains('hidden')) openLevelsModal();
-        else $('levelsModal').classList.add('hidden');
+        if (!isDesktopLayout()) {
+          if ($('levelsModal').classList.contains('hidden')) openLevelsModal();
+          else hideOverlay($('levelsModal'));
+        }
       } else if (k === 'z') {
         $('btnUndo').click();
       } else if (k === 'r') {
@@ -1590,17 +1623,17 @@
     window.addEventListener('dragenter', (e) => {
       e.preventDefault();
       dragCounter++;
-      $('dropOverlay').classList.remove('hidden');
+      showOverlay($('dropOverlay'));
     });
     window.addEventListener('dragleave', () => {
       dragCounter--;
-      if (dragCounter <= 0) { dragCounter = 0; $('dropOverlay').classList.add('hidden'); }
+      if (dragCounter <= 0) { dragCounter = 0; hideOverlay($('dropOverlay')); }
     });
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', async (e) => {
       e.preventDefault();
       dragCounter = 0;
-      $('dropOverlay').classList.add('hidden');
+      hideOverlay($('dropOverlay'));
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
       try {
