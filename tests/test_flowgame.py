@@ -523,6 +523,52 @@ def test_links_modes_verifier_and_pack_roundtrip() -> None:
     assert sorted(dec["levels"][0][6]) == sorted(links_json)
 
 
+def test_constructive_links_loop_generation() -> None:
+    import random
+
+    # Odd unwarped grid (5x5 = 25 cells) has no Hamiltonian cycle (bipartite parity).
+    w_odd = fg._roll_partition_worker(1, 7, 5, 5, 4, True, True, 3, None, 100000, link_mode="loop")
+    assert w_odd["ok"] is False
+
+    for rows, cols, num_colors, seed in [(6, 6, 5, 11), (8, 8, 7, 22), (10, 10, 9, 33)]:
+        part, links, _, capped = fg.generate_partition_links_loop(
+            rows, cols, num_colors, True, True, 3, None, random.Random(seed)
+        )
+        assert part is not None and not capped
+        sol, eps = part
+        assert len(links) == num_colors
+        puz = fg.endpoints_to_grid(rows, cols, eps)
+        ok, err = fg.verify_solution_paths(sol, puz, rows, cols, True, True, links=links)
+        assert ok, err
+
+        # Verify links form a single closed cycle over all colors.
+        ep_to_c = {}
+        for c, ((r1, c1), (r2, c2)) in eps.items():
+            ep_to_c[r1 * cols + c1] = c
+            ep_to_c[r2 * cols + c2] = c
+        adj: dict[int, list[int]] = {c: [] for c in range(num_colors)}
+        for u, v in links:
+            cu, cv = ep_to_c[u], ep_to_c[v]
+            assert cu != cv
+            adj[cu].append(cv)
+            adj[cv].append(cu)
+        assert all(len(vs) == 2 for vs in adj.values())
+        seen = {0}
+        cur = adj[0][0]
+        prev = 0
+        while cur not in seen:
+            seen.add(cur)
+            nxt = adj[cur][0] if adj[cur][1] == prev else adj[cur][1]
+            prev, cur = cur, nxt
+        assert len(seen) == num_colors and cur == 0
+
+        if fg.sat_available():
+            sols, _, sat_cap = fg.solve_puzzle_sat(rows, cols, eps, True, True, 2, 100000)
+            assert not sat_cap and len(sols) >= 1
+            assert fg.verify_solution_paths(sols[0], puz, rows, cols, True, True, links=links)[0]
+
+
+
 
 
 

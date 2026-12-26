@@ -2,10 +2,85 @@
   "version": 1,
   "packs": [
     {
+      "id": "courtyard-10x10",
+      "title": "Courtyard 10x10",
+      "file": "courtyard-10x10.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "10x10"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 8728
+    },
+    {
+      "id": "courtyard-12x12",
+      "title": "Courtyard 12x12",
+      "file": "courtyard-12x12.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "12x12"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 12083
+    },
+    {
+      "id": "courtyard-15x15",
+      "title": "Courtyard 15x15",
+      "file": "courtyard-15x15.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "15x15"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 16908
+    },
+    {
+      "id": "courtyard-16x16",
+      "title": "Courtyard 16x16",
+      "file": "courtyard-16x16.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "16x16"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 18577
+    },
+    {
+      "id": "courtyard-5x5",
+      "title": "Courtyard 5x5",
+      "file": "courtyard-5x5.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "5x5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 2378
+    },
+    {
       "id": "courtyard-6x6",
       "title": "Courtyard 6x6",
       "file": "courtyard-6x6.flp.gz",
-      "levels": 50,
+      "levels": 150,
       "sizes": [
         "6x6"
       ],
@@ -14,28 +89,28 @@
       "has_walls": true,
       "has_warps": false,
       "has_links": false,
-      "bytes": 1245
+      "bytes": 3437
     },
     {
-      "id": "courtyard-warps-6x6",
-      "title": "Courtyard Warps 6x6",
-      "file": "courtyard-warps-6x6.flp.gz",
-      "levels": 50,
+      "id": "courtyard-8x8",
+      "title": "Courtyard 8x8",
+      "file": "courtyard-8x8.flp.gz",
+      "levels": 150,
       "sizes": [
-        "6x6"
+        "8x8"
       ],
       "fill_all": true,
       "forbid_self_touch": true,
       "has_walls": true,
-      "has_warps": true,
+      "has_warps": false,
       "has_links": false,
-      "bytes": 1454
+      "bytes": 5884
     },
     {
-      "id": "links-6x6",
-      "title": "Links 6x6",
-      "file": "links-6x6.flp.gz",
-      "levels": 50,
+      "id": "links-loop-6x6",
+      "title": "Links Loop 6x6",
+      "file": "links-loop-6x6.flp.gz",
+      "levels": 150,
       "sizes": [
         "6x6"
       ],
@@ -44,13 +119,193 @@
       "has_walls": false,
       "has_warps": false,
       "has_links": true,
-      "bytes": 1381
+      "bytes": 3760
     },
     {
-      "id": "warps-6x6",
-      "title": "Warps 6x6",
-      "file": "warps-6x6.flp.gz",
-      "levels": 50,
+      "id": "standard-10x10",
+      "title": "Standard 10x10",
+      "file": "standard-10x10.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "10x10"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 7395
+    },
+    {
+      "id": "standard-12x12",
+      "title": "Standard 12x12",
+      "file": "standard-12x12.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "12x12"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 10185
+    },
+    {
+      "id": "standard-15x15",
+      "title": "Standard 15x15",
+      "file": "standard-15x15.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "15x15"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 14584
+    },
+    {
+      "id": "standard-16x16",
+      "title": "Standard 16x16",
+      "file": "standard-16x16.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "16x16"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 15906
+    },
+    {
+      "id": "standard-5x5",
+      "title": "Standard 5x5",
+      "file": "standard-5x5.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "5x5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 1772
+    },
+    {
+      "id": "standard-6x6",
+      "title": "Standard 6x6",
+      "file": "standard-6x6.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 2649
+    },
+    {
+      "id": "standard-8x8",
+      "title": "Standard 8x8",
+      "file": "standard-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "bytes": 4733
+    },
+    {
+      "id": "warps-h-10x10",
+      "title": "Warps H 10x10",
+      "file": "warps-h-10x10.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "10x10"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 7690
+    },
+    {
+      "id": "warps-h-12x12",
+      "title": "Warps H 12x12",
+      "file": "warps-h-12x12.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "12x12"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 11223
+    },
+    {
+      "id": "warps-h-15x15",
+      "title": "Warps H 15x15",
+      "file": "warps-h-15x15.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "15x15"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 16181
+    },
+    {
+      "id": "warps-h-16x16",
+      "title": "Warps H 16x16",
+      "file": "warps-h-16x16.flp.gz",
+      "levels": 82,
+      "sizes": [
+        "16x16"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 9949
+    },
+    {
+      "id": "warps-h-5x5",
+      "title": "Warps H 5x5",
+      "file": "warps-h-5x5.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "5x5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 2038
+    },
+    {
+      "id": "warps-h-6x6",
+      "title": "Warps H 6x6",
+      "file": "warps-h-6x6.flp.gz",
+      "levels": 150,
       "sizes": [
         "6x6"
       ],
@@ -59,7 +314,97 @@
       "has_walls": false,
       "has_warps": true,
       "has_links": false,
-      "bytes": 1048
+      "bytes": 2901
+    },
+    {
+      "id": "warps-h-8x8",
+      "title": "Warps H 8x8",
+      "file": "warps-h-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 5063
+    },
+    {
+      "id": "warps-torus-10x10",
+      "title": "Warps Torus 10x10",
+      "file": "warps-torus-10x10.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "10x10"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 8274
+    },
+    {
+      "id": "warps-torus-12x12",
+      "title": "Warps Torus 12x12",
+      "file": "warps-torus-12x12.flp.gz",
+      "levels": 91,
+      "sizes": [
+        "12x12"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 7368
+    },
+    {
+      "id": "warps-torus-5x5",
+      "title": "Warps Torus 5x5",
+      "file": "warps-torus-5x5.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "5x5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 2174
+    },
+    {
+      "id": "warps-torus-6x6",
+      "title": "Warps Torus 6x6",
+      "file": "warps-torus-6x6.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 3078
+    },
+    {
+      "id": "warps-torus-8x8",
+      "title": "Warps Torus 8x8",
+      "file": "warps-torus-8x8.flp.gz",
+      "levels": 150,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": true,
+      "has_links": false,
+      "bytes": 5362
     }
   ]
 }
