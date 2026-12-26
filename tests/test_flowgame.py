@@ -568,6 +568,33 @@ def test_constructive_links_loop_generation() -> None:
             assert fg.verify_solution_paths(sols[0], puz, rows, cols, True, True, links=links)[0]
 
 
+def test_html_inline_js_syntax() -> None:
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+
+    root = Path(__file__).resolve().parent.parent
+    for name in ("flow_player.html", "flow_viewer.html"):
+        html = (root / name).read_text(encoding="utf-8")
+        scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
+        assert scripts, f"{name} has no inline <script> blocks"
+        for idx, src in enumerate(scripts):
+            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as tmp:
+                tmp.write(src)
+                tmp.flush()
+                proc = subprocess.run([node, "--check", tmp.name], capture_output=True, text=True)
+                assert proc.returncode == 0, f"{name} script[{idx}] failed node --check:\n{proc.stderr}"
+
+
+
 
 
 

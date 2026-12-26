@@ -209,6 +209,11 @@
     const SOUND_KEY = 'flow_player_sound_v1';
     const MANIFEST_URL = './packs/manifest.json';
 
+    const linkIcon = (cls = 'w-3 h-3', strokeW = 2.5) =>
+      `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
+    const checkIcon = (cls = 'w-2.5 h-2.5', strokeW = 3) =>
+      `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+
     let soundEnabled = true;
     try {
       const savedSound = localStorage.getItem(SOUND_KEY);
@@ -350,13 +355,21 @@
       return PALETTE[c % PALETTE.length] || '#94a3b8';
     }
 
+    function legacyProgressKey(title, levelCount) {
+      return `${STORAGE_PREFIX}${title}::${levelCount}`;
+    }
+
     function progressKey() {
-      return `${STORAGE_PREFIX}${pack.title}::${pack.levels.length}`;
+      if (currentPackId) return `${STORAGE_PREFIX}id:${currentPackId}`;
+      return legacyProgressKey(pack.title, pack.levels.length);
     }
 
     function loadProgress() {
       try {
-        const raw = localStorage.getItem(progressKey());
+        let raw = localStorage.getItem(progressKey());
+        if (!raw && currentPackId) {
+          raw = localStorage.getItem(legacyProgressKey(pack.title, pack.levels.length));
+        }
         progress = raw ? JSON.parse(raw) : {};
       } catch {
         progress = {};
@@ -1069,7 +1082,7 @@
         }
         if (minLineNow) {
           const label = minLines === 1 ? 'Single Line' : `${minLines} Lines Min`;
-          badges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/15 border border-cyan-400/40 text-cyan-300"><svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>${label}</span>`);
+          badges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/15 border border-cyan-400/40 text-cyan-300">${linkIcon('w-3 h-3', 2.5)}${label}</span>`);
         }
         if (badges.length) {
           badgesEl.innerHTML = badges.join('');
@@ -1150,8 +1163,8 @@
       let packHasLinks = false;
       let shownCount = 0;
 
-      const linkSvg = '<svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
-      const checkSvg = '<svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+      const linkSvg = linkIcon('w-2.5 h-2.5', 2.75);
+      const checkSvg = checkIcon('w-2.5 h-2.5', 3);
 
       pack.levels.forEach((lvl) => {
         if (lvl.linkPairs && lvl.linkPairs.length > 0) packHasLinks = true;
@@ -1285,8 +1298,11 @@
 
     function getPackSolvedCount(entry) {
       try {
-        const key = `${STORAGE_PREFIX}${entry.title || entry.id || entry.file}::${entry.levels}`;
-        const raw = localStorage.getItem(key);
+        const id = entry.id || entry.file;
+        let raw = id ? localStorage.getItem(`${STORAGE_PREFIX}id:${id}`) : null;
+        if (!raw) {
+          raw = localStorage.getItem(legacyProgressKey(entry.title || id, entry.levels));
+        }
         if (!raw) return 0;
         const data = JSON.parse(raw);
         return Object.values(data).filter((r) => r && r.solved).length;
