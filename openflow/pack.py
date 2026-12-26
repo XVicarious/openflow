@@ -413,8 +413,50 @@ def _canon_d4_color(grid: list[list[int]], rows: int, cols: int) -> tuple[tuple[
     return best
 
 
+def _load_levels_for_audit(path: Path) -> list[dict]:
+    """Load levels from JSON/JSONL(.gz) or binary FLPK .flp(.gz) for auditing."""
+    name = path.name.lower()
+    if name.endswith((".flp", ".flp.gz")):
+        if _is_gzip(path):
+            with gzip.open(path, "rb") as f:
+                raw = f.read()
+        else:
+            raw = path.read_bytes()
+        pack = decode_pack(raw)
+        out: list[dict] = []
+        for rec in pack["levels"]:
+            rows, cols, num_colors, cells = rec[0], rec[1], rec[2], rec[3]
+            puzzle = [[-1] * cols for _ in range(rows)]
+            sol = [[-1] * cols for _ in range(rows)]
+            for idx, b in enumerate(cells):
+                r, c = divmod(idx, cols)
+                color = b & 0x7F
+                if color != EMPTY_BYTE:
+                    sol[r][c] = color
+                    if b & ENDPOINT_BIT:
+                        puzzle[r][c] = color
+            lvl: dict = {
+                "rows": rows,
+                "cols": cols,
+                "num_colors": num_colors,
+                "fill_all": pack["fill_all"],
+                "forbid_self_touch": pack["forbid_self_touch"],
+                "puzzle": puzzle,
+                "solutions": [sol],
+            }
+            if pack.get("has_walls") and len(rec) > 4 and rec[4]:
+                lvl["walls"] = decode_walls_bitmask(rows, cols, rec[4])
+            if pack.get("has_warps") and len(rec) > 5 and rec[5]:
+                lvl["warps"] = rec[5]
+            if pack.get("has_links") and len(rec) > 6 and rec[6]:
+                lvl["links"] = rec[6]
+            out.append(lvl)
+        return out
+    return load_levels(path)
+
+
 def audit_levels(levels: list[dict], size: str | None = None) -> dict:
-    """Audit levels for exact, color-relabeled, and D4+color-orbit duplicates."""
+    """Audit levels for duplicates, color/feature distributions, and solution metrics."""
     if size:
         r_s, c_s = map(int, size.lower().split("x"))
         levels = [x for x in levels if int(x["rows"]) == r_s and int(x["cols"]) == c_s]
@@ -423,7 +465,23 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
     color_seen: set = set()
     d4_seen: set = set()
     by_dim: dict[str, int] = defaultdict(int)
+    by_colors: dict[int, int] = defaultdict(int)
     kept: list[dict] = []
+
+    fill_all_cnt = 0
+    no_touch_cnt = 0
+    wall_lvls = 0
+    warp_lvls = 0
+    link_lvls = 0
+    wall_total = 0
+    warp_total = 0
+    link_total = 0
+    unique_sol_cnt = 0
+    multi_sol_cnt = 0
+    empty_total = 0
+    turns_vals: list[float] = []
+    solver_nodes_vals: list[float] = []
+    sol_seen_cnt = 0
 
     for lvl in levels:
         rows, cols = int(lvl["rows"]), int(lvl["cols"])
@@ -440,12 +498,71 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
             d4_seen.add(k_d4)
             kept.append(lvl)
 
+        nc = lvl.get("num_colors")
+        if nc is None:
+            nc = len({v for row in puzzle for v in row if v >= 0})
+        by_colors[int(nc)] += 1
+
+        if lvl.get("fill_all", True):
+            fill_all_cnt += 1
+        if lvl.get("forbid_self_touch", True):
+            no_touch_cnt += 1
+        walls = lvl.get("walls") or []
+        warps = lvl.get("warps") or []
+        links = lvl.get("links") or []
+        if walls:
+            wall_lvls += 1
+            wall_total += len(walls)
+        if warps:
+            warp_lvls += 1
+            warp_total += len(warps)
+        if links:
+            link_lvls += 1
+            link_total += len(links)
+
+        sols = lvl.get("solutions")
+        if isinstance(sols, list) and sols:
+            sol_seen_cnt += 1
+            if len(sols) == 1:
+                unique_sol_cnt += 1
+            else:
+                multi_sol_cnt += 1
+            sol0 = sols[0]
+            if isinstance(sol0, list):
+                empty_total += sum(1 for row in sol0 for v in row if v < 0)
+
+        m = lvl.get("metrics")
+        if isinstance(m, dict):
+            if isinstance(m.get("total_turns"), (int, float)):
+                turns_vals.append(float(m["total_turns"]))
+            if isinstance(m.get("solver_nodes"), (int, float)):
+                solver_nodes_vals.append(float(m["solver_nodes"]))
+
+    total = len(levels)
     return {
-        "total": len(levels),
-        "by_size": dict(by_dim),
+        "total": total,
+        "by_size": dict(sorted(by_dim.items())),
+        "by_colors": dict(sorted(by_colors.items())),
         "unique_exact": len(exact_seen),
         "unique_color": len(color_seen),
         "unique_d4": len(d4_seen),
+        "dup_exact": total - len(exact_seen),
+        "dup_color": len(exact_seen) - len(color_seen),
+        "dup_d4": len(color_seen) - len(d4_seen),
+        "fill_all_count": fill_all_cnt,
+        "forbid_self_touch_count": no_touch_cnt,
+        "wall_levels": wall_lvls,
+        "wall_avg": (wall_total / wall_lvls) if wall_lvls else 0.0,
+        "warp_levels": warp_lvls,
+        "warp_avg": (warp_total / warp_lvls) if warp_lvls else 0.0,
+        "link_levels": link_lvls,
+        "link_avg": (link_total / link_lvls) if link_lvls else 0.0,
+        "sol_present": sol_seen_cnt,
+        "unique_sol": unique_sol_cnt,
+        "multi_sol": multi_sol_cnt,
+        "avg_empty": (empty_total / sol_seen_cnt) if sol_seen_cnt else 0.0,
+        "avg_turns": (sum(turns_vals) / len(turns_vals)) if turns_vals else None,
+        "avg_solver_nodes": (sum(solver_nodes_vals) / len(solver_nodes_vals)) if solver_nodes_vals else None,
         "kept": kept,
     }
 
@@ -470,12 +587,35 @@ def main() -> None:
         print(f"Wrote manifest with {len(manifest['packs'])} pack(s) -> {written}")
         return
     if args.audit:
-        levels = load_levels(in_path)
+        levels = _load_levels_for_audit(in_path)
         res = audit_levels(levels, size=args.size)
         print(f"Total audited: {res['total']} | By size: {res['by_size']}")
-        print(f"Unique exact puzzles:        {res['unique_exact']}")
-        print(f"Unique color-relabeled:      {res['unique_color']}")
-        print(f"Unique D4 + color orbits:    {res['unique_d4']}")
+        if res["by_colors"]:
+            print(f"By color count:              {res['by_colors']}")
+        print(f"Unique exact puzzles:        {res['unique_exact']} (dups: {res['dup_exact']})")
+        print(f"Unique color-relabeled:      {res['unique_color']} (extra dups: {res['dup_color']})")
+        print(f"Unique D4 + color orbits:    {res['unique_d4']} (extra dups: {res['dup_d4']})")
+        print(f"Rules: fill_all={res['fill_all_count']}/{res['total']} | no_self_touch={res['forbid_self_touch_count']}/{res['total']}")
+        feats = []
+        if res["wall_levels"]:
+            feats.append(f"walls={res['wall_levels']} (avg {res['wall_avg']:.1f})")
+        if res["warp_levels"]:
+            feats.append(f"warps={res['warp_levels']} (avg {res['warp_avg']:.1f})")
+        if res["link_levels"]:
+            feats.append(f"links={res['link_levels']} (avg {res['link_avg']:.1f})")
+        if feats:
+            print(f"Features:                    {' | '.join(feats)}")
+        if res["sol_present"]:
+            print(
+                f"Solutions:                   unique={res['unique_sol']} multi={res['multi_sol']} | avg_empty={res['avg_empty']:.2f}"
+            )
+        if res["avg_turns"] is not None or res["avg_solver_nodes"] is not None:
+            m_parts = []
+            if res["avg_turns"] is not None:
+                m_parts.append(f"avg_turns={res['avg_turns']:.1f}")
+            if res["avg_solver_nodes"] is not None:
+                m_parts.append(f"avg_solver_nodes={res['avg_solver_nodes']:.0f}")
+            print(f"Metrics:                     {' | '.join(m_parts)}")
         if args.write_canon_jsonl:
             out_p = Path(args.write_canon_jsonl)
             out_p.parent.mkdir(parents=True, exist_ok=True)

@@ -643,14 +643,20 @@ def test_pack_audit_levels_d4_and_color_orbits() -> None:
     p2 = [[1, -1, 0], [-1, -1, -1], [1, -1, 0]]  # color-relabeled + mirrored
     res = pack_levels.audit_levels(
         [
-            {"rows": 3, "cols": 3, "puzzle": p1},
-            {"rows": 3, "cols": 3, "puzzle": p2},
+            {"rows": 3, "cols": 3, "puzzle": p1, "links": [[(0, 0), (0, 1)]], "solutions": [p1]},
+            {"rows": 3, "cols": 3, "puzzle": p2, "solutions": [p2, p1]},
         ]
     )
     assert res["total"] == 2
     assert res["unique_exact"] == 2
     assert res["unique_color"] == 1
     assert res["unique_d4"] == 1
+    assert res["dup_exact"] == 0
+    assert res["dup_color"] == 1
+    assert res["dup_d4"] == 0
+    assert res["by_colors"] == {2: 2}
+    assert res["link_levels"] == 1 and res["link_avg"] == 1.0
+    assert res["unique_sol"] == 1 and res["multi_sol"] == 1
     assert len(res["kept"]) == 1
 
 
