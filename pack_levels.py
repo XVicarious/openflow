@@ -365,6 +365,17 @@ def build_manifest(packs_dir: Path) -> dict:
     return {"version": 1, "packs": entries}
 
 
+def write_manifest(packs_dir: Path, output_path: Path | None = None) -> tuple[dict, Path]:
+    """Build and atomically write manifest.json for all .flp(.gz) packs in packs_dir."""
+    manifest = build_manifest(packs_dir)
+    out_p = output_path if output_path is not None else packs_dir / "manifest.json"
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_p.with_name(f"{out_p.name}.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(out_p)
+    return manifest, out_p
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Convert Flow levels JSON/JSONL(.gz) to binary .flp(.gz)")
     parser.add_argument("input", help="Input .json, .jsonl, .json.gz, .jsonl.gz, .flp(.gz), or packs dir with --manifest")
@@ -377,13 +388,9 @@ def main() -> None:
 
     in_path = Path(args.input)
     if args.manifest:
-        manifest = build_manifest(in_path)
-        out_p = Path(args.output) if args.output else in_path / "manifest.json"
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out_p.with_name(f"{out_p.name}.tmp")
-        tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(out_p)
-        print(f"Wrote manifest with {len(manifest['packs'])} pack(s) -> {out_p}")
+        out_p = Path(args.output) if args.output else None
+        manifest, written = write_manifest(in_path, out_p)
+        print(f"Wrote manifest with {len(manifest['packs'])} pack(s) -> {written}")
         return
     if args.inspect:
         if _is_gzip(in_path):

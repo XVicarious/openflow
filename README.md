@@ -4,13 +4,14 @@ Tools for generating, auditing, migrating, packing, viewing, and playing Flow Fr
 
 ## Files
 
-- `flow_generator.py` — Parallel level generator and solver with SQLite caching and D4 + color-orbit deduplication. Every config key can be overridden via CLI flags.
+- `flow_generator.py` — Parallel level generator and solver with SQLite caching, D4 + color-orbit deduplication, optional `python-sat` CEGAR solver, walls (Courtyard), warps (horizontal/vertical/torus/edges), and links (pairs/chain/constructive loop). Every config key can be overridden via CLI flags.
 - `audit.py` — Checks a levels file (`.json` / `.jsonl` / `.gz`) for exact, color-relabeled, and D4 + color-orbit duplicates.
 - `migrate.py` — Verifies paths, backfills `metrics`, and optionally deduplicates a legacy `levels.json` file (creates a byte-identical `.bak` backup).
-- `pack_levels.py` — Converts JSON/JSONL(.gz) levels into compact binary `FLPK` v1 (`.flp` / `.flp.gz`) packs and inspects existing packs.
+- `pack_levels.py` — Converts JSON/JSONL(.gz) levels into compact binary `FLPK` v1 (`.flp` / `.flp.gz`) packs, inspects packs, and atomically writes `packs/manifest.json`.
+- `packs/` — 31 pre-generated `.flp.gz` packs (150 unique SAT-verified levels each) spanning Standard, Courtyard (walls), Warps (H & Torus), and Links Loop, indexed in `packs/manifest.json`.
 - `profile.sh` — Runs `cProfile` on `flow_generator.generate_partition`.
 - `flow_viewer.html` — Browser-based level viewer and validator (supports drag-and-drop).
-- `flow_player.html` — Playable browser client.
+- `flow_player.html` — Playable browser client with docked desktop sidebars / mobile modals, pack category & level filters, solved checkmarks, perfect-solve (`★`) and min-line link badges, keyboard shortcuts (`P`, `L`, `←`/`→`, `Esc`), and Web Audio plop sound effects with mute toggle.
 - `config.json` / `jons-config.json` — Generator configuration files.
 - `configs/` — Benchmark configuration presets (`bench_01`–`bench_07` and `README.txt`).
 
@@ -29,7 +30,7 @@ uv run ruff check
 
 ### Generate levels
 
-Uses `config.json` by default; any option can be overridden on the CLI (`uv run flow-gen --help` or `python3 flow_generator.py --help` lists all 26 flags):
+Uses `config.json` by default; any option can be overridden on the CLI (`uv run flow-gen --help` or `python3 flow_generator.py --help` lists all 34 flags):
 
 ```bash
 uv run flow-gen --rows 5 --cols 8 --num-colors 4-6 --num-levels 150 --output levels-5x8.jsonl.gz
@@ -64,7 +65,7 @@ uv run flow-pack --manifest packs/
 
 1. Put your `.flp` / `.flp.gz` packs in `packs/` (`.gitignore` allows `packs/*.flp` and `packs/*.flp.gz`).
 2. Enable **Settings → Pages → Source: GitHub Actions** in your repository.
-3. Push to `main` — [.github/workflows/pages.yml](.github/workflows/pages.yml) deploys `flow_player.html` as `index.html`, generates `packs/manifest.json`, and publishes `packs/`.
+3. Push to `master` — [.github/workflows/pages.yml](.github/workflows/pages.yml) deploys `flow_player.html` as `index.html`, generates `packs/manifest.json`, and publishes `packs/`.
 
 Local preview:
 
