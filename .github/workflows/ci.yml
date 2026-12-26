@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (SHA-256)
+        run: |
+          git init --object-format=sha256 -b "${{ github.ref_name }}"
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 -w0)" \
+            fetch --depth=1 origin "${{ github.ref }}"
+          git checkout --force FETCH_HEAD
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Sync dependencies (with optional sat extra)
+        run: uv sync --extra sat
+
+      - name: Lint with ruff
+        run: uv run ruff check
+
+      - name: Run pytest
+        run: uv run pytest -v
