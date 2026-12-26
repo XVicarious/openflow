@@ -33,7 +33,7 @@
     }
   </style>
 </head>
-<body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen flex flex-col overflow-x-hidden selection:bg-indigo-500/30">
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen lg:h-screen lg:overflow-hidden flex flex-col overflow-x-hidden selection:bg-indigo-500/30">
 
   <!-- Drag & Drop Overlay -->
   <div id="dropOverlay" class="fixed inset-0 z-50 hidden bg-zinc-950/90 backdrop-blur-sm border-2 border-dashed border-indigo-500 m-3 rounded-2xl flex items-center justify-center pointer-events-none">
@@ -57,7 +57,7 @@
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5 shrink-0">
+    <div class="flex items-center gap-1.5 shrink-0 lg:hidden">
       <input type="file" id="packInput" accept=".flp,.gz,application/octet-stream,application/gzip" class="hidden" />
       <button id="btnOpenPacks" title="Browse packs (P)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer inline-flex items-center gap-1">
         <span>Packs</span><span id="headerPacksCount" class="hidden sm:inline text-[10px] font-mono bg-indigo-500/60 px-1.5 py-0.5 rounded">0</span>
@@ -68,8 +68,39 @@
     </div>
   </header>
 
+  <!-- Workspace Shell: docked sidebars on desktop (lg+), modals on mobile -->
+  <div class="flex-1 flex min-h-0 overflow-hidden">
+
+  <!-- Pack Picker Modal / Desktop Left Sidebar -->
+  <div id="packsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4 lg:static lg:inset-auto lg:z-auto lg:flex lg:bg-transparent lg:backdrop-blur-none lg:p-0 lg:w-72 lg:shrink-0 lg:border-r lg:border-zinc-800">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden lg:border-0 lg:rounded-none lg:max-w-none lg:max-h-none lg:h-full lg:shadow-none lg:bg-zinc-900/50">
+      <div class="px-4 py-3 border-b border-zinc-800 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold text-zinc-100">Level Packs</h2>
+            <p id="packsSubtitle" class="text-[11px] font-mono text-zinc-400">Select a pack or load a local file</p>
+          </div>
+          <button id="btnClosePacks" class="lg:hidden px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+        </div>
+        <div id="packFilterTabs" class="flex items-center gap-1.5 flex-wrap text-[11px] font-medium">
+          <button data-cat="all" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">All</button>
+          <button data-cat="standard" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Standard</button>
+          <button data-cat="walls" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Walls</button>
+          <button data-cat="warps" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Warps</button>
+          <button data-cat="links" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Links</button>
+        </div>
+      </div>
+      <div id="packsList" class="flex-1 p-3 overflow-y-auto space-y-2"></div>
+      <div class="px-3 py-2.5 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-between gap-2">
+        <button id="btnLoadLocalPack" class="w-full px-3 py-2 text-xs font-medium rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 transition cursor-pointer">
+          Load Local File (.flp / .flp.gz)
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Main Player -->
-  <main class="flex-1 flex flex-col items-center justify-center px-3 py-4 sm:py-6 gap-4 max-w-2xl w-full mx-auto">
+  <main class="flex-1 flex flex-col items-center justify-center px-3 py-4 sm:py-6 gap-4 max-w-2xl w-full mx-auto overflow-y-auto">
 
     <!-- Status Bar -->
     <div class="w-full flex items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono">
@@ -118,9 +149,9 @@
     </p>
   </main>
 
-  <!-- Level Picker Modal -->
-  <div id="levelsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+  <!-- Level Picker Modal / Desktop Right Sidebar -->
+  <div id="levelsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4 lg:static lg:inset-auto lg:z-auto lg:flex lg:bg-transparent lg:backdrop-blur-none lg:p-0 lg:w-80 lg:shrink-0 lg:border-l lg:border-zinc-800">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden lg:border-0 lg:rounded-none lg:max-w-none lg:max-h-none lg:h-full lg:shadow-none lg:bg-zinc-900/50">
       <div class="px-4 py-3 border-b border-zinc-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0">
@@ -129,7 +160,7 @@
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button id="btnModalNextUnsolved" class="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 cursor-pointer">Next Unsolved</button>
-            <button id="btnCloseLevels" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+            <button id="btnCloseLevels" class="lg:hidden px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
           </div>
         </div>
         <div id="levelFilterTabs" class="flex items-center gap-1.5 flex-wrap text-[11px] font-medium">
@@ -139,7 +170,7 @@
           <button data-filter="nolink" id="filterNoLinkBtn" class="hidden px-2.5 py-1 rounded-lg border cursor-pointer transition">No min-line</button>
         </div>
       </div>
-      <div id="levelsGrid" class="p-3 overflow-y-auto grid grid-cols-5 gap-2"></div>
+      <div id="levelsGrid" class="flex-1 p-3 overflow-y-auto grid grid-cols-5 gap-2 content-start"></div>
       <div id="levelsLegend" class="px-4 py-2 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-center gap-4 text-[10px] font-mono text-zinc-400">
         <span class="inline-flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-sm bg-emerald-500/40 border border-emerald-400"></span>Solved</span>
         <span class="inline-flex items-center gap-1"><span class="text-amber-300">★</span>Perfect (N moves)</span>
@@ -151,33 +182,7 @@
     </div>
   </div>
 
-  <!-- Pack Picker Modal -->
-  <div id="packsModal" class="fixed inset-0 z-40 hidden bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
-      <div class="px-4 py-3 border-b border-zinc-800 space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="text-sm font-semibold text-zinc-100">Level Packs</h2>
-            <p id="packsSubtitle" class="text-[11px] font-mono text-zinc-400">Select a pack or load a local file</p>
-          </div>
-          <button id="btnClosePacks" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
-        </div>
-        <div id="packFilterTabs" class="flex items-center gap-1.5 flex-wrap text-[11px] font-medium">
-          <button data-cat="all" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">All</button>
-          <button data-cat="standard" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Standard</button>
-          <button data-cat="walls" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Walls</button>
-          <button data-cat="warps" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Warps</button>
-          <button data-cat="links" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Links</button>
-        </div>
-      </div>
-      <div id="packsList" class="p-3 overflow-y-auto space-y-2"></div>
-      <div class="px-3 py-2.5 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-between gap-2">
-        <button id="btnLoadLocalPack" class="w-full px-3 py-2 text-xs font-medium rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 transition cursor-pointer">
-          Load Local File (.flp / .flp.gz)
-        </button>
-      </div>
-    </div>
-  </div>
+  </div><!-- /Workspace Shell -->
 
   <!-- Toast -->
   <div id="toast" class="fixed bottom-4 right-4 z-50 hidden px-3.5 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 shadow-2xl"></div>
@@ -501,6 +506,8 @@
       $('packMeta').textContent = `${p.levels.length} levels · ${rules}`;
       const firstUnsolved = p.levels.findIndex((_, i) => !progress[i]?.solved);
       loadLevel(firstUnsolved >= 0 ? firstUnsolved : 0);
+      renderPacksModal();
+      renderLevelsModal();
     }
 
     function clonePaths(src) {
@@ -524,6 +531,7 @@
       $('levelLabel').textContent = `${levelIdx + 1} / ${pack.levels.length}`;
       renderBoard();
       updateStats();
+      renderLevelsModal();
     }
 
     function currentLevel() {
@@ -960,6 +968,8 @@
         const bestStrokes = prev?.strokes != null ? Math.min(strokes, prev.strokes) : strokes;
         progress[levelIdx] = { solved: true, moves: bestMoves, strokes: bestStrokes };
         saveProgress();
+        renderLevelsModal();
+        renderPacksModal();
 
         const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
         const minLines = hasLinks ? countLinkComponents(lvl) : 0;
@@ -1415,6 +1425,7 @@
     // Boot: load hosted packs manifest when served over HTTP(S), else sample pack.
     async function boot() {
       manifestPacks = await fetchManifest();
+      renderPacksModal();
       const params = new URLSearchParams(location.search);
       const requested = params.get('pack');
       if (requested) {
