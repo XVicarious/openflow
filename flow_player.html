@@ -34,6 +34,16 @@
     @media (min-width: 1024px) {
       #packsModal, #levelsModal { display: flex !important; }
     }
+    @keyframes flowPop {
+      0% { transform: scale(1); opacity: 0.9; }
+      100% { transform: scale(1.65); opacity: 0; }
+    }
+    .flow-pop-ring {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: flowPop 380ms ease-out forwards;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen lg:h-screen lg:overflow-hidden flex flex-col overflow-x-hidden selection:bg-indigo-500/30">
@@ -288,6 +298,8 @@
         } else if (kind === 'solve') {
           const notes = extra ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
           notes.forEach((f, i) => playTone(ctx, f * 0.94, f, i * 0.07, 0.19, 0.11));
+        } else if (kind === 'block') {
+          playTone(ctx, 135, 95, 0, 0.055, 0.055, 'triangle');
         }
       } catch {}
     }
@@ -364,6 +376,38 @@
     let progress = {};      // levelIdx -> { solved: true, moves: number, strokes?: number }
     let levelFilter = 'all';
     let packCategory = 'all';
+    let popColors = {};     // colorId -> timestamp ms for connect-pop ring
+    let blockedColor = -1;  // briefly flash protected pipe when Cut rule blocks
+    let blockedTimer = null;
+    let lastBlockSound = 0;
+    let lastTapCell = -1;
+    let lastTapTime = 0;
+
+    function triggerBlockFeedback(colorId = -1) {
+      const now = performance.now();
+      if (now - lastBlockSound > 180) {
+        lastBlockSound = now;
+        playPlop('block');
+      }
+      if (colorId >= 0) {
+        blockedColor = colorId;
+        renderBoard();
+        clearTimeout(blockedTimer);
+        blockedTimer = setTimeout(() => {
+          blockedColor = -1;
+          renderBoard();
+        }, 280);
+      }
+    }
+
+    function triggerPop(colorId) {
+      popColors[colorId] = performance.now();
+      setTimeout(() => {
+        if (popColors[colorId] && performance.now() - popColors[colorId] >= 360) {
+          delete popColors[colorId];
+        }
+      }, 420);
+    }
 
     let toastTimer = null;
     function showToast(msg, isError = false) {
@@ -934,7 +978,12 @@
               d += ` L ${cx(cur)} ${cy(cur)}`;
             }
           }
-          out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
+          const strokeCol = blockedColor === c ? '#fda4af' : col;
+          const isActive = draggingColor === c;
+          if (isActive) {
+            out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.54}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+          }
+          out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
         }
       }
 
@@ -998,15 +1047,30 @@
       }
 
       // Endpoints on top
+      const nowMs = performance.now();
       for (const cKey of Object.keys(lvl.endpoints)) {
         const c = Number(cKey);
         const col = colorHex(c);
         const done = !isPeeking && isColorComplete(lvl, c);
+        const isPop = popColors[c] && nowMs - popColors[c] < 380;
+        const isActive = draggingColor === c;
         for (const idx of lvl.endpoints[c]) {
           const isLinked = Boolean(lvl.linkPartner && lvl.linkPartner[idx]);
+          if (isActive) {
+            out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.42}" fill="${col}" fill-opacity="0.22" />`;
+          }
+          if (isPop) {
+            out += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.32}" fill="none" stroke="#ffffff" stroke-width="5" />`;
+          }
           out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.30}" fill="${col}" stroke="${isLinked ? '#fbbf24' : (done ? '#ffffff' : '#09090b')}" stroke-width="${isLinked ? 6 : (done ? 4 : 5)}" />`;
           out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
         }
+      }
+      // Active pipe head halo while dragging
+      if (!isPeeking && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length > 1) {
+        const hp = paths[draggingColor];
+        const hi = hp[hp.length - 1];
+        out += `<circle cx="${cx(hi)}" cy="${cy(hi)}" r="${cell * 0.36}" fill="${colorHex(draggingColor)}" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.6" stroke-width="3" pointer-events="none" />`;
       }
 
       svg.innerHTML = out;
@@ -1061,6 +1125,20 @@
       let startIdx = -1;
 
       if (color >= 0) {
+        const now = performance.now();
+        if (idx === lastTapCell && now - lastTapTime < 320 && paths[color] && paths[color].length > 1) {
+          history.push(clonePaths(paths));
+          delete paths[color];
+          draggingColor = -1;
+          lastTapCell = -1;
+          lastTapTime = 0;
+          playPlop('block');
+          renderBoard();
+          updateStats();
+          return;
+        }
+        lastTapCell = idx;
+        lastTapTime = now;
         history.push(clonePaths(paths));
         paths[color] = [idx];
         draggingColor = color;
@@ -1092,8 +1170,8 @@
       updateStats();
     }
 
-    function isBlockedByCutRule(lvl, colorId, cellIdx, axis) {
-      if (flowCutMode === 'on') return false;
+    function findCutBlockerColor(lvl, colorId, cellIdx, axis) {
+      if (flowCutMode === 'on') return -1;
       const isBridge = Boolean(lvl.bridges && lvl.bridges.has(cellIdx));
       for (const k of Object.keys(paths)) {
         const c = Number(k);
@@ -1104,10 +1182,10 @@
         if (isBridge && axis && pos > 0 && moveAxis(lvl.cols, p[pos - 1], p[pos]) !== axis) {
           continue; // perpendicular crossing on bridge never cuts
         }
-        if (flowCutMode === 'off') return true;
-        if (flowCutMode === 'auto' && isColorComplete(lvl, c)) return true;
+        if (flowCutMode === 'off') return c;
+        if (flowCutMode === 'auto' && isColorComplete(lvl, c)) return c;
       }
-      return false;
+      return -1;
     }
 
     function trySingleStep(lvl, idx) {
@@ -1154,12 +1232,17 @@
       }
 
       // Flow Cutting rule (On / Off / Auto)
-      if (isBlockedByCutRule(lvl, draggingColor, idx, axis)) return false;
+      const blocker = findCutBlockerColor(lvl, draggingColor, idx, axis);
+      if (blocker >= 0) {
+        triggerBlockFeedback(blocker);
+        return false;
+      }
 
       const wasComplete = isColorComplete(lvl, draggingColor);
       trimOtherColorsAt(draggingColor, idx, axis);
       p.push(idx);
       const justCompleted = !wasComplete && isColorComplete(lvl, draggingColor);
+      const completedColor = draggingColor;
       const doneNow = justCompleted
         ? Object.keys(lvl.endpoints).filter((c) => isColorComplete(lvl, Number(c))).length
         : 0;
@@ -1178,6 +1261,7 @@
         }
       }
 
+      if (justCompleted) triggerPop(completedColor);
       if (handedOff) playPlop('link', doneNow);
       else if (justCompleted) playPlop('connect', doneNow);
       return true;
@@ -1237,6 +1321,7 @@
     function onPointerUp() {
       if (draggingColor < 0) return;
       draggingColor = -1;
+      renderBoard();
       if (checkSolved()) {
         solved = true;
         const lvl = currentLevel();
