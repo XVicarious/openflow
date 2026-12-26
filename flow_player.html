@@ -82,6 +82,7 @@
         <span>Flows <strong id="statFlows" class="text-white">0/0</strong></span>
         <span>Pipe <strong id="statPipe" class="text-white">0%</strong></span>
         <span>Moves <strong id="statMoves" class="text-white">0</strong></span>
+        <span id="statLinesWrap" class="hidden">Lines <strong id="statLines" class="text-cyan-300">0</strong></span>
       </div>
     </div>
 
@@ -94,6 +95,7 @@
         <div class="bg-zinc-900 border border-emerald-500/40 rounded-2xl p-5 text-center space-y-3 shadow-2xl max-w-xs w-full">
           <div class="text-2xl font-bold text-emerald-400">Solved!</div>
           <p id="solvedDetail" class="text-xs font-mono text-zinc-300">Completed in 4 moves</p>
+          <div id="solvedBadges" class="hidden flex items-center justify-center gap-1.5 flex-wrap"></div>
           <div class="flex items-center justify-center gap-2 pt-1">
             <button id="btnReplay" class="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Replay</button>
             <button id="btnNextSolved" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Next Level</button>
@@ -126,6 +128,14 @@
         <button id="btnCloseLevels" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
       </div>
       <div id="levelsGrid" class="p-3 overflow-y-auto grid grid-cols-5 gap-2"></div>
+      <div id="levelsLegend" class="px-4 py-2 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-center gap-4 text-[10px] font-mono text-zinc-400">
+        <span class="inline-flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-sm bg-emerald-500/40 border border-emerald-400"></span>Solved</span>
+        <span class="inline-flex items-center gap-1"><span class="text-amber-300">★</span>Perfect (N moves)</span>
+        <span id="legendMinLines" class="hidden inline-flex items-center gap-1 text-cyan-300">
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          Min lines
+        </span>
+      </div>
     </div>
   </div>
 
@@ -219,11 +229,12 @@
     let paths = {};         // colorId -> array of flat cell indices
     let history = [];       // undo stack of deep-cloned paths
     let moves = 0;
+    let strokes = 0;        // number of separate drag lines drawn
     let lastColor = -1;
     let draggingColor = -1;
     let isPeeking = false;
     let solved = false;
-    let progress = {};      // levelIdx -> { solved: true, moves: number }
+    let progress = {};      // levelIdx -> { solved: true, moves: number, strokes?: number }
 
     let toastTimer = null;
     function showToast(msg, isError = false) {
@@ -480,6 +491,7 @@
       paths = {};
       history = [];
       moves = 0;
+      strokes = 0;
       lastColor = -1;
       draggingColor = -1;
       isPeeking = false;
@@ -553,6 +565,61 @@
       $('statFlows').textContent = `${doneColors}/${totalColors}`;
       $('statPipe').textContent = `${pct}%`;
       $('statMoves').textContent = moves;
+      const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
+      $('statLinesWrap').classList.toggle('hidden', !hasLinks);
+      if (hasLinks) $('statLines').textContent = strokes;
+    }
+
+    function countLinkComponents(lvl) {
+      const colors = Object.keys(lvl.endpoints || {}).map(Number);
+      const n = colors.length;
+      if (n <= 1) return n;
+      const pairs = lvl.linkPairs || [];
+      if (!pairs.length) return n;
+      const adj = new Map();
+      for (const c of colors) adj.set(c, []);
+      for (const [u, v] of pairs) {
+        const cu = lvl.sol[u];
+        const cv = lvl.sol[v];
+        if (adj.has(cu) && adj.has(cv) && cu !== cv) {
+          adj.get(cu).push(cv);
+          adj.get(cv).push(cu);
+        }
+      }
+      const seen = new Set();
+      let comps = 0;
+      for (const c of colors) {
+        if (seen.has(c)) continue;
+        comps++;
+        const stack = [c];
+        seen.add(c);
+        while (stack.length) {
+          const cur = stack.pop();
+          for (const nxt of adj.get(cur)) {
+            if (!seen.has(nxt)) {
+              seen.add(nxt);
+              stack.push(nxt);
+            }
+          }
+        }
+      }
+      return comps;
+    }
+
+    function levelColorCount(lvl) {
+      return Object.keys(lvl.endpoints || {}).length || lvl.numColors || 0;
+    }
+
+    function isPerfectSolve(lvl, rec) {
+      if (!rec?.solved) return false;
+      const n = levelColorCount(lvl);
+      return n > 0 && typeof rec.moves === 'number' && rec.moves <= n;
+    }
+
+    function isMinLineSolve(lvl, rec) {
+      if (!rec?.solved || !lvl.linkPairs || !lvl.linkPairs.length) return false;
+      if (typeof rec.strokes !== 'number') return false;
+      return rec.strokes <= countLinkComponents(lvl);
     }
 
     function renderBoard() {
@@ -754,6 +821,7 @@
         draggingColor = color;
       }
 
+      strokes++;
       if (draggingColor !== lastColor) {
         moves++;
         lastColor = draggingColor;
@@ -832,9 +900,37 @@
       draggingColor = -1;
       if (checkSolved()) {
         solved = true;
-        progress[levelIdx] = { solved: true, moves: Math.min(moves, progress[levelIdx]?.moves ?? moves) };
+        const lvl = currentLevel();
+        const prev = progress[levelIdx];
+        const bestMoves = Math.min(moves, prev?.moves ?? moves);
+        const bestStrokes = prev?.strokes != null ? Math.min(strokes, prev.strokes) : strokes;
+        progress[levelIdx] = { solved: true, moves: bestMoves, strokes: bestStrokes };
         saveProgress();
-        $('solvedDetail').textContent = `Completed in ${moves} move${moves === 1 ? '' : 's'}`;
+
+        const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
+        const minLines = hasLinks ? countLinkComponents(lvl) : 0;
+        const perfectNow = moves <= levelColorCount(lvl);
+        const minLineNow = hasLinks && strokes <= minLines;
+        const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
+        if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
+        $('solvedDetail').textContent = detailParts.join(' · ');
+
+        const badgesEl = $('solvedBadges');
+        const badges = [];
+        if (perfectNow) {
+          badges.push('<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-400/40 text-amber-300">★ Perfect</span>');
+        }
+        if (minLineNow) {
+          const label = minLines === 1 ? 'Single Line' : `${minLines} Lines Min`;
+          badges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/15 border border-cyan-400/40 text-cyan-300"><svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>${label}</span>`);
+        }
+        if (badges.length) {
+          badgesEl.innerHTML = badges.join('');
+          badgesEl.classList.remove('hidden');
+        } else {
+          badgesEl.innerHTML = '';
+          badgesEl.classList.add('hidden');
+        }
         $('solvedBanner').classList.remove('hidden');
       }
     }
@@ -882,6 +978,7 @@
       history.push(clonePaths(paths));
       for (const idx of solPath) trimOtherColorsAt(pick, idx);
       paths[pick] = solPath;
+      strokes++;
       moves++;
       lastColor = pick;
       isPeeking = false;
@@ -895,25 +992,73 @@
       const grid = $('levelsGrid');
       grid.innerHTML = '';
       let doneCount = 0;
+      let perfectCount = 0;
+      let minLineCount = 0;
+      let packHasLinks = false;
+
+      const linkSvg = '<svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+      const checkSvg = '<svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+
       pack.levels.forEach((lvl, i) => {
-        const isDone = Boolean(progress[i]?.solved);
+        const rec = progress[i];
+        const isDone = Boolean(rec?.solved);
+        const isPerfect = isPerfectSolve(lvl, rec);
+        const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
+        if (hasLinks) packHasLinks = true;
+        const isMinLine = isMinLineSolve(lvl, rec);
         if (isDone) doneCount++;
+        if (isPerfect) perfectCount++;
+        if (isMinLine) minLineCount++;
+
+        const isCurrent = i === levelIdx;
+        let stateClasses;
+        if (isDone) {
+          stateClasses = isCurrent
+            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100 ring-2 ring-indigo-400 ring-offset-1 ring-offset-zinc-900'
+            : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/30';
+        } else if (isCurrent) {
+          stateClasses = 'bg-indigo-600 border-indigo-400 text-white';
+        } else {
+          stateClasses = 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800';
+        }
+
         const btn = document.createElement('button');
-        btn.className = `py-2.5 rounded-xl font-mono text-xs font-semibold border transition cursor-pointer ${
-          i === levelIdx
-            ? 'bg-indigo-600 border-indigo-400 text-white'
-            : isDone
-            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-            : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
-        }`;
-        btn.textContent = `${i + 1}`;
+        btn.className = `relative h-12 rounded-xl font-mono text-xs font-semibold border transition cursor-pointer flex items-center justify-center ${stateClasses}`;
+
+        const tooltipParts = [`Level ${i + 1}`];
+        if (isDone) {
+          tooltipParts.push(`Solved in ${rec.moves} move${rec.moves === 1 ? '' : 's'}`);
+          if (isPerfect) tooltipParts.push('Perfect');
+          if (hasLinks && rec.strokes != null) {
+            tooltipParts.push(`${rec.strokes} line${rec.strokes === 1 ? '' : 's'}`);
+            if (isMinLine) tooltipParts.push(countLinkComponents(lvl) === 1 ? 'Single line!' : 'Min lines!');
+          }
+        }
+        btn.title = tooltipParts.join(' · ');
+
+        let markers = '';
+        if (isDone) {
+          markers += `<span class="absolute top-1 left-1 text-emerald-300 leading-none" aria-label="Solved">${checkSvg}</span>`;
+        }
+        if (isPerfect) {
+          markers += `<span class="absolute top-0.5 right-1 text-amber-300 text-[10px] leading-none" aria-label="Perfect">★</span>`;
+        }
+        if (isMinLine) {
+          markers += `<span class="absolute bottom-1 right-1 text-cyan-300 leading-none" aria-label="Minimal lines">${linkSvg}</span>`;
+        }
+        btn.innerHTML = `${markers}<span>${i + 1}</span>`;
         btn.addEventListener('click', () => {
           $('levelsModal').classList.add('hidden');
           loadLevel(i);
         });
         grid.appendChild(btn);
       });
-      $('levelsProgress').textContent = `${doneCount} / ${pack.levels.length} solved`;
+
+      const stats = [`${doneCount} / ${pack.levels.length} solved`];
+      if (perfectCount > 0) stats.push(`${perfectCount} ★`);
+      if (packHasLinks && minLineCount > 0) stats.push(`${minLineCount} min-line`);
+      $('levelsProgress').textContent = stats.join(' · ');
+      $('legendMinLines').classList.toggle('hidden', !packHasLinks);
     }
 
     // Wire events
