@@ -3121,7 +3121,8 @@ def _format_progress_bar(
     )
 
 
-def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[dict]:
+def _parse_generation_config(cfg: dict) -> dict:
+    """Normalize and validate generator config options into a flat runtime dict."""
     rows = int(cfg["rows"])
     cols = int(cfg["cols"])
     fill_all = bool(cfg.get("fill_all", True))
@@ -3132,8 +3133,6 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
     color_min, color_max = parse_color_range(
         cfg.get("num_colors", "auto"), rows, cols, fill_all, min_path_len
     )
-    color_sampling = str(cfg.get("color_sampling", "cycle")).lower()
-    num_levels = int(cfg.get("num_levels", 1))
     max_solutions = int(cfg.get("max_solutions_to_find", 2))
     if uniqueness == "unique" and max_solutions < 2:
         logger.debug(
@@ -3141,15 +3140,14 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
             max_solutions,
         )
         max_solutions = 2
-    max_attempts = int(cfg.get("max_gen_attempts", 500))
+    if uniqueness == "multi" and max_solutions < 2:
+        max_solutions = 2
+
     raw_max_rolls = cfg.get("max_total_rolls")
-    max_total_rolls = 0 if raw_max_rolls is None else int(raw_max_rolls)
     raw_max_seconds = cfg.get("max_seconds")
-    max_seconds = 0.0 if raw_max_seconds is None else float(raw_max_seconds)
     base_gen_nodes = int(cfg.get("max_gen_nodes", 100000))
     base_solver_nodes = int(cfg.get("max_solver_nodes", 150000))
     scale_budgets = bool(cfg.get("scale_node_budgets", True))
-    flood_prune = bool(cfg.get("flood_prune", True))
     solver_backend = str(cfg.get("solver", "auto")).lower()
     if solver_backend == "sat" and not sat_available():
         raise RuntimeError(
@@ -3158,39 +3156,103 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
     max_gen_nodes, max_solver_nodes = compute_scaled_budgets(
         rows, cols, base_gen_nodes, base_solver_nodes, scale_budgets
     )
-    max_cache_streak = int(cfg.get("max_cache_streak", 200))
-    max_seed_rotations = int(cfg.get("max_seed_rotations", 0))
-    base_seed = cfg.get("seed")
-    rotate_seed = bool(cfg.get("rotate_seed", True))
-
     cfg_workers = cfg.get("workers")
-    workers = max(1, os.cpu_count() or 1) if (cfg_workers is None or int(cfg_workers) <= 0) else int(cfg_workers)
-
-    use_cache = bool(cfg.get("use_cache", True))
-    cache_file = cfg.get("cache_file", "cache.db")
-    wall_mode = str(cfg.get("wall_mode", "none")).lower()
-    raw_wall_count = cfg.get("wall_count")
-    wall_count = int(raw_wall_count) if raw_wall_count is not None else None
-    warp_mode = str(cfg.get("warp_mode", "none")).lower()
-    raw_warp_count = cfg.get("warp_count")
-    warp_count = int(raw_warp_count) if raw_warp_count is not None else None
-    link_mode = str(cfg.get("link_mode", "none")).lower()
-    raw_link_count = cfg.get("link_count")
-    link_count = int(raw_link_count) if raw_link_count is not None else None
-    rkey = color_rules_key(
-        rows,
-        cols,
-        color_min,
-        color_max,
-        fill_all,
-        forbid_self_touch,
-        wall_mode,
-        wall_count,
-        warp_mode,
-        warp_count,
-        link_mode,
-        link_count,
+    workers = (
+        max(1, os.cpu_count() or 1)
+        if (cfg_workers is None or int(cfg_workers) <= 0)
+        else int(cfg_workers)
     )
+    wall_mode = str(cfg.get("wall_mode", "none")).lower()
+    wall_count = int(cfg["wall_count"]) if cfg.get("wall_count") is not None else None
+    warp_mode = str(cfg.get("warp_mode", "none")).lower()
+    warp_count = int(cfg["warp_count"]) if cfg.get("warp_count") is not None else None
+    link_mode = str(cfg.get("link_mode", "none")).lower()
+    link_count = int(cfg["link_count"]) if cfg.get("link_count") is not None else None
+    return {
+        "rows": rows,
+        "cols": cols,
+        "fill_all": fill_all,
+        "forbid_self_touch": forbid_self_touch,
+        "uniqueness": uniqueness,
+        "min_path_len": min_path_len,
+        "max_path_len": max_path_len,
+        "color_min": color_min,
+        "color_max": color_max,
+        "color_sampling": str(cfg.get("color_sampling", "cycle")).lower(),
+        "num_levels": int(cfg.get("num_levels", 1)),
+        "max_solutions": max_solutions,
+        "max_attempts": int(cfg.get("max_gen_attempts", 500)),
+        "max_total_rolls": 0 if raw_max_rolls is None else int(raw_max_rolls),
+        "max_seconds": 0.0 if raw_max_seconds is None else float(raw_max_seconds),
+        "max_gen_nodes": max_gen_nodes,
+        "max_solver_nodes": max_solver_nodes,
+        "flood_prune": bool(cfg.get("flood_prune", True)),
+        "solver_backend": solver_backend,
+        "max_cache_streak": int(cfg.get("max_cache_streak", 200)),
+        "max_seed_rotations": int(cfg.get("max_seed_rotations", 0)),
+        "base_seed": cfg.get("seed"),
+        "rotate_seed": bool(cfg.get("rotate_seed", True)),
+        "workers": workers,
+        "use_cache": bool(cfg.get("use_cache", True)),
+        "cache_file": cfg.get("cache_file", "cache.db"),
+        "wall_mode": wall_mode,
+        "wall_count": wall_count,
+        "warp_mode": warp_mode,
+        "warp_count": warp_count,
+        "link_mode": link_mode,
+        "link_count": link_count,
+        "rkey": color_rules_key(
+            rows,
+            cols,
+            color_min,
+            color_max,
+            fill_all,
+            forbid_self_touch,
+            wall_mode,
+            wall_count,
+            warp_mode,
+            warp_count,
+            link_mode,
+            link_count,
+        ),
+    }
+
+
+def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[dict]:
+    pc = _parse_generation_config(cfg)
+    rows = pc["rows"]
+    cols = pc["cols"]
+    fill_all = pc["fill_all"]
+    forbid_self_touch = pc["forbid_self_touch"]
+    uniqueness = pc["uniqueness"]
+    min_path_len = pc["min_path_len"]
+    max_path_len = pc["max_path_len"]
+    color_min = pc["color_min"]
+    color_max = pc["color_max"]
+    color_sampling = pc["color_sampling"]
+    num_levels = pc["num_levels"]
+    max_solutions = pc["max_solutions"]
+    max_attempts = pc["max_attempts"]
+    max_total_rolls = pc["max_total_rolls"]
+    max_seconds = pc["max_seconds"]
+    max_gen_nodes = pc["max_gen_nodes"]
+    max_solver_nodes = pc["max_solver_nodes"]
+    flood_prune = pc["flood_prune"]
+    solver_backend = pc["solver_backend"]
+    max_cache_streak = pc["max_cache_streak"]
+    max_seed_rotations = pc["max_seed_rotations"]
+    base_seed = pc["base_seed"]
+    rotate_seed = pc["rotate_seed"]
+    workers = pc["workers"]
+    use_cache = pc["use_cache"]
+    cache_file = pc["cache_file"]
+    wall_mode = pc["wall_mode"]
+    wall_count = pc["wall_count"]
+    warp_mode = pc["warp_mode"]
+    warp_count = pc["warp_count"]
+    link_mode = pc["link_mode"]
+    link_count = pc["link_count"]
+    rkey = pc["rkey"]
 
     seen_dedupe_keys: set[str] = set(existing_keys or ())
     cached_skip_sigs: set[bytes] = set()
@@ -3213,8 +3275,6 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
             logger.debug("Seeded %d new canonical key(s) into SQLite emitted_keys for %s", added, rkey)
 
     effective_seed = (int(base_seed) + run_count) if (base_seed is not None and rotate_seed) else base_seed
-    if uniqueness == "multi" and max_solutions < 2:
-        max_solutions = 2
 
     master_rng = random.Random(effective_seed)
     results: list[dict] = []

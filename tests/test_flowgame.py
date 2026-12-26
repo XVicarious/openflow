@@ -618,6 +618,28 @@ def test_torus_staircase_init_and_scramble() -> None:
     assert ok, err
 
 
+def test_parse_generation_config_defaults_and_clamping() -> None:
+    pc = fg._parse_generation_config(
+        {
+            "rows": 6,
+            "cols": 6,
+            "num_colors": "5",
+            "uniqueness": "unique",
+            "max_solutions_to_find": 1,
+            "max_total_rolls": None,
+            "max_seconds": None,
+            "wall_mode": "courtyard",
+            "warp_mode": "torus",
+            "link_mode": "loop",
+        }
+    )
+    assert pc["max_solutions"] == 2
+    assert pc["max_total_rolls"] == 0
+    assert pc["max_seconds"] == 0.0
+    assert pc["rkey"] == "6x6_c5_fill1_nst1_wcourtyard_wrtorus_lkloop"
+
+
+
 
 
 
