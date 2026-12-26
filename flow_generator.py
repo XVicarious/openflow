@@ -2319,7 +2319,66 @@ def _init_valid_strips(
                 for u in p:
                     grid[u] = c
             return grid, paths
+    # On even square torus grids (rows == cols >= 6), straight strips wrap into cycles
+    # and require >= 2*rows colors; fall back to 2-diagonal staircase rings which need >= rows colors.
+    if warp_set and rows == cols and rows >= 6 and rows % 2 == 0 and num_colors >= rows:
+        return _init_torus_staircases(rows, num_colors, min_path_len, max_path_len, rng)
     return None
+
+
+def _init_torus_staircases(
+    n: int,
+    num_colors: int,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+) -> tuple[list[int], list[deque[int]]] | None:
+    """Tile an even n x n torus with num_colors >= n self-touch-free staircase paths."""
+    n_rings = n // 2
+    if num_colors < 2 * n_rings:
+        return None
+    if 2 * n // 2 < min_path_len:
+        return None
+
+    # Build n/2 disjoint closed staircase rings of length 2*n from adjacent diagonals.
+    rings: list[list[int]] = []
+    for m in range(n_rings):
+        d = 2 * m
+        ring: list[int] = []
+        for s in range(n):
+            ring.append(((d + s) % n) * n + (s % n))
+            ring.append(((d + s) % n) * n + ((s + 1) % n))
+        rot = int(rng.random() * len(ring))
+        rings.append(ring[rot:] + ring[:rot])
+
+    counts = [2] * n_rings
+    rem = num_colors - 2 * n_rings
+    ring_len = 2 * n
+    for _ in range(rem):
+        cands = [i for i in range(n_rings) if ring_len // (counts[i] + 1) >= min_path_len]
+        if not cands:
+            return None
+        counts[cands[int(rng.random() * len(cands))]] += 1
+
+    paths: list[deque[int]] = []
+    for ring, k in zip(rings, counts, strict=True):
+        base, extra = divmod(ring_len, k)
+        lens = [base + (1 if i < extra else 0) for i in range(k)]
+        rng.shuffle(lens)
+        if any(ln < min_path_len for ln in lens):
+            return None
+        if max_path_len is not None and any(ln > max_path_len for ln in lens):
+            return None
+        cur = 0
+        for ln in lens:
+            paths.append(deque(ring[cur : cur + ln]))
+            cur += ln
+
+    grid = [-1] * (n * n)
+    for c, p in enumerate(paths):
+        for u in p:
+            grid[u] = c
+    return grid, paths
 
 
 def generate_walls_for_solution(

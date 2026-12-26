@@ -594,6 +594,31 @@ def test_html_inline_js_syntax() -> None:
                 assert proc.returncode == 0, f"{name} script[{idx}] failed node --check:\n{proc.stderr}"
 
 
+def test_torus_staircase_init_and_scramble() -> None:
+    import random
+
+    rng = random.Random(42)
+    warps = set(fg.generate_warps(16, 16, "torus", None, rng))
+    part, _, capped = fg.generate_partition_rem0_scramble(
+        rows=16,
+        cols=16,
+        num_colors=16,
+        fill_all=True,
+        forbid_self_touch=True,
+        min_path_len=3,
+        max_path_len=None,
+        rng=rng,
+        steps=200,
+        warps=warps,
+    )
+    assert part is not None and not capped
+    sol, eps = part
+    puz = fg.endpoints_to_grid(16, 16, eps)
+    ok, err = fg.verify_solution_paths(sol, puz, 16, 16, True, True, warps=warps)
+    assert ok, err
+
+
+
 
 
 
