@@ -772,6 +772,27 @@
       "bytes": 199
     },
     {
+      "id": "shapes-new-sample",
+      "title": "Capsule, Trihex & Quatrefoil",
+      "file": "shapes-new-sample.flp.gz",
+      "levels": 9,
+      "sizes": [
+        "capsule-3-12",
+        "quatrefoil-overpass",
+        "trihex-13"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 2082
+    },
+    {
       "id": "solids3d-sample",
       "title": "3D Solids (Sample)",
       "file": "solids3d-sample.flp.gz",

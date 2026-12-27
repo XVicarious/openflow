@@ -1327,6 +1327,45 @@ def test_overpass_layer_z_pack_roundtrip() -> None:
     assert any(tag == pack_levels.TLV_TOPO_LAYER_Z for tag, _, _ in decoded["topologies"][0]["tlvs"])
 
 
+def test_required_edges_and_new_shapes() -> None:
+    from openflow.graph_shapes import (
+        GraphBoard,
+        build_hex_board,
+        export_graph_pack,
+        generate_graph_puzzle,
+        solve_graph_puzzle_sat,
+        verify_graph_solution,
+    )
+
+    hb = build_hex_board(radius=2)
+    rng = random.Random(202)
+    part = generate_graph_puzzle(hb, 3, True, rng, min_path_len=3, max_nodes=20000)
+    assert part is not None
+    sol, eps = part
+    # Pick one edge actually used in `sol` and mark it required.
+    req_idx = next(ei for ei, (u, v) in enumerate(hb.edges) if sol[u] >= 0 and sol[u] == sol[v])
+    hb_req = GraphBoard(
+        name=hb.name,
+        polygons=hb.polygons,
+        centers=hb.centers,
+        edges=hb.edges,
+        adj=hb.adj,
+        viewbox=hb.viewbox,
+        required_edges=(req_idx,),
+    )
+    ok, err = verify_graph_solution(hb_req, sol, eps, True, True)
+    assert ok, err
+    if fg.sat_available():
+        sols, _ = solve_graph_puzzle_sat(hb_req, eps, True, True, 2)
+        assert sols
+        u, v = hb_req.edges[req_idx]
+        assert sols[0][u] == sols[0][v]
+    exported = export_graph_pack("Req", [(hb_req, sol, eps)])
+    raw = pack_levels.encode_pack_v2(exported["levels"], title="Req")
+    decoded = pack_levels.decode_pack(raw)
+    assert any(tag == pack_levels.TLV_TOPO_REQUIRED for tag, _, _ in decoded["topologies"][0]["tlvs"])
+
+
 
 
 

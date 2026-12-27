@@ -74,6 +74,7 @@ TLV_PALETTE_HINT = 0x04
 
 TLV_TOPO_MESH3D = 0x10
 TLV_TOPO_LAYER_Z = 0x11
+TLV_TOPO_REQUIRED = 0x12
 
 TLV_GRID_WALLS = 0x80
 TLV_EDGE_WALLS = 0x81
@@ -767,6 +768,11 @@ def encode_pack_v2(
                     )
                 if lvl.get("layer_z") is not None:
                     topo_tlvs.append((TLV_TOPO_LAYER_Z, bytes(int(z) & 0xFF for z in lvl["layer_z"])))
+                if lvl.get("required_edges") is not None:
+                    req_buf = bytearray()
+                    for ei in lvl["required_edges"]:
+                        req_buf.extend(struct.pack("<H", int(ei)))
+                    topo_tlvs.append((TLV_TOPO_REQUIRED, bytes(req_buf)))
                 if topo_tlvs:
                     topo["tlvs"] = topo_tlvs
                 t_idx = register_topo(topo)

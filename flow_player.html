@@ -894,6 +894,7 @@
         }
         let mesh3d = null;
         let layerZ = null;
+        let requiredEdges = null;
         if (tFlags & 4) {
           const tlvCnt = view.getUint16(pos, true);
           pos += 2;
@@ -904,11 +905,14 @@
               try { mesh3d = JSON.parse(td.decode(bytes.subarray(pos + 6, pos + 6 + len))); } catch {}
             } else if (tag === 0x11) {
               layerZ = Array.from(bytes.subarray(pos + 6, pos + 6 + len));
+            } else if (tag === 0x12) {
+              requiredEdges = [];
+              for (let ri = 0; ri + 1 < len; ri += 2) requiredEdges.push(view.getUint16(pos + 6 + ri, true));
             }
             pos += 6 + len;
           }
         }
-        topologies.push({ shape: name, viewbox: [Math.round(vbW * 100) / 100, Math.round(vbH * 100) / 100], centers, polygons, edges, adj, faceIds, edgeKinds, mesh3d, layerZ });
+        topologies.push({ shape: name, viewbox: [Math.round(vbW * 100) / 100, Math.round(vbH * 100) / 100], centers, polygons, edges, adj, faceIds, edgeKinds, mesh3d, layerZ, requiredEdges });
       }
 
       let hasWalls = false, hasWarps = false, hasLinks = false, hasBridges = false, hasShapes = topoCount > 0;
@@ -2012,6 +2016,16 @@
         out += `<path d="${hd}" fill="none" stroke="${hCol}" stroke-width="${cellScale * 0.46}" stroke-linecap="round" stroke-linejoin="round" opacity="0.28" pointer-events="none" />`;
         out += `<path d="${hd}" fill="none" stroke="#fef08a" stroke-width="${cellScale * 0.16}" stroke-dasharray="${cellScale * 0.14} ${cellScale * 0.14}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
         out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cellScale * 0.18}" fill="none" stroke="#fef08a" stroke-width="3" opacity="0.9" pointer-events="none" />`;
+      }
+      // Subtle gold marker on required edges (forced edge traversal).
+      if (g.requiredEdges && g.requiredEdges.length) {
+        for (const ei of g.requiredEdges) {
+          const ePair = g.edges[ei];
+          if (!ePair) continue;
+          const [u, v] = ePair;
+          const mx = (cx(u) + cx(v)) * 0.5, my = (cy(u) + cy(v)) * 0.5;
+          out += `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="6" fill="#facc15" stroke="#09090b" stroke-width="2" pointer-events="none" />`;
+        }
       }
       layerDyn.innerHTML = out;
       if (hasOverpass) {

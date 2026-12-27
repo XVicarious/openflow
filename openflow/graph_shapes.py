@@ -27,6 +27,7 @@ class GraphBoard:
     edge_kinds: tuple[int, ...] | None = None
     mesh3d: dict[str, Any] | None = None
     layer_z: tuple[int, ...] | None = None
+    required_edges: tuple[int, ...] | None = None
 
     @property
     def num_cells(self) -> int:
@@ -835,6 +836,159 @@ def build_celtic_knot_board() -> tuple[GraphBoard, list[tuple[int, int, int, int
     return b, bridges
 
 
+def build_capsule_board(sectors: int = 12, straight_len: int = 3) -> GraphBoard:
+    """Build a stadium/capsule 2-track loop board (straightaways + semicircular ends)."""
+    assert sectors % 2 == 0
+    half_s = sectors // 2
+    r_in, r_step = 0.85, 0.72
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    edges: set[tuple[int, int]] = set()
+    half_w = straight_len * 0.55
+
+    # Build 2 concentric closed loops (ri=0 inner, ri=1 outer).
+    per_ring = 2 * straight_len + sectors
+    for ri in range(2):
+        ri_in = r_in + ri * r_step
+        ri_out = ri_in + r_step
+        ri_mid = (ri_in + ri_out) * 0.5
+        # Top straight (left -> right)
+        for k in range(straight_len):
+            x0 = -half_w + (2 * half_w) * (k / straight_len)
+            x1 = -half_w + (2 * half_w) * ((k + 1) / straight_len)
+            raw_polys.append([(x0, -ri_out), (x1, -ri_out), (x1, -ri_in), (x0, -ri_in)])
+            raw_centers.append(((x0 + x1) * 0.5, -ri_mid))
+        # Right semicircle (-pi/2 -> +pi/2)
+        for k in range(half_s):
+            a0 = -math.pi * 0.5 + math.pi * (k / half_s)
+            a1 = -math.pi * 0.5 + math.pi * ((k + 1) / half_s)
+            am = (a0 + a1) * 0.5
+            raw_polys.append(_wedge_poly(half_w, 0.0, ri_in, ri_out, a0, a1, arc_steps=4))
+            raw_centers.append((half_w + ri_mid * math.cos(am), ri_mid * math.sin(am)))
+        # Bottom straight (right -> left)
+        for k in range(straight_len):
+            x0 = half_w - (2 * half_w) * (k / straight_len)
+            x1 = half_w - (2 * half_w) * ((k + 1) / straight_len)
+            raw_polys.append([(x0, ri_in), (x1, ri_in), (x1, ri_out), (x0, ri_out)])
+            raw_centers.append(((x0 + x1) * 0.5, ri_mid))
+        # Left semicircle (+pi/2 -> +3pi/2)
+        for k in range(half_s):
+            a0 = math.pi * 0.5 + math.pi * (k / half_s)
+            a1 = math.pi * 0.5 + math.pi * ((k + 1) / half_s)
+            am = (a0 + a1) * 0.5
+            raw_polys.append(_wedge_poly(-half_w, 0.0, ri_in, ri_out, a0, a1, arc_steps=4))
+            raw_centers.append((-half_w + ri_mid * math.cos(am), ri_mid * math.sin(am)))
+
+    for ri in range(2):
+        base = ri * per_ring
+        for i in range(per_ring):
+            u = base + i
+            v = base + ((i + 1) % per_ring)
+            edges.add((min(u, v), max(u, v)))
+            if ri == 0:
+                vo = per_ring + i
+                edges.add((min(u, vo), max(u, vo)))
+    return _finalize_board(f"capsule-{straight_len}-{sectors}", raw_polys, raw_centers, edges)
+
+
+def build_trihex_board() -> GraphBoard:
+    """Build a Kagome/trihex tiling: central hexagon surrounded by alternating triangles & hexagons."""
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    edges: set[tuple[int, int]] = set()
+    # Hex side length = 1.0, circumradius = 1.0, apothem = sqrt(3)/2
+    sqrt3 = math.sqrt(3.0)
+    # Place 1 center hex + 6 surrounding triangles + 6 outer hexes sharing edges with the triangles.
+    def hex_poly(cx: float, cy: float) -> list[Point]:
+        return [(cx + math.cos(math.radians(60 * k)), cy + math.sin(math.radians(60 * k))) for k in range(6)]
+
+    raw_polys.append(hex_poly(0.0, 0.0))
+    raw_centers.append((0.0, 0.0))
+    # 6 triangles attached to the 6 edges of the center hex
+    tri_ids: list[int] = []
+    for k in range(6):
+        a0 = math.radians(60 * k)
+        a1 = math.radians(60 * (k + 1))
+        p0 = (math.cos(a0), math.sin(a0))
+        p1 = (math.cos(a1), math.sin(a1))
+        am = (a0 + a1) * 0.5
+        apex = ((sqrt3) * math.cos(am), (sqrt3) * math.sin(am))
+        tid = len(raw_polys)
+        raw_polys.append([p0, p1, apex])
+        raw_centers.append(((p0[0] + p1[0] + apex[0]) / 3.0, (p0[1] + p1[1] + apex[1]) / 3.0))
+        tri_ids.append(tid)
+        edges.add((0, tid))
+    # 6 outer hexagons nestled between adjacent triangles (distance 2 from origin along vertex angles)
+    outer_ids: list[int] = []
+    for k in range(6):
+        ang = math.radians(60 * k)
+        cx = 2.0 * math.cos(ang)
+        cy = 2.0 * math.sin(ang)
+        hid = len(raw_polys)
+        raw_polys.append(hex_poly(cx, cy))
+        raw_centers.append((cx, cy))
+        outer_ids.append(hid)
+        edges.add((min(tri_ids[k], hid), max(tri_ids[k], hid)))
+        t_prev = tri_ids[(k - 1) % 6]
+        edges.add((min(t_prev, hid), max(t_prev, hid)))
+    return _finalize_board("trihex-13", raw_polys, raw_centers, edges)
+
+
+def build_quatrefoil_overpass_board() -> GraphBoard:
+    """Build a 2-layer 4-lobe clover/quatrefoil knot with central `layer_z` overpasses."""
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    layer_z: list[int] = []
+    edges: set[tuple[int, int]] = set()
+    edge_kinds_map: dict[tuple[int, int], int] = {}
+
+    def add_rect(x: float, y: float, w: float, h: float, z: int) -> int:
+        idx = len(raw_polys)
+        raw_polys.append([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+        raw_centers.append((x + w * 0.5, y + h * 0.5))
+        layer_z.append(z)
+        return idx
+
+    # Two concentric crossing loops: horizontal (underpass) and vertical (overpass) + 4 lobe arcs.
+    h_row = [add_rect(float(x), 2.5, 1.0, 1.0, 0) for x in range(6)]
+    for i in range(5):
+        edges.add((h_row[i], h_row[i + 1]))
+    v_col = [add_rect(2.5, float(y), 1.0, 1.0, 1 if y in (2, 3) else 0) for y in range(6)]
+    for i in range(5):
+        edges.add((v_col[i], v_col[i + 1]))
+    # Connect outer ends into a 4-lobe quatrefoil frame
+    lobe_defs = [
+        (0.0, 0.0, h_row[0], v_col[0], [(0.0, 1.5), (0.0, 0.5), (1.0, 0.0), (1.5, 0.0)]),
+        (5.0, 0.0, h_row[5], v_col[0], [(5.0, 1.5), (5.0, 0.5), (4.0, 0.0), (3.5, 0.0)]),
+        (0.0, 5.0, h_row[0], v_col[5], [(0.0, 3.5), (0.0, 4.5), (1.0, 5.0), (1.5, 5.0)]),
+        (5.0, 5.0, h_row[5], v_col[5], [(5.0, 3.5), (5.0, 4.5), (4.0, 5.0), (3.5, 5.0)]),
+    ]
+    for _lx, _ly, h_end, v_end, pts in lobe_defs:
+        prev = h_end
+        for px, py in pts:
+            cur = add_rect(px, py, 1.0, 1.0, 0)
+            edges.add((min(prev, cur), max(prev, cur)))
+            prev = cur
+        edges.add((min(prev, v_end), max(prev, v_end)))
+
+    for u, v in edges:
+        if layer_z[u] != layer_z[v]:
+            edge_kinds_map[(u, v)] = 2
+    base = _finalize_board("quatrefoil-overpass", raw_polys, raw_centers, edges, edge_kinds_map=edge_kinds_map)
+    return GraphBoard(
+        name=base.name,
+        polygons=base.polygons,
+        centers=base.centers,
+        edges=base.edges,
+        adj=base.adj,
+        viewbox=base.viewbox,
+        face_ids=base.face_ids,
+        edge_kinds=base.edge_kinds,
+        mesh3d=base.mesh3d,
+        layer_z=tuple(layer_z),
+    )
+
+
 def build_overpass_weave_board() -> GraphBoard:
     """Build an original 2-layer woven cross/knot board using separate `layer_z` nodes.
 
@@ -997,6 +1151,11 @@ def verify_graph_solution(
     if forbid_self_touch:
         # Already guaranteed when every cell has degree 2 (endpoints 1) in induced subgraph!
         pass
+    if board.required_edges:
+        for ei in board.required_edges:
+            u, v = board.edges[ei]
+            if sol[u] < 0 or sol[u] != sol[v]:
+                return False, f"required_edge_unmet_{ei}"
     return True, "ok"
 
 
@@ -1200,6 +1359,9 @@ def solve_graph_puzzle_sat(
             clauses.append([-ev, xu[c], -xv[c]])
             if forbid_self_touch:
                 clauses.append([-xu[c], -xv[c], ev])
+    if board.required_edges:
+        for ei in board.required_edges:
+            clauses.append([edge_var[board.edges[ei]]])
 
     try:
         sat = Solver(name=solver_name, bootstrap_with=clauses)
@@ -1288,6 +1450,8 @@ def export_graph_pack(
             entry["mesh3d"] = board.mesh3d
         if board.layer_z is not None:
             entry["layer_z"] = list(board.layer_z)
+        if board.required_edges is not None:
+            entry["required_edges"] = list(board.required_edges)
         out_levels.append(entry)
     return {
         "format": "openflow-graph-v1",
@@ -1320,4 +1484,7 @@ GRAPH_BOARD_BUILDERS: dict[str, Any] = {
     "dodecahedron": build_dodecahedron_board,
     "torus3d-8x5": lambda: build_torus3d_board(8, 5),
     "weave-overpass": build_overpass_weave_board,
+    "capsule-3-12": lambda: build_capsule_board(12, 3),
+    "trihex-13": build_trihex_board,
+    "quatrefoil-overpass": build_quatrefoil_overpass_board,
 }
