@@ -3,7 +3,14 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -14,6 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from openflow.pack import decode_pack, write_manifest
 from openflow_server.achievements import CATALOG
 from openflow_server.db import SESSION_COOKIE, PostgresStore
 
@@ -53,6 +61,14 @@ class TimeTrialReq(BaseModel):
 
 class SettingsReq(BaseModel):
     settings: dict[str, Any]
+
+
+class GenJobReq(BaseModel):
+    rows: int = Field(default=6, ge=4, le=16)
+    cols: int = Field(default=6, ge=4, le=16)
+    colors: str = Field(default="5-6", pattern=r"^\d+(-\d+)?$")
+    num_levels: int = Field(default=10, ge=1, le=200)
+    output_name: str = Field(default="staging-job", pattern=r"^[a-zA-Z0-9_.-]+$")
 
 
 def create_app(store: Any | None = None, static_dir: Path | None = None) -> FastAPI:
@@ -99,6 +115,45 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         if player is None:
             raise HTTPException(status_code=401, detail="Not signed in")
         return player
+
+    def require_admin(player: dict[str, Any] = Depends(require_player)) -> dict[str, Any]:
+        if not player.get("is_admin"):
+            raise HTTPException(status_code=403, detail="Admin privileges required")
+        return player
+
+    jobs: list[dict[str, Any]] = []
+    jobs_lock = threading.Lock()
+
+    def _scan_pack_dir(folder: Path, channel: str) -> list[dict[str, Any]]:
+        if not folder.is_dir():
+            return []
+        out: list[dict[str, Any]] = []
+        for pf in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
+            if not (pf.is_file() and pf.name.lower().endswith((".flp", ".flp.gz"))):
+                continue
+            raw_file = pf.read_bytes()
+            sha = hashlib.sha256(raw_file).hexdigest()[:16]
+            try:
+                raw = gzip.decompress(raw_file) if pf.name.lower().endswith(".gz") else raw_file
+                dec = decode_pack(raw)
+                title = dec["title"]
+                cnt = len(dec["levels"])
+                ver = dec["version"]
+            except Exception:
+                title, cnt, ver = pf.name, 0, 0
+            out.append(
+                {
+                    "id": pf.name.removesuffix(".gz").removesuffix(".flp"),
+                    "file": pf.name,
+                    "title": title,
+                    "levels": cnt,
+                    "version": ver,
+                    "bytes": len(raw_file),
+                    "sha256": sha,
+                    "channel": channel,
+                }
+            )
+        return out
 
     def _set_session_cookie(response: Response, token: str) -> None:
         response.set_cookie(
@@ -246,6 +301,144 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
         return db.leaderboard_streaks(player is not None, limit, player["id"] if player else None)
+
+    @app.get("/api/admin/overview")
+    def admin_overview(
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        live = _scan_pack_dir(static_root / "packs", "live")
+        staging = _scan_pack_dir(static_root / "packs" / "staging", "staging")
+        players = db.list_players(limit=500)
+        with jobs_lock:
+            running = sum(1 for j in jobs if j["status"] == "running")
+        return {
+            "players": len(players),
+            "live_packs": len(live),
+            "staging_packs": len(staging),
+            "running_jobs": running,
+        }
+
+    @app.get("/api/admin/packs")
+    def admin_packs(_admin: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+        return {
+            "live": _scan_pack_dir(static_root / "packs", "live"),
+            "staging": _scan_pack_dir(static_root / "packs" / "staging", "staging"),
+        }
+
+    @app.post("/api/admin/packs/{pack_id}/promote")
+    def admin_promote_pack(
+        pack_id: str,
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        staging_dir = static_root / "packs" / "staging"
+        live_dir = static_root / "packs"
+        src = None
+        for ext in (".flp.gz", ".flp"):
+            cand = staging_dir / f"{pack_id}{ext}"
+            if cand.is_file():
+                src = cand
+                break
+        if src is None:
+            raise HTTPException(status_code=404, detail="Staging pack not found")
+        raw_file = src.read_bytes()
+        sha = hashlib.sha256(raw_file).hexdigest()
+        raw = gzip.decompress(raw_file) if src.name.lower().endswith(".gz") else raw_file
+        dec = decode_pack(raw)
+        dst = live_dir / src.name
+        if dst.exists():
+            raise HTTPException(status_code=409, detail="Live pack already exists; bump pack ID/version to keep saves immutable")
+        shutil.move(str(src), str(dst))
+        write_manifest(live_dir)
+        db.upsert_pack_record(pack_id, sha, "live", len(dec["levels"]), dec["version"])
+        return {"ok": True, "pack_id": pack_id, "sha256": sha[:16], "levels": len(dec["levels"])}
+
+    @app.get("/api/admin/players")
+    def admin_players(
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        return {"players": db.list_players(limit=200)}
+
+    @app.get("/api/admin/timetrials")
+    def admin_trials(
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        return {"runs": db.list_recent_trials(limit=50)}
+
+    @app.delete("/api/admin/timetrials/{run_id}")
+    def admin_delete_trial(
+        run_id: int,
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        if not db.delete_trial_run(run_id):
+            raise HTTPException(status_code=404, detail="Run not found")
+        return {"ok": True}
+
+    @app.get("/api/admin/jobs")
+    def admin_jobs(_admin: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+        with jobs_lock:
+            return {"jobs": list(reversed(jobs[-20:]))}
+
+    @app.post("/api/admin/jobs/generate")
+    def admin_start_gen_job(
+        req: GenJobReq,
+        _admin: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        staging_dir = static_root / "packs" / "staging"
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        out_jsonl = staging_dir / f"{req.output_name}.jsonl"
+        job_id = f"job-{int(time.time())}-{len(jobs) + 1}"
+        job: dict[str, Any] = {
+            "id": job_id,
+            "status": "running",
+            "cmd": f"flow-gen {req.rows}x{req.cols} c={req.colors} n={req.num_levels}",
+            "log": "",
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        with jobs_lock:
+            jobs.append(job)
+
+        def runner() -> None:
+            cmd = [
+                sys.executable,
+                "-m",
+                "flow_generator",
+                "--rows",
+                str(req.rows),
+                "--cols",
+                str(req.cols),
+                "--colors",
+                req.colors,
+                "--num-levels",
+                str(req.num_levels),
+                "--output",
+                str(out_jsonl),
+                "--no-debug",
+            ]
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                tail = (proc.stdout + "\n" + proc.stderr).strip()[-2000:]
+                with jobs_lock:
+                    job["log"] = tail
+                    job["status"] = "done" if proc.returncode == 0 else "failed"
+            except Exception as exc:
+                with jobs_lock:
+                    job["log"] = str(exc)
+                    job["status"] = "failed"
+
+        threading.Thread(target=runner, daemon=True).start()
+        return {"job": job}
+
+    admin_html = Path(__file__).with_name("static") / "admin.html"
+    if admin_html.is_file():
+
+        @app.get("/admin")
+        def admin_page() -> FileResponse:
+            return FileResponse(admin_html)
 
     packs_dir = static_root / "packs"
     if packs_dir.is_dir():

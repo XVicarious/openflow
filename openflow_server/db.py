@@ -486,3 +486,78 @@ class PostgresStore:
                 me_rank = rank
             entries.append(item)
         return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
+
+    def list_players(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT p.id, p.username, p.display_name, p.is_admin, p.created_at,
+                           (SELECT COUNT(*) FROM level_progress lp WHERE lp.player_id = p.id) AS solved_cnt
+                    FROM players p ORDER BY p.id ASC LIMIT %s
+                    """,
+                    (limit,),
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "id": r[0],
+                "username": r[1],
+                "display_name": r[2],
+                "is_admin": bool(r[3]),
+                "created_at": _iso(r[4]),
+                "solved_count": r[5],
+            }
+            for r in rows
+        ]
+
+    def upsert_pack_record(self, pack_id: str, sha256: str, channel: str, level_count: int, pack_version: int = 1) -> None:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO packs (pack_id, pack_version, sha256, channel, level_count, published_at)
+                    VALUES (%s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (pack_id) DO UPDATE SET
+                        pack_version = EXCLUDED.pack_version,
+                        sha256 = EXCLUDED.sha256,
+                        channel = EXCLUDED.channel,
+                        level_count = EXCLUDED.level_count,
+                        published_at = NOW()
+                    """,
+                    (pack_id, pack_version, sha256, channel, level_count),
+                )
+            conn.commit()
+
+    def list_recent_trials(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT t.id, p.username, p.display_name, t.pack_id, t.score, t.duration_s, t.played_at
+                    FROM time_trial_runs t JOIN players p ON p.id = t.player_id
+                    ORDER BY t.played_at DESC LIMIT %s
+                    """,
+                    (limit,),
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "id": r[0],
+                "username": r[1],
+                "display_name": r[2],
+                "pack_id": r[3],
+                "score": r[4],
+                "duration_s": r[5],
+                "played_at": _iso(r[6]),
+            }
+            for r in rows
+        ]
+
+    def delete_trial_run(self, run_id: int) -> bool:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM time_trial_runs WHERE id = %s", (run_id,))
+                deleted = cur.rowcount > 0
+            conn.commit()
+        return deleted
