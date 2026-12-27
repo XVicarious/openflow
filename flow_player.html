@@ -263,11 +263,41 @@
           <div class="flex items-center justify-between">
             <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Inspect Level</div>
             <div class="flex items-center gap-1.5">
+              <button id="btnOpenEditor" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Editor</button>
               <button id="btnCopyLevelJson" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Copy JSON</button>
               <button id="btnDownloadLevelJson" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Save .json</button>
             </div>
           </div>
           <pre id="inspectSummary" class="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-[10px] font-mono text-zinc-300 overflow-x-auto max-h-32 whitespace-pre-wrap"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Level / Shape Editor Modal -->
+  <div id="editorModal" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-zinc-100">Custom Level Editor</h2>
+        <button id="btnCloseEditor" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono text-zinc-400">Size</span>
+          <select id="editorSize" class="bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-200">
+            <option value="4">4×4</option>
+            <option value="5" selected>5×5</option>
+            <option value="6">6×6</option>
+            <option value="7">7×7</option>
+            <option value="8">8×8</option>
+          </select>
+        </div>
+        <div id="editorBrushBar" class="flex items-center gap-1.5 flex-wrap"></div>
+        <div id="editorGrid" class="grid gap-1 mx-auto max-w-[260px]"></div>
+        <div class="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+          <button id="btnEditorClear" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Clear</button>
+          <button id="btnEditorShare" class="px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Copy Link</button>
+          <button id="btnEditorPlay" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer">Play</button>
         </div>
       </div>
     </div>
@@ -3145,6 +3175,15 @@
       manifestPacks = await fetchManifest();
       renderPacksModal();
       const params = new URLSearchParams(location.search);
+      const customRaw = params.get('custom');
+      if (customRaw) {
+        try {
+          const decoded = JSON.parse(decodeURIComponent(escape(atob(customRaw.replace(/-/g, '+').replace(/_/g, '/')))));
+          if (loadCustomLevelObj(decoded)) return;
+        } catch (err) {
+          showToast('Invalid custom link: ' + err.message, true);
+        }
+      }
       const requested = params.get('pack');
       const reqLevelRaw = params.get('level');
       const reqLevelParsed = reqLevelRaw ? parseInt(reqLevelRaw, 10) : NaN;
@@ -3594,6 +3633,108 @@
     };
     boardWrap.addEventListener('pointerup', endTouch);
     boardWrap.addEventListener('pointercancel', endTouch);
+
+    // --- Custom Level / Shape Editor ---
+    let editorSize = 5;
+    let editorCells = new Array(25).fill(-1); // -1 empty, -2 void, >=0 color endpoint
+    let editorBrush = 0; // 0..7 color, -1 erase, -2 void
+
+    function loadCustomLevelObj(obj) {
+      if (!obj || !obj.r || !obj.c || !Array.isArray(obj.p)) return false;
+      const rows = Number(obj.r), cols = Number(obj.c), n = rows * cols;
+      const sol = new Array(n).fill(-1);
+      const blocked = new Set();
+      const endpoints = {};
+      for (let i = 0; i < n; i++) {
+        const v = Number(obj.p[i] ?? -1);
+        if (v === -2) { sol[i] = -2; blocked.add(i); }
+        else if (v >= 0) {
+          sol[i] = v;
+          if (!endpoints[v]) endpoints[v] = [];
+          endpoints[v].push(i);
+        }
+      }
+      const numColors = Object.keys(endpoints).length;
+      if (!numColors) return false;
+      const lvl = { rows, cols, numColors, sol, endpoints, walls: new Set(), wallPairs: [], warps: new Set(), warpPairs: [], linkPairs: [], linkPartner: {}, bridges: new Set(), bridgeColors: {}, blocked };
+      pack = { title: 'Custom Level', fillAll: true, forbidSelfTouch: true, hasWalls: false, hasWarps: false, hasLinks: false, hasBridges: false, hasShapes: blocked.size > 0, levels: [lvl] };
+      currentPackId = 'custom';
+      progress = {};
+      $('packTitle').textContent = 'Custom Level';
+      $('packMeta').textContent = `${rows}×${cols} · ${numColors} colors`;
+      loadLevel(0);
+      return true;
+    }
+
+    function renderEditor() {
+      const bbar = $('editorBrushBar');
+      const items = [];
+      for (let c = 0; c < 8; c++) {
+        const act = editorBrush === c ? 'ring-2 ring-white' : '';
+        items.push(`<button data-b="${c}" class="w-6 h-6 rounded-md cursor-pointer ${act}" style="background:${colorHex(c)}" title="Color ${c + 1}"></button>`);
+      }
+      items.push(`<button data-b="-2" class="px-2 py-0.5 text-[10px] font-mono rounded-md border cursor-pointer ${editorBrush === -2 ? 'border-white text-white bg-zinc-700' : 'border-zinc-700 text-zinc-400 bg-zinc-950'}">Void</button>`);
+      items.push(`<button data-b="-1" class="px-2 py-0.5 text-[10px] font-mono rounded-md border cursor-pointer ${editorBrush === -1 ? 'border-white text-white bg-zinc-700' : 'border-zinc-700 text-zinc-400 bg-zinc-950'}">Erase</button>`);
+      bbar.innerHTML = items.join('');
+      bbar.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => { editorBrush = Number(btn.dataset.b); renderEditor(); });
+      });
+
+      const grid = $('editorGrid');
+      grid.style.gridTemplateColumns = `repeat(${editorSize}, minmax(0, 1fr))`;
+      grid.innerHTML = editorCells.map((v, i) => {
+        const bg = v === -2 ? 'transparent' : (v >= 0 ? colorHex(v) : '#18181b');
+        const bd = v === -2 ? '#27272a' : '#3f3f46';
+        return `<button data-i="${i}" class="aspect-square rounded-md border cursor-pointer" style="background:${bg};border-color:${bd}"></button>`;
+      }).join('');
+      grid.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.dataset.i);
+          editorCells[i] = editorCells[i] === editorBrush ? -1 : editorBrush;
+          renderEditor();
+        });
+      });
+    }
+
+    function buildEditorPayload() {
+      const counts = {};
+      for (const v of editorCells) { if (v >= 0) counts[v] = (counts[v] || 0) + 1; }
+      const colors = Object.keys(counts);
+      if (!colors.length) { showToast('Add at least one color pair', true); return null; }
+      for (const c of colors) {
+        if (counts[c] !== 2) { showToast(`Color ${Number(c) + 1} needs exactly 2 dots`, true); return null; }
+      }
+      return { r: editorSize, c: editorSize, p: editorCells.slice() };
+    }
+
+    $('btnOpenEditor').addEventListener('click', () => {
+      hideOverlay($('settingsModal'));
+      showOverlay($('editorModal'));
+      renderEditor();
+    });
+    $('btnCloseEditor').addEventListener('click', () => hideOverlay($('editorModal')));
+    $('editorSize').addEventListener('change', (e) => {
+      editorSize = Number(e.target.value);
+      editorCells = new Array(editorSize * editorSize).fill(-1);
+      renderEditor();
+    });
+    $('btnEditorClear').addEventListener('click', () => {
+      editorCells.fill(-1);
+      renderEditor();
+    });
+    $('btnEditorPlay').addEventListener('click', () => {
+      const p = buildEditorPayload();
+      if (!p) return;
+      loadCustomLevelObj(p);
+      hideOverlay($('editorModal'));
+    });
+    $('btnEditorShare').addEventListener('click', async () => {
+      const p = buildEditorPayload();
+      if (!p) return;
+      const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(p)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const url = `${location.origin}${location.pathname}?custom=${b64}`;
+      try { await navigator.clipboard.writeText(url); showToast('Share link copied!'); } catch { showToast(url); }
+    });
 
     $('btnDaily').addEventListener('click', startDailyPuzzle);
     $('btnWeekly').addEventListener('click', startWeeklyPuzzle);
