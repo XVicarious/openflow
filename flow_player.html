@@ -328,6 +328,9 @@
     } catch {}
     let flags = {}; // levelIdx -> { invalid: true, reason: string, note: string }
     let dupSet = new Set(); // levelIdx set of duplicate puzzles in current pack
+    let dupSetReady = false;
+    let packSolvedCache = new Map(); // packKey -> solved count
+    let staticLayerKey = '';
     let paletteId = 'default';
     try {
       const savedPal = localStorage.getItem(PALETTE_KEY);
@@ -610,6 +613,10 @@
       try {
         localStorage.setItem(progressKey(), JSON.stringify(progress));
       } catch {}
+      const id = currentPackId || pack?.title;
+      if (id) {
+        packSolvedCache.set(id, Object.values(progress).filter((r) => r && r.solved).length);
+      }
     }
 
     async function decompressGzip(buf) {
@@ -918,6 +925,13 @@
         flags = {};
       }
       dupSet = new Set();
+      dupSetReady = false;
+    }
+
+    function ensureDupSet() {
+      if (dupSetReady || !pack) return;
+      dupSetReady = true;
+      dupSet = new Set();
       const seen = new Set();
       pack.levels.forEach((lvl, i) => {
         const sig = JSON.stringify([lvl.rows, lvl.cols, lvl.endpoints, lvl.wallPairs, lvl.warpPairs, lvl.linkPairs, Array.from(lvl.bridges || [])]);
@@ -949,6 +963,7 @@
       $('flagReasonSelect').value = cur?.reason || 'ambiguous';
       $('flagNoteInput').value = cur?.note || '';
       const invCnt = Object.values(flags).filter((f) => f && f.invalid).length;
+      ensureDupSet();
       $('viewerStats').textContent = `Invalid: ${invCnt} · Dups: ${dupSet.size}`;
     }
 
@@ -1208,20 +1223,97 @@
       const { rows, cols } = lvl;
       const pad = 8;
       const cell = 100;
-      svg.setAttribute('viewBox', `0 0 ${cols * cell + pad * 2} ${rows * cell + pad * 2}`);
       const cx = (idx) => pad + (idx % cols) * cell + cell / 2;
       const cy = (idx) => pad + Math.floor(idx / cols) * cell + cell / 2;
 
-      let out = '';
-
-      // Grid cells
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const x = pad + c * cell + 3;
-          const y = pad + r * cell + 3;
-          out += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
-        }
+      const curKey = `${currentPackId || pack.title}:${levelIdx}:${rows}x${cols}`;
+      let layerBase = svg.querySelector('#layerBase');
+      let layerDyn = svg.querySelector('#layerDyn');
+      let layerOver = svg.querySelector('#layerOver');
+      let layerEps = svg.querySelector('#layerEps');
+      if (!layerBase) {
+        svg.innerHTML = '<g id="layerBase"></g><g id="layerDyn"></g><g id="layerOver"></g><g id="layerEps"></g>';
+        layerBase = svg.querySelector('#layerBase');
+        layerDyn = svg.querySelector('#layerDyn');
+        layerOver = svg.querySelector('#layerOver');
+        layerEps = svg.querySelector('#layerEps');
       }
+
+      if (curKey !== staticLayerKey) {
+        staticLayerKey = curKey;
+        svg.setAttribute('viewBox', `0 0 ${cols * cell + pad * 2} ${rows * cell + pad * 2}`);
+        let baseOut = '';
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x = pad + c * cell + 3;
+            const y = pad + r * cell + 3;
+            baseOut += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
+          }
+        }
+        if (lvl.bridges && lvl.bridges.size) {
+          for (const bi of lvl.bridges) {
+            const bx = cx(bi), by = cy(bi);
+            baseOut += `<rect x="${bx - cell * 0.44}" y="${by - cell * 0.44}" width="${cell * 0.88}" height="${cell * 0.88}" rx="12" fill="#09090b" stroke="#71717a" stroke-width="4" stroke-dasharray="10 6" />`;
+          }
+        }
+        layerBase.innerHTML = baseOut;
+
+        let overOut = '';
+        if (lvl.warpPairs && lvl.warpPairs.length) {
+          for (const [u, v] of lvl.warpPairs) {
+            const r1 = Math.floor(u / cols), c1 = u % cols;
+            const r2 = Math.floor(v / cols), c2 = v % cols;
+            if (r1 === r2 && ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1))) {
+              const lx = pad, rx = pad + cols * cell;
+              const y1 = pad + r1 * cell + 14, y2 = pad + (r1 + 1) * cell - 14;
+              overOut += `<line x1="${lx}" y1="${y1}" x2="${lx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+              overOut += `<line x1="${rx}" y1="${y1}" x2="${rx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+            } else if (c1 === c2 && ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1))) {
+              const ty = pad, by = pad + rows * cell;
+              const x1 = pad + c1 * cell + 14, x2 = pad + (c1 + 1) * cell - 14;
+              overOut += `<line x1="${x1}" y1="${ty}" x2="${x2}" y2="${ty}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+              overOut += `<line x1="${x1}" y1="${by}" x2="${x2}" y2="${by}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+            }
+          }
+        }
+        if (lvl.wallPairs && lvl.wallPairs.length) {
+          for (const [u, v] of lvl.wallPairs) {
+            const r1 = Math.floor(u / cols), c1 = u % cols;
+            const r2 = Math.floor(v / cols), c2 = v % cols;
+            if (r1 === r2) {
+              const wx = pad + Math.max(c1, c2) * cell;
+              const wy1 = pad + r1 * cell + 2;
+              const wy2 = pad + (r1 + 1) * cell - 2;
+              overOut += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
+              overOut += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
+            } else {
+              const wy = pad + Math.max(r1, r2) * cell;
+              const wx1 = pad + c1 * cell + 2;
+              const wx2 = pad + (c1 + 1) * cell - 2;
+              overOut += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
+              overOut += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
+            }
+          }
+        }
+        if (lvl.linkPairs && lvl.linkPairs.length) {
+          for (const [u, v] of lvl.linkPairs) {
+            if (isWarpBetween(lvl, u, v)) continue;
+            const x1 = cx(u), y1 = cy(u), x2 = cx(v), y2 = cy(v);
+            overOut += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#fbbf24" stroke-width="18" stroke-linecap="round" opacity="0.92" />`;
+            overOut += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#09090b" stroke-width="8" stroke-linecap="round" />`;
+          }
+        }
+        if (lvl.bridges && lvl.bridges.size) {
+          for (const bi of lvl.bridges) {
+            const bx = cx(bi), by = cy(bi);
+            overOut += `<line x1="${bx - cell * 0.42}" y1="${by - cell * 0.23}" x2="${bx + cell * 0.42}" y2="${by - cell * 0.23}" stroke="#e4e4e7" stroke-width="3" opacity="0.55" />`;
+            overOut += `<line x1="${bx - cell * 0.42}" y1="${by + cell * 0.23}" x2="${bx + cell * 0.42}" y2="${by + cell * 0.23}" stroke="#e4e4e7" stroke-width="3" opacity="0.55" />`;
+          }
+        }
+        layerOver.innerHTML = overOut;
+      }
+
+      let out = '';
 
       // Active cell row/column crosshair highlight while dragging (helps on dense boards)
       if (!isPeeking && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length) {
@@ -1231,14 +1323,6 @@
         const hCol = colorHex(draggingColor);
         out += `<rect x="${pad + 3}" y="${pad + hr * cell + 3}" width="${cols * cell - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
         out += `<rect x="${pad + hc * cell + 3}" y="${pad + 3}" width="${cell - 6}" height="${rows * cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
-      }
-
-      // Bridge tile bases (behind pipes)
-      if (lvl.bridges && lvl.bridges.size) {
-        for (const bi of lvl.bridges) {
-          const bx = cx(bi), by = cy(bi);
-          out += `<rect x="${bx - cell * 0.44}" y="${by - cell * 0.44}" width="${cell * 0.88}" height="${cell * 0.88}" rx="12" fill="#09090b" stroke="#71717a" stroke-width="4" stroke-dasharray="10 6" />`;
-        }
       }
 
       if (isPeeking) {
@@ -1316,66 +1400,9 @@
           out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
         }
       }
+      layerDyn.innerHTML = out;
 
-      // Warp portal border markers (drawn cleanly along outer edges)
-      if (lvl.warpPairs && lvl.warpPairs.length) {
-        for (const [u, v] of lvl.warpPairs) {
-          const r1 = Math.floor(u / cols), c1 = u % cols;
-          const r2 = Math.floor(v / cols), c2 = v % cols;
-          if (r1 === r2 && ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1))) {
-            const lx = pad, rx = pad + cols * cell;
-            const y1 = pad + r1 * cell + 14, y2 = pad + (r1 + 1) * cell - 14;
-            out += `<line x1="${lx}" y1="${y1}" x2="${lx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
-            out += `<line x1="${rx}" y1="${y1}" x2="${rx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
-          } else if (c1 === c2 && ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1))) {
-            const ty = pad, by = pad + rows * cell;
-            const x1 = pad + c1 * cell + 14, x2 = pad + (c1 + 1) * cell - 14;
-            out += `<line x1="${x1}" y1="${ty}" x2="${x2}" y2="${ty}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
-            out += `<line x1="${x1}" y1="${by}" x2="${x2}" y2="${by}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
-          }
-        }
-      }
-
-      // Walls (drawn over pipes and under endpoints with dark halo for contrast)
-      if (lvl.wallPairs && lvl.wallPairs.length) {
-        for (const [u, v] of lvl.wallPairs) {
-          const r1 = Math.floor(u / cols), c1 = u % cols;
-          const r2 = Math.floor(v / cols), c2 = v % cols;
-          if (r1 === r2) {
-            const wx = pad + Math.max(c1, c2) * cell;
-            const wy1 = pad + r1 * cell + 2;
-            const wy2 = pad + (r1 + 1) * cell - 2;
-            out += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
-            out += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
-          } else {
-            const wy = pad + Math.max(r1, r2) * cell;
-            const wx1 = pad + c1 * cell + 2;
-            const wx2 = pad + (c1 + 1) * cell - 2;
-            out += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
-            out += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
-          }
-        }
-      }
-
-      // Linked color-handoff connector bars (golden/white double-bar between linked endpoints)
-      if (lvl.linkPairs && lvl.linkPairs.length) {
-        for (const [u, v] of lvl.linkPairs) {
-          if (isWarpBetween(lvl, u, v)) continue;
-          const x1 = cx(u), y1 = cy(u), x2 = cx(v), y2 = cy(v);
-          out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#fbbf24" stroke-width="18" stroke-linecap="round" opacity="0.92" />`;
-          out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#09090b" stroke-width="8" stroke-linecap="round" />`;
-        }
-      }
-
-      // Bridge crossing rails (subtle overlay over pipes)
-      if (lvl.bridges && lvl.bridges.size) {
-        for (const bi of lvl.bridges) {
-          const bx = cx(bi), by = cy(bi);
-          out += `<line x1="${bx - cell * 0.42}" y1="${by - cell * 0.23}" x2="${bx + cell * 0.42}" y2="${by - cell * 0.23}" stroke="#e4e4e7" stroke-width="3" opacity="0.55" />`;
-          out += `<line x1="${bx - cell * 0.42}" y1="${by + cell * 0.23}" x2="${bx + cell * 0.42}" y2="${by + cell * 0.23}" stroke="#e4e4e7" stroke-width="3" opacity="0.55" />`;
-        }
-      }
-
+      let epsOut = '';
       // Endpoints on top
       const nowMs = performance.now();
       for (const cKey of Object.keys(lvl.endpoints)) {
@@ -1387,17 +1414,17 @@
         for (const idx of lvl.endpoints[c]) {
           const isLinked = Boolean(lvl.linkPartner && lvl.linkPartner[idx]);
           if (isActive) {
-            out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.42}" fill="${col}" fill-opacity="0.22" />`;
+            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.42}" fill="${col}" fill-opacity="0.22" />`;
           }
           if (isPop) {
-            out += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.32}" fill="none" stroke="#ffffff" stroke-width="5" />`;
+            epsOut += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.32}" fill="none" stroke="#ffffff" stroke-width="5" />`;
           }
-          out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.30}" fill="${col}" stroke="${isLinked ? '#fbbf24' : (done ? '#ffffff' : '#09090b')}" stroke-width="${isLinked ? 6 : (done ? 4 : 5)}" />`;
+          epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.30}" fill="${col}" stroke="${isLinked ? '#fbbf24' : (done ? '#ffffff' : '#09090b')}" stroke-width="${isLinked ? 6 : (done ? 4 : 5)}" />`;
           if (showLabels) {
             const ch = DOT_LABELS[c % DOT_LABELS.length];
-            out += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="36" fill="#09090b" stroke="#ffffff" stroke-width="4" paint-order="stroke" pointer-events="none">${ch}</text>`;
+            epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="36" fill="#09090b" stroke="#ffffff" stroke-width="4" paint-order="stroke" pointer-events="none">${ch}</text>`;
           } else {
-            out += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
+            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
           }
         }
       }
@@ -1405,10 +1432,9 @@
       if (!isPeeking && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length > 1) {
         const hp = paths[draggingColor];
         const hi = hp[hp.length - 1];
-        out += `<circle cx="${cx(hi)}" cy="${cy(hi)}" r="${cell * 0.36}" fill="${colorHex(draggingColor)}" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.6" stroke-width="3" pointer-events="none" />`;
+        epsOut += `<circle cx="${cx(hi)}" cy="${cy(hi)}" r="${cell * 0.36}" fill="${colorHex(draggingColor)}" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.6" stroke-width="3" pointer-events="none" />`;
       }
-
-      svg.innerHTML = out;
+      layerEps.innerHTML = epsOut;
     }
 
     function cellFromEvent(e) {
@@ -1945,15 +1971,16 @@
     }
 
     function getPackSolvedCount(entry) {
+      const id = entry.id || entry.file;
+      if (id && packSolvedCache.has(id)) return packSolvedCache.get(id);
       try {
-        const id = entry.id || entry.file;
         let raw = id ? localStorage.getItem(`${STORAGE_PREFIX}id:${id}`) : null;
         if (!raw) {
           raw = localStorage.getItem(legacyProgressKey(entry.title || id, entry.levels));
         }
-        if (!raw) return 0;
-        const data = JSON.parse(raw);
-        return Object.values(data).filter((r) => r && r.solved).length;
+        const count = raw ? Object.values(JSON.parse(raw)).filter((r) => r && r.solved).length : 0;
+        if (id) packSolvedCache.set(id, count);
+        return count;
       } catch {
         return 0;
       }
