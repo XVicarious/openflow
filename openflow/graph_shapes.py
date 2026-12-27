@@ -23,6 +23,8 @@ class GraphBoard:
     edges: tuple[tuple[int, int], ...]
     adj: tuple[tuple[int, ...], ...]
     viewbox: tuple[float, float]
+    face_ids: tuple[int, ...] | None = None
+    edge_kinds: tuple[int, ...] | None = None
 
     @property
     def num_cells(self) -> int:
@@ -36,6 +38,8 @@ def _finalize_board(
     raw_edges: set[tuple[int, int]],
     pad: float = 28.0,
     target_span: float = 600.0,
+    face_ids: list[int] | None = None,
+    edge_kinds_map: dict[tuple[int, int], int] | None = None,
 ) -> GraphBoard:
     """Normalize coordinates into [pad..width-pad, pad..height-pad] and build adj."""
     xs = [x for poly in raw_polys for x, _ in poly]
@@ -59,6 +63,11 @@ def _finalize_board(
         adj_lists[u].append(v)
         adj_lists[v].append(u)
     adj = tuple(tuple(sorted(ns)) for ns in adj_lists)
+    e_kinds = (
+        tuple(edge_kinds_map.get(e, 0) for e in edges)
+        if edge_kinds_map is not None
+        else None
+    )
     return GraphBoard(
         name=name,
         polygons=polys,
@@ -66,6 +75,8 @@ def _finalize_board(
         edges=edges,
         adj=adj,
         viewbox=(round(w, 2), round(h, 2)),
+        face_ids=tuple(face_ids) if face_ids is not None else None,
+        edge_kinds=e_kinds,
     )
 
 
@@ -224,6 +235,100 @@ def build_figure8_board(sectors: int = 8) -> GraphBoard:
     edges.add((top_outer + top_s1, bot_outer + bot_s1))
     _ = r_mid
     return _finalize_board(f"figure8-{sectors}", raw_polys, raw_centers, edges)
+
+
+def _build_voxel_surface(voxels: set[tuple[int, int, int]], name: str) -> GraphBoard:
+    """Project the visible isometric faces (+z top, +y left, +x right) of a voxel set."""
+    cos30 = math.sqrt(3.0) / 2.0
+    sin30 = 0.5
+
+    def proj(pt3: tuple[int, int, int]) -> Point:
+        x, y, z = pt3
+        return ((x - y) * cos30, (x + y) * sin30 - z)
+
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    face_ids: list[int] = []
+    edge_owners: dict[tuple[tuple[int, int, int], tuple[int, int, int]], list[int]] = {}
+
+    # Deterministic order for stable topology encoding
+    for x, y, z in sorted(voxels):
+        candidates: list[tuple[int, list[tuple[int, int, int]]]] = []
+        if (x, y, z + 1) not in voxels:
+            # Top face (+z)
+            candidates.append((0, [(x, y, z + 1), (x + 1, y, z + 1), (x + 1, y + 1, z + 1), (x, y + 1, z + 1)]))
+        if (x, y + 1, z) not in voxels:
+            # Left face (+y)
+            candidates.append((1, [(x, y + 1, z), (x, y + 1, z + 1), (x + 1, y + 1, z + 1), (x + 1, y + 1, z)]))
+        if (x + 1, y, z) not in voxels:
+            # Right face (+x)
+            candidates.append((2, [(x + 1, y, z), (x + 1, y + 1, z), (x + 1, y + 1, z + 1), (x + 1, y, z + 1)]))
+        for fid, verts3 in candidates:
+            idx = len(raw_polys)
+            pts2 = [proj(v) for v in verts3]
+            raw_polys.append(pts2)
+            raw_centers.append((sum(p[0] for p in pts2) / 4.0, sum(p[1] for p in pts2) / 4.0))
+            face_ids.append(fid)
+            for k in range(4):
+                a, b = verts3[k], verts3[(k + 1) % 4]
+                ekey = (a, b) if a < b else (b, a)
+                edge_owners.setdefault(ekey, []).append(idx)
+
+    raw_edges: set[tuple[int, int]] = set()
+    edge_kinds_map: dict[tuple[int, int], int] = {}
+    for owners in edge_owners.values():
+        if len(owners) == 2:
+            u, v = (owners[0], owners[1]) if owners[0] < owners[1] else (owners[1], owners[0])
+            raw_edges.add((u, v))
+            # Mark fold seams joining two different face orientations with edge_kind = 2
+            edge_kinds_map[(u, v)] = 2 if face_ids[u] != face_ids[v] else 0
+
+    return _finalize_board(
+        name,
+        raw_polys,
+        raw_centers,
+        raw_edges,
+        face_ids=face_ids,
+        edge_kinds_map=edge_kinds_map,
+    )
+
+
+def build_cube_board(size: int = 3) -> GraphBoard:
+    """Build an isometric 3-face cube board of `3 * size**2` cells."""
+    voxels = {(x, y, z) for x in range(size) for y in range(size) for z in range(size)}
+    return _build_voxel_surface(voxels, f"cube-{size}")
+
+
+def build_triple_cube(size: int = 2) -> GraphBoard:
+    """Build three joined isometric cubes arranged in an L-cluster."""
+    voxels: set[tuple[int, int, int]] = set()
+    for bx, by, bz in ((0, 0, 0), (size, 0, 0), (0, size, 0)):
+        for x in range(bx, bx + size):
+            for y in range(by, by + size):
+                for z in range(bz, bz + size):
+                    voxels.add((x, y, z))
+    return _build_voxel_surface(voxels, f"triple-cube-{size}")
+
+
+def build_cube_stacks() -> GraphBoard:
+    """Build a stepped 3D stack of isometric cubes."""
+    voxels: set[tuple[int, int, int]] = set()
+    for x in range(3):
+        for y in range(3):
+            voxels.add((x, y, 0))
+    for x in range(2):
+        for y in range(2):
+            voxels.add((x, y, 1))
+    voxels.add((0, 0, 2))
+    return _build_voxel_surface(voxels, "cube-stacks")
+
+
+def build_cubic_amoeba() -> GraphBoard:
+    """Build an irregular organic cut-out 3D isometric cube."""
+    voxels = {(x, y, z) for x in range(3) for y in range(3) for z in range(3)}
+    for cutout in ((2, 2, 2), (2, 1, 2), (2, 2, 1), (0, 2, 2)):
+        voxels.discard(cutout)
+    return _build_voxel_surface(voxels, "cubic-amoeba")
 
 
 def verify_graph_solution(
@@ -545,18 +650,21 @@ def export_graph_pack(
     """Serialize graph-shape levels into `openflow-graph-v1` JSON."""
     out_levels: list[dict[str, Any]] = []
     for board, sol, eps in levels:
-        out_levels.append(
-            {
-                "shape": board.name,
-                "viewbox": list(board.viewbox),
-                "polygons": [[list(pt) for pt in poly] for poly in board.polygons],
-                "centers": [list(c) for c in board.centers],
-                "edges": [list(e) for e in board.edges],
-                "num_colors": len(eps),
-                "endpoints": {str(c): [s, e] for c, (s, e) in sorted(eps.items())},
-                "sol": sol,
-            }
-        )
+        entry: dict[str, Any] = {
+            "shape": board.name,
+            "viewbox": list(board.viewbox),
+            "polygons": [[list(pt) for pt in poly] for poly in board.polygons],
+            "centers": [list(c) for c in board.centers],
+            "edges": [list(e) for e in board.edges],
+            "num_colors": len(eps),
+            "endpoints": {str(c): [s, e] for c, (s, e) in sorted(eps.items())},
+            "sol": sol,
+        }
+        if board.face_ids is not None:
+            entry["face_ids"] = list(board.face_ids)
+        if board.edge_kinds is not None:
+            entry["edge_kinds"] = list(board.edge_kinds)
+        out_levels.append(entry)
     return {
         "format": "openflow-graph-v1",
         "title": title,

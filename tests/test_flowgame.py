@@ -1115,6 +1115,43 @@ def test_flpk_v2_roundtrip_mixed_and_tlvs(tmp_path: Path) -> None:
     assert entry["has_walls"] and entry["has_warps"] and entry["has_links"] and entry["has_bridges"] and entry["has_shapes"]
 
 
+def test_3d_cube_boards() -> None:
+    from openflow.graph_shapes import (
+        build_cube_board,
+        build_cube_stacks,
+        build_cubic_amoeba,
+        build_triple_cube,
+        generate_graph_puzzle,
+        solve_graph_puzzle_sat,
+        verify_graph_solution,
+    )
+
+    specs = [
+        (build_cube_board(3), 5, 27),
+        (build_triple_cube(2), 6, 28),
+        (build_cube_stacks(), 5, 21),
+        (build_cubic_amoeba(), 5, 27),
+    ]
+    for board, n_colors, expected_cells in specs:
+        assert board.num_cells == expected_cells
+        assert board.face_ids is not None and len(board.face_ids) == expected_cells
+        assert set(board.face_ids) == {0, 1, 2}
+        assert board.edge_kinds is not None and 2 in board.edge_kinds
+        rng = random.Random(99 + expected_cells)
+        part = None
+        for _ in range(30):
+            part = generate_graph_puzzle(board, n_colors, True, rng, min_path_len=3, max_nodes=30000)
+            if part is not None:
+                break
+        assert part is not None, f"failed to generate for {board.name}"
+        sol, eps = part
+        ok, err = verify_graph_solution(board, sol, eps, True, True)
+        assert ok, f"{board.name}: {err}"
+        if fg.sat_available():
+            sols, _ = solve_graph_puzzle_sat(board, eps, True, True, 1)
+            assert len(sols) == 1
+
+
 
 
 

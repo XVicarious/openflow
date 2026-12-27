@@ -173,6 +173,28 @@
       "bytes": 5884
     },
     {
+      "id": "cubes-sample",
+      "title": "3D Cubes (Sample)",
+      "file": "cubes-sample.flp.gz",
+      "levels": 12,
+      "sizes": [
+        "cube-3",
+        "cube-stacks",
+        "cubic-amoeba",
+        "triple-cube-2"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 1713
+    },
+    {
       "id": "links-2loop-6x6",
       "title": "Links 2-Loop 6x6",
       "file": "links-2loop-6x6.flp.gz",

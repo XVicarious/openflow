@@ -1527,8 +1527,23 @@
         staticLayerKey = curKey;
         svg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
         let baseOut = '';
+        const faceFills = ['#2b2b30', '#1d1d22', '#131317'];
         for (let i = 0; i < n; i++) {
-          baseOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="#18181b" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
+          const fill = g.faceIds ? faceFills[g.faceIds[i] % 3] : '#18181b';
+          baseOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${fill}" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
+        }
+        if (g.edgeKinds) {
+          const ptKey = (p) => `${p[0]},${p[1]}`;
+          for (let ei = 0; ei < g.edges.length; ei++) {
+            if (g.edgeKinds[ei] !== 2) continue;
+            const [u, v] = g.edges[ei];
+            const pu = g.polygons[u];
+            const pvSet = new Set(g.polygons[v].map(ptKey));
+            const shared = pu.filter((p) => pvSet.has(ptKey(p)));
+            if (shared.length >= 2) {
+              baseOut += `<line x1="${shared[0][0]}" y1="${shared[0][1]}" x2="${shared[1][0]}" y2="${shared[1][1]}" stroke="#71717a" stroke-width="2.8" stroke-linecap="round" opacity="0.85" />`;
+            }
+          }
         }
         layerBase.innerHTML = baseOut;
         layerOver.innerHTML = '';
@@ -1580,18 +1595,43 @@
         const done = !isPeeking && isColorComplete(lvl, c);
         const isPop = popColors[c] && nowMs - popColors[c] < 380;
         for (const idx of lvl.endpoints[c]) {
-          if (draggingColor === c) {
-            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.44}" fill="${col}" fill-opacity="0.22" />`;
-          }
-          if (isPop) {
-            epsOut += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.32}" fill="none" stroke="#ffffff" stroke-width="4" />`;
-          }
-          epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.30}" fill="${col}" stroke="${done ? '#ffffff' : '#09090b'}" stroke-width="${done ? 3.5 : 4}" />`;
-          if (showLabels) {
-            const ch = DOT_LABELS[c % DOT_LABELS.length];
-            epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(cellScale * 0.34)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${ch}</text>`;
+          const poly = g.polygons[idx];
+          const useFlush = Boolean(g.faceIds && poly && poly.length === 4);
+          if (useFlush) {
+            const p0 = poly[0], p1 = poly[1], p3 = poly[3];
+            const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
+            const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
+            const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
+            const sw = (px) => (px / edgeScale).toFixed(4);
+            epsOut += `<g transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})">`;
+            if (draggingColor === c) {
+              epsOut += `<circle cx="0" cy="0" r="0.86" fill="${col}" fill-opacity="0.22" />`;
+            }
+            if (isPop) {
+              epsOut += `<circle class="flow-pop-ring" cx="0" cy="0" r="0.62" fill="none" stroke="#ffffff" stroke-width="${sw(4)}" />`;
+            }
+            epsOut += `<circle cx="0" cy="0" r="0.58" fill="${col}" stroke="${done ? '#ffffff' : '#09090b'}" stroke-width="${sw(done ? 3.5 : 4)}" />`;
+            if (showLabels) {
+              const ch = DOT_LABELS[c % DOT_LABELS.length];
+              epsOut += `<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="0.68" fill="#09090b" stroke="#ffffff" stroke-width="${sw(3)}" paint-order="stroke" pointer-events="none">${ch}</text>`;
+            } else {
+              epsOut += `<circle cx="0" cy="0" r="0.21" fill="#ffffff" fill-opacity="0.9" />`;
+            }
+            epsOut += `</g>`;
           } else {
-            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
+            if (draggingColor === c) {
+              epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.44}" fill="${col}" fill-opacity="0.22" />`;
+            }
+            if (isPop) {
+              epsOut += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.32}" fill="none" stroke="#ffffff" stroke-width="4" />`;
+            }
+            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.30}" fill="${col}" stroke="${done ? '#ffffff' : '#09090b'}" stroke-width="${done ? 3.5 : 4}" />`;
+            if (showLabels) {
+              const ch = DOT_LABELS[c % DOT_LABELS.length];
+              epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(cellScale * 0.34)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${ch}</text>`;
+            } else {
+              epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
+            }
           }
         }
       }
