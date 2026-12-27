@@ -1824,12 +1824,54 @@
         return `<polygon points="${pts.join(' ')}" fill="${fill}" opacity="${opacity}" pointer-events="none" />`;
       };
 
+      const isCurvedShape = Boolean(!g.mesh3d && g.shape && (g.shape.startsWith('ring-') || g.shape.startsWith('oval-')));
+      const ringOrigin = isCurvedShape ? (() => {
+        let sx = 0, sy = 0;
+        for (let i = 0; i < n; i++) { sx += cx(i); sy += cy(i); }
+        return [sx / n, sy / n];
+      })() : null;
       const segPath = (u, v) => {
         const vu = isVis(u), vv = isVis(v);
         if (!vu && !vv) return '';
         const m = seamMid(u, v);
         if (vu && vv) {
-          return m ? `M ${cx(u)} ${cy(u)} L ${m[0]} ${m[1]} L ${cx(v)} ${cy(v)}` : `M ${cx(u)} ${cy(u)} L ${cx(v)} ${cy(v)}`;
+          if (m) return `M ${cx(u)} ${cy(u)} L ${m[0]} ${m[1]} L ${cx(v)} ${cy(v)}`;
+          if (isCurvedShape && ringOrigin) {
+            const [ox, oy] = ringOrigin;
+            const du = Math.hypot(cx(u) - ox, cy(u) - oy);
+            const dv = Math.hypot(cx(v) - ox, cy(v) - oy);
+            const isOval = g.shape.startsWith('oval-');
+            const au = Math.atan2(cy(u) - oy, cx(u) - ox);
+            const av = Math.atan2(cy(v) - oy, cx(v) - ox);
+            let da = av - au;
+            while (da > Math.PI) da -= 2 * Math.PI;
+            while (da < -Math.PI) da += 2 * Math.PI;
+            // Same-ring tangential step -> exact SVG circular/elliptical arc.
+            if (!isOval && Math.abs(du - dv) < Math.max(du, dv) * 0.12 && Math.abs(da) < Math.PI * 0.75) {
+              const r = ((du + dv) * 0.5).toFixed(2);
+              const sweep = da >= 0 ? 1 : 0;
+              return `M ${cx(u)} ${cy(u)} A ${r} ${r} 0 0 ${sweep} ${cx(v)} ${cy(v)}`;
+            }
+            if (isOval && Math.abs(da) > 0.08 && Math.abs(da) < Math.PI * 0.75) {
+              // Solve ellipse semi-axes (rx, ry) passing through both centers: (x/rx)^2 + (y/ry)^2 = 1.
+              const x1 = cx(u) - ox, y1 = cy(u) - oy;
+              const x2 = cx(v) - ox, y2 = cy(v) - oy;
+              const det = x1 * x1 * y2 * y2 - x2 * x2 * y1 * y1;
+              if (Math.abs(det) > 1e-3) {
+                const rx2 = det / (y2 * y2 - y1 * y1);
+                const ry2 = det / (x1 * x1 - x2 * x2);
+                if (rx2 > 10 && ry2 > 10) {
+                  const rx = Math.sqrt(rx2), ry = Math.sqrt(ry2);
+                  const ratio = rx / ry;
+                  if (ratio > 1.1 && ratio < 2.4) {
+                    const sweep = da >= 0 ? 1 : 0;
+                    return `M ${cx(u)} ${cy(u)} A ${rx.toFixed(2)} ${ry.toFixed(2)} 0 0 ${sweep} ${cx(v)} ${cy(v)}`;
+                  }
+                }
+              }
+            }
+          }
+          return `M ${cx(u)} ${cy(u)} L ${cx(v)} ${cy(v)}`;
         }
         if (m) {
           return vu ? `M ${cx(u)} ${cy(u)} L ${m[0]} ${m[1]}` : `M ${m[0]} ${m[1]} L ${cx(v)} ${cy(v)}`;
@@ -2252,6 +2294,18 @@
             if (d >= bestDepth) { bestDepth = d; hit = i; }
           }
         }
+        // Nearest-center fallback on flat graph boards during active drag eliminates border dead zones.
+        if (hit < 0 && draggingColor >= 0 && !lvl.graph.mesh3d) {
+          const centers = lvl.graph.centers;
+          const cellScale = Math.max(22, Math.min(82, Math.sqrt((vbW * vbH) / Math.max(1, centers.length)) * 0.72));
+          const maxD2 = (cellScale * 0.62) ** 2;
+          let bestD2 = maxD2;
+          for (let i = 0; i < centers.length; i++) {
+            const dx = x - centers[i][0], dy = y - centers[i][1];
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestD2) { bestD2 = d2; hit = i; }
+          }
+        }
         return hit;
       }
       const pad = 8;
@@ -2484,8 +2538,38 @@
       if (!p0 || !p0.length) return;
       const startHead = p0[p0.length - 1];
       if (target === startHead) return;
-      if (lvl.graph || isWarpBetween(lvl, startHead, target) || isAdjacent(lvl, startHead, target)) {
+      if (isWarpBetween(lvl, startHead, target) || isAdjacent(lvl, startHead, target)) {
         changed = trySingleStep(lvl, target);
+      } else if (lvl.graph) {
+        // Bounded BFS interpolation over graph adjacency for smooth fast drags on hex/ring/oval/cube boards.
+        const adj = lvl.graph.adj;
+        const visited = new Set([startHead]);
+        const queue = [[startHead]];
+        let pathToTarget = null;
+        while (queue.length && visited.size <= 48) {
+          const curPath = queue.shift();
+          const last = curPath[curPath.length - 1];
+          if (curPath.length > 7) continue;
+          const nbrs = adj[last] || [];
+          for (const nb of nbrs) {
+            if (visited.has(nb)) continue;
+            if (nb !== target) {
+              const epC = isEndpoint(lvl, nb);
+              if (epC >= 0 && epC !== draggingColor) continue;
+            }
+            visited.add(nb);
+            const nextPath = curPath.concat(nb);
+            if (nb === target) { pathToTarget = nextPath; break; }
+            queue.push(nextPath);
+          }
+          if (pathToTarget) break;
+        }
+        if (pathToTarget) {
+          for (let si = 1; si < pathToTarget.length; si++) {
+            if (trySingleStep(lvl, pathToTarget[si])) changed = true;
+            else break;
+          }
+        }
       } else {
         // Fast/diagonal drag: greedily interpolate orthogonally toward target
         const maxSteps = Math.max(lvl.rows, lvl.cols) * 2;
