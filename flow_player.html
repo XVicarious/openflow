@@ -1561,6 +1561,21 @@
         layerOver.innerHTML = '';
       }
 
+      if (g.edgeKinds && !g._seamMids) {
+        g._seamMids = {};
+        const ptKey = (p) => `${p[0]},${p[1]}`;
+        for (let ei = 0; ei < g.edges.length; ei++) {
+          if (g.edgeKinds[ei] !== 2) continue;
+          const [u, v] = g.edges[ei];
+          const pvSet = new Set(g.polygons[v].map(ptKey));
+          const shared = g.polygons[u].filter((p) => pvSet.has(ptKey(p)));
+          if (shared.length >= 2) {
+            g._seamMids[wallKey(u, v)] = [(shared[0][0] + shared[1][0]) * 0.5, (shared[0][1] + shared[1][1]) * 0.5];
+          }
+        }
+      }
+      const seamMid = (u, v) => (g._seamMids ? g._seamMids[wallKey(u, v)] : null);
+
       let out = '';
       if (isPeeking) {
         for (let i = 0; i < n; i++) {
@@ -1572,7 +1587,9 @@
         for (const [u, v] of g.edges) {
           const cu = lvl.sol[u];
           if (cu >= 0 && cu === lvl.sol[v]) {
-            out += `<line x1="${cx(u)}" y1="${cy(u)}" x2="${cx(v)}" y2="${cy(v)}" stroke="${colorHex(cu)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" opacity="0.7" />`;
+            const m = seamMid(u, v);
+            const d = m ? `M ${cx(u)} ${cy(u)} L ${m[0]} ${m[1]} L ${cx(v)} ${cy(v)}` : `M ${cx(u)} ${cy(u)} L ${cx(v)} ${cy(v)}`;
+            out += `<path d="${d}" fill="none" stroke="${colorHex(cu)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" stroke-linejoin="round" opacity="0.7" />`;
           }
         }
       } else {
@@ -1589,7 +1606,11 @@
           if (!p || p.length < 2) continue;
           const col = colorHex(c);
           let d = `M ${cx(p[0])} ${cy(p[0])}`;
-          for (let i = 1; i < p.length; i++) d += ` L ${cx(p[i])} ${cy(p[i])}`;
+          for (let i = 1; i < p.length; i++) {
+            const m = seamMid(p[i - 1], p[i]);
+            if (m) d += ` L ${m[0]} ${m[1]}`;
+            d += ` L ${cx(p[i])} ${cy(p[i])}`;
+          }
           const strokeCol = blockedColor === c ? '#fda4af' : col;
           if (draggingColor === c) {
             out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
@@ -1599,8 +1620,12 @@
       }
       if (activeStepHint && !isPeeking) {
         const hCol = colorHex(activeStepHint.color);
-        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="${hCol}" stroke-width="${cellScale * 0.46}" stroke-linecap="round" opacity="0.28" pointer-events="none" />`;
-        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="#fef08a" stroke-width="${cellScale * 0.16}" stroke-dasharray="${cellScale * 0.14} ${cellScale * 0.14}" stroke-linecap="round" pointer-events="none" />`;
+        const hm = seamMid(activeStepHint.from, activeStepHint.to);
+        const hd = hm
+          ? `M ${cx(activeStepHint.from)} ${cy(activeStepHint.from)} L ${hm[0]} ${hm[1]} L ${cx(activeStepHint.to)} ${cy(activeStepHint.to)}`
+          : `M ${cx(activeStepHint.from)} ${cy(activeStepHint.from)} L ${cx(activeStepHint.to)} ${cy(activeStepHint.to)}`;
+        out += `<path d="${hd}" fill="none" stroke="${hCol}" stroke-width="${cellScale * 0.46}" stroke-linecap="round" stroke-linejoin="round" opacity="0.28" pointer-events="none" />`;
+        out += `<path d="${hd}" fill="none" stroke="#fef08a" stroke-width="${cellScale * 0.16}" stroke-dasharray="${cellScale * 0.14} ${cellScale * 0.14}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
         out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cellScale * 0.18}" fill="none" stroke="#fef08a" stroke-width="3" opacity="0.9" pointer-events="none" />`;
       }
       layerDyn.innerHTML = out;
