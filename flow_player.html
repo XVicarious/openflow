@@ -871,12 +871,22 @@
       return `./packs/${filePath}`;
     }
 
-    async function loadRemotePack(url, packId = null, silent = false) {
+    function syncDeepLink() {
+      if (!currentPackId || location.protocol === 'file:' || !history.replaceState) return;
+      try {
+        const url = new URL(location.href);
+        url.searchParams.set('pack', currentPackId);
+        url.searchParams.set('level', String(levelIdx + 1));
+        history.replaceState(null, '', url.pathname + url.search + url.hash);
+      } catch {}
+    }
+
+    async function loadRemotePack(url, packId = null, silent = false, initialLevel = null) {
       const resp = await fetch(url, { cache: 'no-cache' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${url}`);
       const buf = await resp.arrayBuffer();
       const decoded = await decodePackBuffer(buf);
-      setPack(decoded, packId);
+      setPack(decoded, packId, initialLevel);
       if (packId) {
         try { localStorage.setItem(LAST_PACK_KEY, packId); } catch {}
       }
@@ -957,7 +967,7 @@
       $('viewerStats').textContent = `Invalid: ${invCnt} · Dups: ${dupSet.size}`;
     }
 
-    function setPack(p, packId = null) {
+    function setPack(p, packId = null, initialLevel = null) {
       pack = p;
       currentPackId = packId;
       levelsRenderKey = '';
@@ -967,8 +977,9 @@
       $('packTitle').textContent = p.title;
       const rules = [p.fillAll ? 'fill_all' : 'partial', p.forbidSelfTouch ? 'no_self_touch' : 'touch_ok'].join(' · ');
       $('packMeta').textContent = `${p.levels.length} levels · ${rules}`;
+      const hasValidReq = Number.isInteger(initialLevel) && initialLevel >= 0 && initialLevel < p.levels.length;
       const firstUnsolved = p.levels.findIndex((_, i) => !progress[i]?.solved);
-      loadLevel(firstUnsolved >= 0 ? firstUnsolved : 0);
+      loadLevel(hasValidReq ? initialLevel : (firstUnsolved >= 0 ? firstUnsolved : 0));
       renderPacksModal();
       renderLevelsModal();
     }
@@ -997,6 +1008,7 @@
       updateStats();
       updateViewerBar();
       updateLevelsSelection();
+      syncDeepLink();
     }
 
     function currentLevel() {
@@ -2283,12 +2295,15 @@
       renderPacksModal();
       const params = new URLSearchParams(location.search);
       const requested = params.get('pack');
+      const reqLevelRaw = params.get('level');
+      const reqLevelParsed = reqLevelRaw ? parseInt(reqLevelRaw, 10) : NaN;
+      const reqLevel = Number.isInteger(reqLevelParsed) && reqLevelParsed >= 1 ? reqLevelParsed - 1 : null;
       if (requested) {
         const match = manifestPacks.find((p) => (p.id || p.file) === requested || p.file === requested);
         const url = match ? resolvePackUrl(match.file) : resolvePackUrl(requested);
         const pid = match ? (match.id || match.file) : null;
         try {
-          await loadRemotePack(url, pid, true);
+          await loadRemotePack(url, pid, true, reqLevel);
           return;
         } catch (err) {
           showToast('Failed to load requested pack: ' + err.message, true);
