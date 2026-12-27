@@ -639,6 +639,7 @@
       const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
       if (magic !== 'FLPK') throw new Error(`Invalid magic "${magic}" (expected FLPK)`);
       const version = bytes[4];
+      if (version === 2) return decodeFlpkV2(bytes, view);
       if (version !== 1) throw new Error(`Unsupported FLPK version ${version}`);
       const flags = bytes[5];
       const hasWalls = Boolean(flags & FLAG_HAS_WALLS);
@@ -784,6 +785,195 @@
         hasShapes,
         levels,
       };
+    }
+
+    function decodeFlpkV2(bytes, view) {
+      if (bytes.length < 20) throw new Error('File too short for FLPK v2 header');
+      const VOID_BYTE = 0x7E;
+      const td = new TextDecoder('utf-8');
+      const packFlags = bytes[5];
+      const defaultFillAll = Boolean(packFlags & 1);
+      const defaultNoTouch = Boolean(packFlags & 2);
+      const levelCount = view.getUint16(6, true);
+      const topoCount = view.getUint16(8, true);
+      const titleLen = view.getUint16(10, true);
+      const metaTlvLen = view.getUint32(12, true);
+      let pos = 20;
+      if (pos + titleLen + metaTlvLen > bytes.length) throw new Error('Truncated FLPK v2 header');
+      const title = td.decode(bytes.subarray(pos, pos + titleLen)) || 'Untitled Pack';
+      pos += titleLen + metaTlvLen; // skip pack-level TLVs (future metadata)
+
+      const deq = (q, maxV) => Math.round((q / 65535) * maxV * 100) / 100;
+      const topologies = [];
+      for (let ti = 0; ti < topoCount; ti++) {
+        const nameLen = view.getUint16(pos, true);
+        pos += 2;
+        const name = td.decode(bytes.subarray(pos, pos + nameLen));
+        pos += nameLen;
+        const vbW = view.getFloat32(pos, true);
+        const vbH = view.getFloat32(pos + 4, true);
+        const nCells = view.getUint16(pos + 8, true);
+        const nEdges = view.getUint16(pos + 10, true);
+        const tFlags = bytes[pos + 12];
+        pos += 13;
+        const centers = new Array(nCells);
+        const polygons = new Array(nCells);
+        for (let ci = 0; ci < nCells; ci++) {
+          const cx = deq(view.getUint16(pos, true), vbW);
+          const cy = deq(view.getUint16(pos + 2, true), vbH);
+          const polyLen = bytes[pos + 4];
+          pos += 5;
+          centers[ci] = [cx, cy];
+          const poly = new Array(polyLen);
+          for (let pi = 0; pi < polyLen; pi++) {
+            poly[pi] = [deq(view.getUint16(pos, true), vbW), deq(view.getUint16(pos + 2, true), vbH)];
+            pos += 4;
+          }
+          polygons[ci] = poly;
+        }
+        const edges = new Array(nEdges);
+        const adj = Array.from({ length: nCells }, () => []);
+        for (let ei = 0; ei < nEdges; ei++) {
+          const u = view.getUint16(pos, true);
+          const v = view.getUint16(pos + 2, true);
+          pos += 4;
+          edges[ei] = [u, v];
+          adj[u].push(v);
+          adj[v].push(u);
+        }
+        let faceIds = null;
+        if (tFlags & 1) {
+          faceIds = Array.from(bytes.subarray(pos, pos + nCells));
+          pos += nCells;
+        }
+        let edgeKinds = null;
+        if (tFlags & 2) {
+          edgeKinds = Array.from(bytes.subarray(pos, pos + nEdges));
+          pos += nEdges;
+        }
+        if (tFlags & 4) {
+          const tlvCnt = view.getUint16(pos, true);
+          pos += 2;
+          for (let k = 0; k < tlvCnt; k++) {
+            const len = view.getUint32(pos + 2, true);
+            pos += 6 + len;
+          }
+        }
+        topologies.push({ shape: name, viewbox: [Math.round(vbW * 100) / 100, Math.round(vbH * 100) / 100], centers, polygons, edges, adj, faceIds, edgeKinds });
+      }
+
+      let hasWalls = false, hasWarps = false, hasLinks = false, hasBridges = false, hasShapes = topoCount > 0;
+      const levels = [];
+      for (let i = 0; i < levelCount; i++) {
+        const boardKind = bytes[pos];
+        const lFlags = bytes[pos + 1];
+        const numColors = bytes[pos + 2];
+        pos += 3;
+        let rows = 1, cols = 0, nCells = 0, graph = null;
+        if (boardKind === 1) {
+          const tIdx = view.getUint16(pos, true);
+          pos += 2;
+          graph = topologies[tIdx];
+          nCells = graph.polygons.length;
+          cols = nCells;
+        } else {
+          rows = bytes[pos];
+          cols = bytes[pos + 1];
+          pos += 2;
+          nCells = rows * cols;
+        }
+        const sol = new Array(nCells);
+        const endpoints = {};
+        const blocked = new Set();
+        for (let idx = 0; idx < nCells; idx++) {
+          const b = bytes[pos + idx];
+          if (b === VOID_BYTE) {
+            sol[idx] = -2;
+            blocked.add(idx);
+            hasShapes = true;
+          } else if (b === EMPTY_BYTE) {
+            sol[idx] = -1;
+          } else {
+            const c = b & 0x7F;
+            sol[idx] = c;
+            if (b & ENDPOINT_BIT) {
+              if (!endpoints[c]) endpoints[c] = [];
+              endpoints[c].push(idx);
+            }
+          }
+        }
+        pos += nCells;
+        const walls = new Set(), wallPairs = [];
+        const warps = new Set(), warpPairs = [];
+        const linkPairs = [], linkPartner = {};
+        const bridges = new Set(), bridgeColors = {};
+        if (lFlags & 8) {
+          const tlvCnt = view.getUint16(pos, true);
+          pos += 2;
+          for (let k = 0; k < tlvCnt; k++) {
+            const tag = bytes[pos];
+            const len = view.getUint32(pos + 2, true);
+            const p0 = pos + 6;
+            if (tag === 0x80 && boardKind === 0) {
+              hasWalls = true;
+              const hCount = rows * (cols - 1);
+              const mask = bytes.subarray(p0, p0 + len);
+              for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols - 1; c++) {
+                  const bit = r * (cols - 1) + c;
+                  if (mask[bit >> 3] & (1 << (bit & 7))) {
+                    const u = r * cols + c;
+                    walls.add(wallKey(u, u + 1));
+                    wallPairs.push([u, u + 1]);
+                  }
+                }
+              }
+              for (let r = 0; r < rows - 1; r++) {
+                for (let c = 0; c < cols; c++) {
+                  const bit = hCount + r * cols + c;
+                  if (mask[bit >> 3] & (1 << (bit & 7))) {
+                    const u = r * cols + c;
+                    walls.add(wallKey(u, u + cols));
+                    wallPairs.push([u, u + cols]);
+                  }
+                }
+              }
+            } else if (tag === 0x82) {
+              hasWarps = true;
+              const cnt = view.getUint16(p0, true);
+              for (let wi = 0; wi < cnt; wi++) {
+                const u = view.getUint16(p0 + 2 + wi * 5, true);
+                const v = view.getUint16(p0 + 4 + wi * 5, true);
+                warps.add(wallKey(u, v));
+                warpPairs.push([u, v]);
+              }
+            } else if (tag === 0x83) {
+              hasLinks = true;
+              const cnt = view.getUint16(p0, true);
+              for (let li = 0; li < cnt; li++) {
+                const u = view.getUint16(p0 + 2 + li * 4, true);
+                const v = view.getUint16(p0 + 4 + li * 4, true);
+                linkPairs.push([u, v]);
+                linkPartner[u] = { cell: v, color: sol[v] };
+                linkPartner[v] = { cell: u, color: sol[u] };
+              }
+            } else if (tag === 0x84 && boardKind === 0) {
+              hasBridges = true;
+              const cnt = view.getUint16(p0, true);
+              for (let bi = 0; bi < cnt; bi++) {
+                const cellIdx = view.getUint16(p0 + 2 + bi * 4, true);
+                bridges.add(cellIdx);
+                bridgeColors[cellIdx] = [bytes[p0 + 4 + bi * 4], bytes[p0 + 5 + bi * 4]];
+              }
+            }
+            pos = p0 + len;
+          }
+        }
+        const lvl = { rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked };
+        if (graph) lvl.graph = graph;
+        levels.push(lvl);
+      }
+      return { title, fillAll: defaultFillAll, forbidSelfTouch: defaultNoTouch, hasWalls, hasWarps, hasLinks, hasBridges, hasShapes, levels };
     }
 
     function decodeJsonLevels(arrayBuffer, title = 'Imported JSON') {

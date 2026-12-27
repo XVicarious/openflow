@@ -534,6 +534,28 @@
       "bytes": 190
     },
     {
+      "id": "shapes-graph-sample",
+      "title": "Graph Shapes (Sample)",
+      "file": "shapes-graph-sample.flp.gz",
+      "levels": 12,
+      "sizes": [
+        "figure8-8",
+        "hex-r2",
+        "ring-3x8",
+        "tri-s5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 4005
+    },
+    {
       "id": "shapes-lshape-6x6",
       "title": "Shape Lshape 6x6 (Sample)",
       "file": "shapes-lshape-6x6.flp.gz",
