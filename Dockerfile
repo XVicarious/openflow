@@ -8,16 +8,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md flow_generator.py ./
+COPY pyproject.toml README.md flow_generator.py config.json ./
 COPY openflow ./openflow
 COPY openflow_server ./openflow_server
 
-RUN pip install --no-cache-dir ".[server]" \
-    && mkdir -p /app/static/packs \
-    && useradd -m -u 10001 openflow
+RUN pip install --no-cache-dir ".[server,sat]" \
+    && useradd -m -u 10001 openflow \
+    && mkdir -p /app/static/packs/staging /app/data \
+    && chown -R openflow:openflow /app/static /app/data
 
-COPY flow_player.html /app/static/flow_player.html
-COPY packs /app/static/packs
+COPY --chown=openflow:openflow flow_player.html /app/static/flow_player.html
+COPY --chown=openflow:openflow packs /app/static/packs
 
 USER openflow
 EXPOSE 8000

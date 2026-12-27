@@ -23,7 +23,23 @@
     button, a.btn { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; text-decoration: none; display: inline-block; }
     button.primary { background: #4f46e5; border-color: #6366f1; color: #fff; }
     button.danger { background: #4c0519; border-color: #be123c; color: #fecdd3; }
-    input { background: #09090b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 8px; padding: 6px 8px; font-size: 12px; width: 100%; }
+    input, select { background: #09090b; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 8px; padding: 6px 8px; font-size: 12px; width: 100%; }
+    .chk { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 6px; min-width: auto !important; cursor: pointer; }
+    .chk input { width: auto; }
+    .pbar { height: 6px; background: #27272a; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+    .pbar > div { height: 100%; background: #6366f1; transition: width 0.25s ease; }
+    .pill { font-size: 10px; padding: 2px 6px; border-radius: 999px; font-family: ui-monospace, monospace; text-transform: uppercase; }
+    .pill.running { background: #312e81; color: #c7d2fe; }
+    .pill.done { background: #064e3b; color: #a7f3d0; }
+    .pill.failed, .pill.cancelled { background: #4c0519; color: #fecdd3; }
+    .fg { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+    fieldset { margin: 0; padding: 10px 12px 12px; border: 1px solid #27272a; border-radius: 10px; background: #111114; min-width: 0; }
+    legend { padding: 0 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .07em; color: #a1a1aa; font-family: ui-monospace, monospace; }
+    .fgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .fgrid label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a1a1aa; }
+    .fgrid .full { grid-column: 1 / -1; }
+    .checks { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 8px; font-size: 11px; color: #d4d4d8; }
+    input:disabled { opacity: 0.4; cursor: not-allowed; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
     .row label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a1a1aa; min-width: 90px; }
     pre { background: #09090b; border: 1px solid #27272a; border-radius: 8px; padding: 10px; font-size: 11px; overflow-x: auto; max-height: 180px; margin: 8px 0 0; }
@@ -52,6 +68,14 @@
       </section>
 
       <section class="card">
+        <h2>Daily Activity (Last 14 Days)</h2>
+        <table>
+          <thead><tr><th>Day (UTC)</th><th>Guest Visits</th><th>User Visits</th><th>Guest Solves</th><th>User Solves</th><th>Guest Trials</th><th>User Trials</th></tr></thead>
+          <tbody id="metricsBody"></tbody>
+        </table>
+      </section>
+
+      <section class="card">
         <h2>Staging Packs (QC &amp; Promote)</h2>
         <table>
           <thead><tr><th>ID</th><th>Title</th><th>Levels</th><th>Size</th><th>SHA</th><th></th></tr></thead>
@@ -61,15 +85,96 @@
 
       <section class="card">
         <h2>Generator Jobs</h2>
-        <div class="row">
-          <label>Rows <input id="gRows" type="number" value="6" min="4" max="16" /></label>
-          <label>Cols <input id="gCols" type="number" value="6" min="4" max="16" /></label>
-          <label>Colors <input id="gColors" type="text" value="5-6" /></label>
-          <label>Levels <input id="gCount" type="number" value="10" min="1" max="200" /></label>
-          <label>Name <input id="gName" type="text" value="staging-job" /></label>
-          <button class="primary" onclick="startJob()">Run flow-gen</button>
+        <div class="fg">
+          <fieldset>
+            <legend>Board &amp; Size</legend>
+            <div class="fgrid">
+              <label>Rows <input id="gRows" type="number" value="6" min="4" max="16" /></label>
+              <label>Cols <input id="gCols" type="number" value="6" min="4" max="16" /></label>
+              <label>Colors <input id="gColors" type="text" value="5-6" /></label>
+              <label>Levels <input id="gCount" type="number" value="10" min="1" max="200" /></label>
+              <label>Min path len <input id="gMinLen" type="number" value="3" min="2" max="20" /></label>
+              <label>Max path len <input id="gMaxLen" type="number" placeholder="none" min="2" max="100" /></label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Modifiers</legend>
+            <div class="fgrid">
+              <label>Walls
+                <select id="gWallMode" onchange="syncModInputs()">
+                  <option value="none">none</option>
+                  <option value="courtyard">courtyard</option>
+                  <option value="random">random</option>
+                </select>
+              </label>
+              <label>Wall count <input id="gWallCnt" type="number" placeholder="auto" min="0" max="200" disabled /></label>
+              <label>Warps
+                <select id="gWarpMode" onchange="syncModInputs()">
+                  <option value="none">none</option>
+                  <option value="horizontal">horizontal</option>
+                  <option value="vertical">vertical</option>
+                  <option value="torus">torus</option>
+                  <option value="mobius">mobius</option>
+                  <option value="klein">klein</option>
+                  <option value="edges">edges</option>
+                </select>
+              </label>
+              <label>Warp count <input id="gWarpCnt" type="number" placeholder="auto" min="0" max="200" disabled /></label>
+              <label>Links
+                <select id="gLinkMode" onchange="syncModInputs()">
+                  <option value="none">none</option>
+                  <option value="pairs">pairs</option>
+                  <option value="chain">chain</option>
+                  <option value="loop">loop</option>
+                  <option value="multi_loop">multi_loop</option>
+                  <option value="single_line">single_line</option>
+                </select>
+              </label>
+              <label>Link count <input id="gLinkCnt" type="number" placeholder="auto" min="0" max="200" disabled /></label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Rules &amp; Solver</legend>
+            <div class="fgrid">
+              <label>Solver
+                <select id="gSolver">
+                  <option value="auto">auto</option>
+                  <option value="backtrack">backtrack</option>
+                  <option value="sat">sat</option>
+                </select>
+              </label>
+              <label>Uniqueness
+                <select id="gUnique">
+                  <option value="unique">unique</option>
+                  <option value="multi">multi</option>
+                  <option value="any">any</option>
+                </select>
+              </label>
+              <label>Timeout (s) <input id="gMaxSec" type="number" value="180" min="5" max="1800" /></label>
+              <label>Seed <input id="gSeed" type="number" placeholder="random" /></label>
+            </div>
+            <div class="checks">
+              <label class="chk"><input id="gFillAll" type="checkbox" checked /> Fill all</label>
+              <label class="chk"><input id="gNoTouch" type="checkbox" checked /> No self-touch</label>
+              <label class="chk"><input id="gStrict" type="checkbox" checked /> Strict unique</label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Output &amp; Staging</legend>
+            <div class="fgrid">
+              <label class="full">Output name <input id="gName" type="text" value="staging-job" /></label>
+              <label class="full">Pack title <input id="gTitle" type="text" placeholder="(same as name)" /></label>
+            </div>
+            <div class="checks" style="justify-content:space-between;align-items:center;margin-top:12px">
+              <label class="chk"><input id="gPack" type="checkbox" checked /> Auto-pack <code>.flp.gz</code></label>
+              <button class="primary" onclick="startJob()">Run flow-gen</button>
+            </div>
+          </fieldset>
         </div>
-        <div id="jobsList" style="margin-top:12px"></div>
+        <div id="jobsList" style="margin-top:14px"></div>
       </section>
 
       <section class="card">
@@ -104,12 +209,21 @@
         const ov = await api('/api/admin/overview');
         $('authNotice').style.display = 'none';
         $('adminBody').style.display = 'grid';
+        const mt = (ov.metrics && ov.metrics.totals) || {};
         $('overviewGrid').innerHTML = [
           ['Players', ov.players],
           ['Live Packs', ov.live_packs],
           ['Staging Packs', ov.staging_packs],
           ['Running Jobs', ov.running_jobs],
+          ['Guest Visits', mt.guest_visits ?? 0],
+          ['Guest Solves', mt.guest_solves ?? 0],
+          ['User Solves', mt.user_solves ?? 0],
+          ['Guest Trials', mt.guest_trials ?? 0],
         ].map(([l, v]) => `<div class="stat"><div class="val">${v}</div><div class="lbl">${l}</div></div>`).join('');
+        const mdays = (ov.metrics && ov.metrics.days) || [];
+        $('metricsBody').innerHTML = mdays.length
+          ? mdays.map((d) => `<tr><td>${d.day}</td><td>${d.guest_visits}</td><td>${d.user_visits}</td><td>${d.guest_solves}</td><td>${d.user_solves}</td><td>${d.guest_trials}</td><td>${d.user_trials}</td></tr>`).join('')
+          : '<tr><td colspan="7" style="color:#71717a">No activity recorded yet.</td></tr>';
 
         const packs = await api('/api/admin/packs');
         $('stagingBody').innerHTML = packs.staging.length
@@ -122,12 +236,31 @@
           : '<tr><td colspan="6" style="color:#71717a">No staging packs.</td></tr>';
 
         const jobs = await api('/api/admin/jobs');
+        let anyRunning = false;
         $('jobsList').innerHTML = jobs.jobs.length
-          ? jobs.jobs.map((j) => `<div style="margin-bottom:10px">
-              <strong>${j.id}</strong> · ${j.cmd} · <span>${j.status}</span>
-              ${j.log ? `<pre>${j.log.replace(/</g, '&lt;')}</pre>` : ''}
-            </div>`).join('')
+          ? jobs.jobs.map((j) => {
+              if (j.status === 'running') anyRunning = true;
+              const pct = j.target ? Math.min(100, Math.round((j.found / j.target) * 100)) : 0;
+              return `<div style="margin-bottom:12px;padding:10px;border:1px solid #27272a;border-radius:8px;background:#09090b">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-family:ui-monospace,monospace">
+                  <span><strong>${j.id}</strong> · ${j.cmd}</span>
+                  <span style="display:flex;gap:8px;align-items:center">
+                    <span>${j.found}/${j.target} (${pct}%) · ${j.elapsed_s ?? 0}s</span>
+                    <span class="pill ${j.status}">${j.status}</span>
+                    ${j.status === 'running' ? `<button class="danger" onclick="cancelJob('${j.id}')">Cancel</button>` : ''}
+                  </span>
+                </div>
+                <div class="pbar"><div style="width:${pct}%"></div></div>
+                ${j.log ? `<pre>${j.log.replace(/</g, '&lt;')}</pre>` : ''}
+              </div>`;
+            }).join('')
           : '<div style="color:#71717a;font-size:12px">No jobs yet.</div>';
+        if (anyRunning) {
+          if (!window._jobPoll) window._jobPoll = setInterval(refreshAll, 2000);
+        } else if (window._jobPoll) {
+          clearInterval(window._jobPoll);
+          window._jobPoll = null;
+        }
 
         const trials = await api('/api/admin/timetrials');
         $('trialsBody').innerHTML = trials.runs.length
@@ -154,17 +287,42 @@
     }
 
     async function startJob() {
+      const optInt = (id) => { const v = $(id).value.trim(); return v === '' ? null : Number(v); };
       try {
         await api('/api/admin/jobs/generate', {
           method: 'POST',
           body: JSON.stringify({
             rows: Number($('gRows').value),
             cols: Number($('gCols').value),
-            colors: $('gColors').value,
+            colors: $('gColors').value.trim(),
             num_levels: Number($('gCount').value),
-            output_name: $('gName').value,
+            min_path_len: Number($('gMinLen').value),
+            max_path_len: optInt('gMaxLen'),
+            solver: $('gSolver').value,
+            uniqueness: $('gUnique').value,
+            wall_mode: $('gWallMode').value,
+            wall_count: optInt('gWallCnt'),
+            warp_mode: $('gWarpMode').value,
+            warp_count: optInt('gWarpCnt'),
+            link_mode: $('gLinkMode').value,
+            link_count: optInt('gLinkCnt'),
+            output_name: $('gName').value.trim(),
+            title: $('gTitle').value.trim() || null,
+            seed: optInt('gSeed'),
+            max_seconds: Number($('gMaxSec').value),
+            fill_all: $('gFillAll').checked,
+            forbid_self_touch: $('gNoTouch').checked,
+            strict_unique: $('gStrict').checked,
+            pack_after: $('gPack').checked,
           }),
         });
+        refreshAll();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function cancelJob(id) {
+      try {
+        await api(`/api/admin/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
         refreshAll();
       } catch (err) { alert(err.message); }
     }
@@ -176,7 +334,15 @@
       } catch (err) { alert(err.message); }
     }
 
+    function syncModInputs() {
+      $('gWallCnt').disabled = $('gWallMode').value === 'none';
+      $('gWarpCnt').disabled = $('gWarpMode').value !== 'edges';
+      const lm = $('gLinkMode').value;
+      $('gLinkCnt').disabled = lm !== 'pairs' && lm !== 'chain';
+    }
+
     refreshAll();
+    syncModInputs();
   </script>
 </body>
 </html>

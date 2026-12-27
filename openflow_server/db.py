@@ -561,3 +561,71 @@ class PostgresStore:
                 deleted = cur.rowcount > 0
             conn.commit()
         return deleted
+
+    def bump_metric(self, event: str, is_guest: bool) -> None:
+        col_map = {
+            ("visit", True): "guest_visits",
+            ("visit", False): "user_visits",
+            ("solve", True): "guest_solves",
+            ("solve", False): "user_solves",
+            ("trial", True): "guest_trials",
+            ("trial", False): "user_trials",
+        }
+        col = col_map.get((event, is_guest))
+        if col is None:
+            return
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    INSERT INTO site_metrics_daily (day, {col})
+                    VALUES (%s, 1)
+                    ON CONFLICT (day) DO UPDATE SET {col} = site_metrics_daily.{col} + 1
+                    """,
+                    (day,),
+                )
+            conn.commit()
+
+    def get_metrics_summary(self, days: int = 14) -> dict[str, Any]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(guest_visits), 0), COALESCE(SUM(user_visits), 0),
+                           COALESCE(SUM(guest_solves), 0), COALESCE(SUM(user_solves), 0),
+                           COALESCE(SUM(guest_trials), 0), COALESCE(SUM(user_trials), 0)
+                    FROM site_metrics_daily
+                    """
+                )
+                totals_row = cur.fetchone()
+                cur.execute(
+                    """
+                    SELECT day, guest_visits, user_visits, guest_solves, user_solves, guest_trials, user_trials
+                    FROM site_metrics_daily ORDER BY day DESC LIMIT %s
+                    """,
+                    (days,),
+                )
+                rows = cur.fetchall()
+        return {
+            "totals": {
+                "guest_visits": totals_row[0],
+                "user_visits": totals_row[1],
+                "guest_solves": totals_row[2],
+                "user_solves": totals_row[3],
+                "guest_trials": totals_row[4],
+                "user_trials": totals_row[5],
+            },
+            "days": [
+                {
+                    "day": r[0],
+                    "guest_visits": r[1],
+                    "user_visits": r[2],
+                    "guest_solves": r[3],
+                    "user_solves": r[4],
+                    "guest_trials": r[5],
+                    "user_trials": r[6],
+                }
+                for r in rows
+            ],
+        }

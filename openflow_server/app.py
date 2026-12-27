@@ -63,12 +63,33 @@ class SettingsReq(BaseModel):
     settings: dict[str, Any]
 
 
+class MetricEventReq(BaseModel):
+    event: str = Field(pattern=r"^(visit|solve|trial)$")
+
+
 class GenJobReq(BaseModel):
     rows: int = Field(default=6, ge=4, le=16)
     cols: int = Field(default=6, ge=4, le=16)
-    colors: str = Field(default="5-6", pattern=r"^\d+(-\d+)?$")
+    colors: str = Field(default="5-6", pattern=r"^(auto|\d+(-\d+)?)$")
     num_levels: int = Field(default=10, ge=1, le=200)
+    min_path_len: int = Field(default=3, ge=2, le=20)
+    max_path_len: int | None = Field(default=None, ge=2, le=100)
+    fill_all: bool = True
+    forbid_self_touch: bool = True
+    strict_unique: bool = True
+    uniqueness: str = Field(default="unique", pattern=r"^(any|unique|multi)$")
+    wall_mode: str = Field(default="none", pattern=r"^(none|random|courtyard)$")
+    wall_count: int | None = Field(default=None, ge=0, le=200)
+    warp_mode: str = Field(default="none", pattern=r"^(none|horizontal|vertical|torus|mobius|klein|edges)$")
+    warp_count: int | None = Field(default=None, ge=0, le=200)
+    link_mode: str = Field(default="none", pattern=r"^(none|pairs|chain|loop|multi_loop|single_line)$")
+    link_count: int | None = Field(default=None, ge=0, le=200)
+    solver: str = Field(default="auto", pattern=r"^(auto|backtrack|sat)$")
+    seed: int | None = None
+    max_seconds: int = Field(default=180, ge=5, le=1800)
     output_name: str = Field(default="staging-job", pattern=r"^[a-zA-Z0-9_.-]+$")
+    title: str | None = Field(default=None, max_length=80)
+    pack_after: bool = True
 
 
 def create_app(store: Any | None = None, static_dir: Path | None = None) -> FastAPI:
@@ -214,6 +235,15 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     ) -> dict[str, Any]:
         return db.merge_sync_import(player["id"], payload)
 
+    @app.post("/api/metrics/event")
+    def post_metric_event(
+        req: MetricEventReq,
+        player: dict[str, Any] | None = Depends(current_player),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        db.bump_metric(req.event, is_guest=player is None)
+        return {"ok": True}
+
     @app.post("/api/progress")
     def post_progress(
         req: ProgressReq,
@@ -223,6 +253,8 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         achs = db.upsert_progress(
             player["id"], req.pack_id, req.level_idx, req.moves, req.strokes, req.is_perfect
         )
+        if hasattr(db, "bump_metric"):
+            db.bump_metric("solve", is_guest=False)
         return {"ok": True, "achievements": achs}
 
     @app.put("/api/settings")
@@ -257,7 +289,10 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         player: dict[str, Any] = Depends(require_player),
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
-        return db.record_time_trial(player["id"], req.pack_id, req.score, req.duration_s)
+        res = db.record_time_trial(player["id"], req.pack_id, req.score, req.duration_s)
+        if hasattr(db, "bump_metric"):
+            db.bump_metric("trial", is_guest=False)
+        return res
 
     @app.get("/api/achievements")
     def get_achievements(
@@ -312,11 +347,13 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         players = db.list_players(limit=500)
         with jobs_lock:
             running = sum(1 for j in jobs if j["status"] == "running")
+        metrics = db.get_metrics_summary(days=14)
         return {
             "players": len(players),
             "live_packs": len(live),
             "staging_packs": len(staging),
             "running_jobs": running,
+            "metrics": metrics,
         }
 
     @app.get("/api/admin/packs")
@@ -381,57 +418,150 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     @app.get("/api/admin/jobs")
     def admin_jobs(_admin: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
         with jobs_lock:
-            return {"jobs": list(reversed(jobs[-20:]))}
+            now = time.time()
+            out = []
+            for j in reversed(jobs[-20:]):
+                copy = {k: v for k, v in j.items() if k != "_proc"}
+                if copy["status"] == "running":
+                    copy["elapsed_s"] = round(now - copy.get("_t0", now), 1)
+                copy.pop("_t0", None)
+                out.append(copy)
+            return {"jobs": out}
+
+    @app.delete("/api/admin/jobs/{job_id}")
+    def admin_cancel_job(job_id: str, _admin: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+        with jobs_lock:
+            for j in jobs:
+                if j["id"] == job_id:
+                    proc = j.get("_proc")
+                    if proc is not None and j["status"] == "running":
+                        proc.terminate()
+                        j["status"] = "cancelled"
+                    return {"ok": True, "status": j["status"]}
+        raise HTTPException(status_code=404, detail="Job not found")
 
     @app.post("/api/admin/jobs/generate")
     def admin_start_gen_job(
         req: GenJobReq,
         _admin: dict[str, Any] = Depends(require_admin),
     ) -> dict[str, Any]:
+        import re
+
         staging_dir = static_root / "packs" / "staging"
         staging_dir.mkdir(parents=True, exist_ok=True)
         out_jsonl = staging_dir / f"{req.output_name}.jsonl"
+        out_flp = staging_dir / f"{req.output_name}.flp.gz"
         job_id = f"job-{int(time.time())}-{len(jobs) + 1}"
+        tags = [f"{req.rows}x{req.cols}", f"c={req.colors}", f"n={req.num_levels}"]
+        if req.wall_mode != "none":
+            tags.append(f"walls={req.wall_mode}")
+        if req.warp_mode != "none":
+            tags.append(f"warps={req.warp_mode}")
+        if req.link_mode != "none":
+            tags.append(f"links={req.link_mode}")
         job: dict[str, Any] = {
             "id": job_id,
             "status": "running",
-            "cmd": f"flow-gen {req.rows}x{req.cols} c={req.colors} n={req.num_levels}",
+            "cmd": " ".join(tags),
+            "target": req.num_levels,
+            "found": 0,
+            "elapsed_s": 0.0,
             "log": "",
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "_t0": time.time(),
+            "_proc": None,
         }
         with jobs_lock:
             jobs.append(job)
 
+        def append_log(chunk: str) -> None:
+            with jobs_lock:
+                job["log"] = (job["log"] + chunk)[-4000:]
+                m = re.search(r"(\d+)\s*/\s*(\d+)", chunk)
+                if m:
+                    job["found"] = int(m.group(1))
+
         def runner() -> None:
+            cache_path = Path(os.environ.get("OPENFLOW_CACHE_FILE", str(staging_dir / "cache.db")))
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
             cmd = [
                 sys.executable,
                 "-m",
                 "flow_generator",
-                "--rows",
-                str(req.rows),
-                "--cols",
-                str(req.cols),
-                "--colors",
-                req.colors,
-                "--num-levels",
-                str(req.num_levels),
-                "--output",
-                str(out_jsonl),
+                "--rows", str(req.rows),
+                "--cols", str(req.cols),
+                "--colors", req.colors,
+                "--num-levels", str(req.num_levels),
+                "--min-path-len", str(req.min_path_len),
+                "--uniqueness", req.uniqueness,
+                "--wall-mode", req.wall_mode,
+                "--warp-mode", req.warp_mode,
+                "--link-mode", req.link_mode,
+                "--solver", req.solver,
+                "--max-seconds", str(req.max_seconds),
+                "--cache-file", str(cache_path),
+                "--output", str(out_jsonl),
+                "--fill-all" if req.fill_all else "--no-fill-all",
+                "--forbid-self-touch" if req.forbid_self_touch else "--no-forbid-self-touch",
+                "--strict-unique" if req.strict_unique else "--no-strict-unique",
                 "--no-debug",
             ]
+            if req.max_path_len is not None:
+                cmd.extend(["--max-path-len", str(req.max_path_len)])
+            if req.wall_count is not None:
+                cmd.extend(["--wall-count", str(req.wall_count)])
+            if req.warp_count is not None:
+                cmd.extend(["--warp-count", str(req.warp_count)])
+            if req.link_count is not None:
+                cmd.extend(["--link-count", str(req.link_count)])
+            if req.seed is not None:
+                cmd.extend(["--seed", str(req.seed)])
             try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-                tail = (proc.stdout + "\n" + proc.stderr).strip()[-2000:]
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                )
                 with jobs_lock:
-                    job["log"] = tail
-                    job["status"] = "done" if proc.returncode == 0 else "failed"
+                    job["_proc"] = proc
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    append_log(line)
+                rc = proc.wait(timeout=30)
+                if rc == 0 and req.pack_after and out_jsonl.is_file():
+                    pack_cmd = [
+                        sys.executable,
+                        "-m",
+                        "openflow.pack",
+                        str(out_jsonl),
+                        str(out_flp),
+                        "--title",
+                        req.title or req.output_name,
+                        "--sort-by-difficulty",
+                    ]
+                    append_log(f"\nPacking -> {out_flp.name}...\n")
+                    p2 = subprocess.run(pack_cmd, capture_output=True, text=True, timeout=60)
+                    append_log((p2.stdout + p2.stderr).strip() + "\n")
+                    rc = p2.returncode
+                with jobs_lock:
+                    job["_proc"] = None
+                    job["elapsed_s"] = round(time.time() - job["_t0"], 1)
+                    if job["status"] != "cancelled":
+                        job["status"] = "done" if rc == 0 else "failed"
+                        if rc == 0:
+                            job["found"] = job["target"]
             except Exception as exc:
                 with jobs_lock:
-                    job["log"] = str(exc)
-                    job["status"] = "failed"
+                    job["_proc"] = None
+                    job["elapsed_s"] = round(time.time() - job["_t0"], 1)
+                    job["log"] = (job["log"] + f"\n{exc}")[-4000:]
+                    if job["status"] != "cancelled":
+                        job["status"] = "failed"
 
         threading.Thread(target=runner, daemon=True).start()
-        return {"job": job}
+        return {"job": {k: v for k, v in job.items() if not k.startswith("_")}}
 
     admin_html = Path(__file__).with_name("static") / "admin.html"
     if admin_html.is_file():

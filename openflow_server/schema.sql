@@ -74,3 +74,13 @@ CREATE TABLE IF NOT EXISTS player_settings (
     settings_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS site_metrics_daily (
+    day          TEXT PRIMARY KEY,
+    guest_visits INT NOT NULL DEFAULT 0,
+    user_visits  INT NOT NULL DEFAULT 0,
+    guest_solves INT NOT NULL DEFAULT 0,
+    user_solves  INT NOT NULL DEFAULT 0,
+    guest_trials INT NOT NULL DEFAULT 0,
+    user_trials  INT NOT NULL DEFAULT 0
+);

@@ -4060,7 +4060,11 @@
     }
 
     function syncPostProgress(packId, lvlIdx, mv, st, isPerfect) {
-      if (!apiAvailable || !apiUser || !packId || packId === 'custom') return;
+      if (!apiAvailable || !packId || packId === 'custom') return;
+      if (!apiUser) {
+        apiFetch('/api/metrics/event', { method: 'POST', body: JSON.stringify({ event: 'solve' }) }).catch(() => {});
+        return;
+      }
       apiFetch('/api/progress', { method: 'POST', body: JSON.stringify({ pack_id: packId, level_idx: lvlIdx, moves: mv, strokes: st, is_perfect: Boolean(isPerfect) }) }).catch(() => {});
     }
     function syncPostDaily(dateKey) {
@@ -4072,7 +4076,11 @@
       apiFetch('/api/weekly/solve', { method: 'POST', body: JSON.stringify({ week_key: weekKey }) }).catch(() => {});
     }
     function syncPostTrial(packId, score, durationS) {
-      if (!apiAvailable || !apiUser || !packId) return;
+      if (!apiAvailable || !packId) return;
+      if (!apiUser) {
+        apiFetch('/api/metrics/event', { method: 'POST', body: JSON.stringify({ event: 'trial' }) }).catch(() => {});
+        return;
+      }
       apiFetch('/api/timetrial', { method: 'POST', body: JSON.stringify({ pack_id: packId, score, duration_s: durationS }) }).catch(() => {});
     }
 
@@ -4099,6 +4107,12 @@
         const meData = await apiFetch('/api/auth/me').catch(() => ({ player: null }));
         apiUser = meData.player || null;
         updateAuthUI();
+        try {
+          if (!sessionStorage.getItem('openflow:visit_logged')) {
+            sessionStorage.setItem('openflow:visit_logged', '1');
+            apiFetch('/api/metrics/event', { method: 'POST', body: JSON.stringify({ event: 'visit' }) }).catch(() => {});
+          }
+        } catch {}
       } catch {}
     }
 

@@ -34,6 +34,9 @@ dev = [
 packages = ["openflow", "openflow_server"]
 py-modules = ["flow_generator"]
 
+[tool.setuptools.package-data]
+openflow_server = ["schema.sql", "static/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
