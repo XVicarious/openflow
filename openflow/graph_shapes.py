@@ -375,6 +375,38 @@ def build_cubic_amoeba() -> GraphBoard:
     return _build_voxel_surface(voxels, "cubic-amoeba")
 
 
+def _finalize_mesh3d_board(
+    name: str,
+    polys3d: list[list[list[float]]],
+    normals3d: list[list[float]],
+    raw_polys: list[list[Point]],
+    raw_centers: list[Point],
+    face_ids: list[int],
+    raw_edges: set[tuple[int, int]],
+    edge_kinds_map: dict[tuple[int, int], int],
+    default_edge_kind: int = 0,
+    viewbox: tuple[float, float] = (600.0, 600.0),
+) -> GraphBoard:
+    """Shared finalizer for rotatable 3D surface `GraphBoard` builders."""
+    edges = tuple(sorted(raw_edges))
+    n = len(polys3d)
+    adj_lists: list[list[int]] = [[] for _ in range(n)]
+    for u, v in edges:
+        adj_lists[u].append(v)
+        adj_lists[v].append(u)
+    return GraphBoard(
+        name=name,
+        polygons=tuple(tuple(p) for p in raw_polys),
+        centers=tuple(raw_centers),
+        edges=edges,
+        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
+        viewbox=viewbox,
+        face_ids=tuple(face_ids),
+        edge_kinds=tuple(edge_kinds_map.get(e, default_edge_kind) for e in edges),
+        mesh3d={"polys3d": polys3d, "normals3d": normals3d},
+    )
+
+
 def build_cube6_board(size: int = 2) -> GraphBoard:
     """Build a full closed 6-face rotatable 3D cube board of `6 * size**2` cells."""
     # Cube spans [-1, 1]^3 with origin at center.
@@ -435,22 +467,16 @@ def build_cube6_board(size: int = 2) -> GraphBoard:
             raw_edges.add((u, v))
             edge_kinds_map[(u, v)] = 2 if face_ids[u] != face_ids[v] else 0
 
-    edges = tuple(sorted(raw_edges))
-    n = len(polys3d)
-    adj_lists: list[list[int]] = [[] for _ in range(n)]
-    for u, v in edges:
-        adj_lists[u].append(v)
-        adj_lists[v].append(u)
-    return GraphBoard(
-        name=f"cube6-{size}",
-        polygons=tuple(tuple(p) for p in raw_polys),
-        centers=tuple(raw_centers),
-        edges=edges,
-        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
-        viewbox=(600.0, 600.0),
-        face_ids=tuple(face_ids),
-        edge_kinds=tuple(edge_kinds_map.get(e, 0) for e in edges),
-        mesh3d={"polys3d": polys3d, "normals3d": normals3d},
+    return _finalize_mesh3d_board(
+        f"cube6-{size}",
+        polys3d,
+        normals3d,
+        raw_polys,
+        raw_centers,
+        face_ids,
+        raw_edges,
+        edge_kinds_map,
+        default_edge_kind=0,
     )
 
 
@@ -526,22 +552,16 @@ def _build_polyhedron_board(
             raw_edges.add((u, v))
             edge_kinds_map[(u, v)] = 2 if face_ids[u] != face_ids[v] else 0
 
-    edges = tuple(sorted(raw_edges))
-    n = len(polys3d)
-    adj_lists: list[list[int]] = [[] for _ in range(n)]
-    for u, v in edges:
-        adj_lists[u].append(v)
-        adj_lists[v].append(u)
-    return GraphBoard(
-        name=name,
-        polygons=tuple(tuple(p) for p in raw_polys),
-        centers=tuple(raw_centers),
-        edges=edges,
-        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
-        viewbox=(600.0, 600.0),
-        face_ids=tuple(face_ids),
-        edge_kinds=tuple(edge_kinds_map.get(e, 0) for e in edges),
-        mesh3d={"polys3d": polys3d, "normals3d": normals3d},
+    return _finalize_mesh3d_board(
+        name,
+        polys3d,
+        normals3d,
+        raw_polys,
+        raw_centers,
+        face_ids,
+        raw_edges,
+        edge_kinds_map,
+        default_edge_kind=0,
     )
 
 
@@ -689,22 +709,16 @@ def build_torus3d_board(major_segs: int = 8, minor_segs: int = 5, R: float = 1.0
                 edges.add(e)
                 edge_kinds_map[e] = 2
 
-    sorted_edges = tuple(sorted(edges))
-    n = len(polys3d)
-    adj_lists: list[list[int]] = [[] for _ in range(n)]
-    for a, b in sorted_edges:
-        adj_lists[a].append(b)
-        adj_lists[b].append(a)
-    return GraphBoard(
-        name=f"torus3d-{major_segs}x{minor_segs}",
-        polygons=tuple(tuple(p) for p in raw_polys),
-        centers=tuple(raw_centers),
-        edges=sorted_edges,
-        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
-        viewbox=(600.0, 600.0),
-        face_ids=tuple(face_ids),
-        edge_kinds=tuple(edge_kinds_map.get(e, 2) for e in sorted_edges),
-        mesh3d={"polys3d": polys3d, "normals3d": normals3d},
+    return _finalize_mesh3d_board(
+        f"torus3d-{major_segs}x{minor_segs}",
+        polys3d,
+        normals3d,
+        raw_polys,
+        raw_centers,
+        face_ids,
+        edges,
+        edge_kinds_map,
+        default_edge_kind=2,
     )
 
 
@@ -1201,3 +1215,27 @@ def export_graph_pack(
         "forbid_self_touch": forbid_self_touch,
         "levels": out_levels,
     }
+
+
+GRAPH_BOARD_BUILDERS: dict[str, Any] = {
+    "hex-r2": lambda: build_hex_board(2),
+    "hex-r3": lambda: build_hex_board(3),
+    "hex-r4": lambda: build_hex_board(4),
+    "ring-3x8": lambda: build_ring_board(3, 8),
+    "oval-2x12": lambda: build_oval_board(2, 12),
+    "tri-s5": lambda: build_triangle_board(5),
+    "star-6": lambda: build_star_board(6),
+    "rhombic-4x4": lambda: build_diamond_tiling_board(4, 4),
+    "figure8-8": lambda: build_figure8_board(8),
+    "cube-3": lambda: build_cube_board(3),
+    "triple-cube-2": lambda: build_triple_cube(2),
+    "cube-stacks": build_cube_stacks,
+    "cubic-amoeba": build_cubic_amoeba,
+    "cube6-2": lambda: build_cube6_board(2),
+    "cube6-3": lambda: build_cube6_board(3),
+    "cube6-4": lambda: build_cube6_board(4),
+    "tetra-s1": lambda: build_tetrahedron_board(1),
+    "octa-s1": lambda: build_octahedron_board(1),
+    "dodecahedron": build_dodecahedron_board,
+    "torus3d-8x5": lambda: build_torus3d_board(8, 5),
+}

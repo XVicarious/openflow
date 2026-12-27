@@ -1285,6 +1285,26 @@ def test_torus3d_board() -> None:
     assert ok, err
 
 
+def test_graph_board_registry() -> None:
+    from openflow.graph_shapes import GRAPH_BOARD_BUILDERS
+
+    assert len(GRAPH_BOARD_BUILDERS) >= 18
+    for name, builder in GRAPH_BOARD_BUILDERS.items():
+        b = builder()
+        assert b.name == name
+        assert b.num_cells > 0 and len(b.edges) > 0
+        # Every registered board must be a single connected component.
+        seen = {0}
+        stack = [0]
+        while stack:
+            u = stack.pop()
+            for v in b.adj[u]:
+                if v not in seen:
+                    seen.add(v)
+                    stack.append(v)
+        assert len(seen) == b.num_cells, f"{name}: disconnected"
+
+
 
 
 

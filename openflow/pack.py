@@ -85,6 +85,12 @@ TLV_METRICS = 0x87
 TLV_PAR_TIME = 0x88
 TLV_MODE = 0x89
 TLV_NAME = 0x8A
+# Reserved level TLV tags for planned novel modes (not yet encoded/decoded)
+TLV_DIRECTED_EDGES = 0x8B
+TLV_LENGTH_HINTS = 0x8C
+TLV_PRISM_NODES = 0x8D
+TLV_MIRROR_AXIS = 0x8E
+TLV_LAYER_COUNT = 0x8F
 
 V2_MODE_IDS = {
     "standard": 0,
