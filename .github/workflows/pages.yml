@@ -30,7 +30,7 @@ jobs:
           git fetch --depth=1 origin "${{ github.ref }}"
           git checkout FETCH_HEAD
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
 
@@ -43,7 +43,7 @@ jobs:
             python -m openflow.pack --manifest _site/packs
           fi
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 

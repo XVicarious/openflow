@@ -383,6 +383,12 @@ def build_manifest(packs_dir: Path) -> dict:
             key=lambda s: tuple(map(int, s.split("x"))),
         )
         stem = pf.name.removesuffix(".gz").removesuffix(".flp")
+        lvl_dicts = _decode_pack_to_dicts(decoded)
+        avg_score = (
+            round(sum(compute_fun_score(lvl) for lvl in lvl_dicts) / len(lvl_dicts), 2)
+            if lvl_dicts
+            else 0.0
+        )
         entries.append(
             {
                 "id": stem,
@@ -396,6 +402,8 @@ def build_manifest(packs_dir: Path) -> dict:
                 "has_warps": decoded.get("has_warps", False),
                 "has_links": decoded.get("has_links", False),
                 "has_bridges": decoded.get("has_bridges", False),
+                "avg_fun_score": avg_score,
+                "difficulty": difficulty_label(avg_score),
                 "bytes": pf.stat().st_size,
             }
         )
@@ -447,6 +455,42 @@ def _canon_d4_color(grid: list[list[int]], rows: int, cols: int) -> tuple[tuple[
     return best
 
 
+def _decode_pack_to_dicts(pack: dict) -> list[dict]:
+    """Convert a decoded FLPK pack dict into level dicts for audit/scoring."""
+    out: list[dict] = []
+    for rec in pack["levels"]:
+        rows, cols, num_colors, cells = rec[0], rec[1], rec[2], rec[3]
+        puzzle = [[-1] * cols for _ in range(rows)]
+        sol = [[-1] * cols for _ in range(rows)]
+        for idx, b in enumerate(cells):
+            r, c = divmod(idx, cols)
+            color = b & 0x7F
+            if color != EMPTY_BYTE:
+                sol[r][c] = color
+                if b & ENDPOINT_BIT:
+                    puzzle[r][c] = color
+        lvl: dict = {
+            "rows": rows,
+            "cols": cols,
+            "num_colors": num_colors,
+            "fill_all": pack["fill_all"],
+            "forbid_self_touch": pack["forbid_self_touch"],
+            "puzzle": puzzle,
+            "solutions": [sol],
+        }
+        if pack.get("has_walls") and len(rec) > 4 and rec[4]:
+            lvl["walls"] = decode_walls_bitmask(rows, cols, rec[4])
+        if pack.get("has_warps") and len(rec) > 5 and rec[5]:
+            lvl["warps"] = rec[5]
+        if pack.get("has_links") and len(rec) > 6 and rec[6]:
+            lvl["links"] = rec[6]
+        if pack.get("has_bridges") and len(rec) > 7 and rec[7]:
+            lvl["bridges"] = [[idx // cols, idx % cols] for idx, _, _ in rec[7]]
+            lvl["bridge_colors"] = {f"{idx // cols},{idx % cols}": [hc, vc] for idx, hc, vc in rec[7]}
+        out.append(lvl)
+    return out
+
+
 def _load_levels_for_audit(path: Path) -> list[dict]:
     """Load levels from JSON/JSONL(.gz) or binary FLPK .flp(.gz) for auditing."""
     name = path.name.lower()
@@ -456,39 +500,7 @@ def _load_levels_for_audit(path: Path) -> list[dict]:
                 raw = f.read()
         else:
             raw = path.read_bytes()
-        pack = decode_pack(raw)
-        out: list[dict] = []
-        for rec in pack["levels"]:
-            rows, cols, num_colors, cells = rec[0], rec[1], rec[2], rec[3]
-            puzzle = [[-1] * cols for _ in range(rows)]
-            sol = [[-1] * cols for _ in range(rows)]
-            for idx, b in enumerate(cells):
-                r, c = divmod(idx, cols)
-                color = b & 0x7F
-                if color != EMPTY_BYTE:
-                    sol[r][c] = color
-                    if b & ENDPOINT_BIT:
-                        puzzle[r][c] = color
-            lvl: dict = {
-                "rows": rows,
-                "cols": cols,
-                "num_colors": num_colors,
-                "fill_all": pack["fill_all"],
-                "forbid_self_touch": pack["forbid_self_touch"],
-                "puzzle": puzzle,
-                "solutions": [sol],
-            }
-            if pack.get("has_walls") and len(rec) > 4 and rec[4]:
-                lvl["walls"] = decode_walls_bitmask(rows, cols, rec[4])
-            if pack.get("has_warps") and len(rec) > 5 and rec[5]:
-                lvl["warps"] = rec[5]
-            if pack.get("has_links") and len(rec) > 6 and rec[6]:
-                lvl["links"] = rec[6]
-            if pack.get("has_bridges") and len(rec) > 7 and rec[7]:
-                lvl["bridges"] = [[idx // cols, idx % cols] for idx, _, _ in rec[7]]
-                lvl["bridge_colors"] = {f"{idx // cols},{idx % cols}": [hc, vc] for idx, hc, vc in rec[7]}
-            out.append(lvl)
-        return out
+        return _decode_pack_to_dicts(decode_pack(raw))
     return load_levels(path)
 
 
@@ -613,6 +625,17 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
         ),
         "kept": kept,
     }
+
+
+def difficulty_label(score: float) -> str:
+    """Bucket a fun/difficulty score into a player-facing tier."""
+    if score < 35.0:
+        return "Easy"
+    if score < 45.0:
+        return "Medium"
+    if score < 55.0:
+        return "Hard"
+    return "Expert"
 
 
 def compute_fun_score(lvl: dict) -> float:
