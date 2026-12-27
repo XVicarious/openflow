@@ -996,6 +996,125 @@ def test_graph_shapes_engine() -> None:
     assert len(pack_json["levels"]) == 4
 
 
+def test_flpk_v2_roundtrip_mixed_and_tlvs(tmp_path: Path) -> None:
+    from openflow.graph_shapes import build_hex_board, generate_graph_puzzle
+
+    hex_b = build_hex_board(radius=2)
+    rng = random.Random(123)
+    res = generate_graph_puzzle(hex_b, 3, True, rng, min_path_len=3, max_nodes=20000)
+    assert res is not None
+    sol, eps = res
+
+    graph_base = {
+        "shape": hex_b.name,
+        "viewbox": list(hex_b.viewbox),
+        "polygons": [[list(pt) for pt in poly] for poly in hex_b.polygons],
+        "centers": [list(c) for c in hex_b.centers],
+        "edges": [list(e) for e in hex_b.edges],
+        "face_ids": [i % 3 for i in range(hex_b.num_cells)],
+        "edge_kinds": [2 if i == 0 else 0 for i in range(len(hex_b.edges))],
+        "num_colors": len(eps),
+        "endpoints": {str(c): [s, e] for c, (s, e) in eps.items()},
+        "sol": sol,
+        "graph_bridges": [(0, 0, 1, 2, 3, 0, 1)],
+        "edge_walls": [0],
+        "warps": [[0, 1, 1]],
+        "links": [[2, 3]],
+        "metrics": {"total_turns": 4, "solver_nodes": 120, "fun_score": 41.25},
+        "par_moves": 7,
+        "target_time_s": 30,
+        "mode": "standard",
+        "name": "Hex #1",
+        "extra_tlvs": [(0xFE, b"future-ext")],
+    }
+    graph_dup_topo = {
+        **graph_base,
+        "name": "Hex #2",
+        "blocked": [hex_b.num_cells - 1],
+        "fill_all": False,
+        "extra_tlvs": [],
+    }
+    grid_lvl = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": [[0, -1, 1], [-1, -2, -1], [0, -1, 1]],
+        "solutions": [[[0, 0, 1], [0, -2, 1], [0, 1, 1]]],
+        "walls": [[[0, 0], [0, 1]]],
+        "warps": [[[0, 0], [2, 2], 1]],
+        "links": [[[0, 2], [2, 0]]],
+        "bridges": [[1, 0]],
+        "bridge_colors": {"1,0": [0, 1]},
+        "metrics": {"total_turns": 3, "solver_nodes": 45, "fun_score": 33.5},
+    }
+
+    raw = pack_levels.encode_pack_v2(
+        [graph_base, graph_dup_topo, grid_lvl],
+        title="Mixed V2",
+        fill_all=True,
+        forbid_self_touch=True,
+        category="shapes",
+        tags=["hex", "mixed"],
+        author_notes={"seed": 123},
+        palette_hint="classic",
+    )
+    decoded = pack_levels.decode_pack(raw)
+    assert decoded["version"] == 2
+    assert decoded["title"] == "Mixed V2"
+    assert decoded["meta"]["category"] == "shapes"
+    assert decoded["meta"]["tags"] == ["hex", "mixed"]
+    assert decoded["meta"]["author_notes"] == {"seed": 123}
+    assert decoded["meta"]["palette_hint"] == "classic"
+    # Identical topologies are deduplicated to 1 entry.
+    assert len(decoded["topologies"]) == 1
+    topo = decoded["topologies"][0]
+    assert topo["name"] == "hex-r2"
+    assert topo["face_ids"] == graph_base["face_ids"]
+    assert topo["edge_kinds"] == graph_base["edge_kinds"]
+    assert abs(topo["centers"][0][0] - hex_b.centers[0][0]) <= 0.05
+    assert abs(topo["centers"][0][1] - hex_b.centers[0][1]) <= 0.05
+
+    assert len(decoded["levels"]) == 3
+    l0, l1, l2 = decoded["levels"]
+    assert l0["board_kind"] == "topology"
+    assert l0["topology_index"] == 0
+    assert l0["graph_bridges"] == [(0, 0, 1, 2, 3, 0, 1)]
+    assert l0["edge_walls"] == [0]
+    assert l0["warps"] == [[0, 1, 1]]
+    assert l0["links"] == [[2, 3]]
+    assert l0["metrics"]["total_turns"] == 4
+    assert l0["metrics"]["solver_nodes"] == 120
+    assert l0["metrics"]["fun_score"] == 41.25
+    assert l0["par_moves"] == 7
+    assert l0["target_time_s"] == 30
+    assert l0["mode"] == "standard"
+    assert l0["name"] == "Hex #1"
+    assert l0["unknown_tlvs"] == [(0xFE, b"future-ext")]
+
+    assert l1["fill_all"] is False
+    assert l1["cells"][hex_b.num_cells - 1] == pack_levels.VOID_BYTE
+
+    assert l2["board_kind"] == "grid"
+    assert l2["rows"] == 3 and l2["cols"] == 3
+    assert l2["cells"][4] == pack_levels.VOID_BYTE
+    assert l2["walls"] == [[[0, 0], [0, 1]]]
+    assert l2["warps"] == [[[0, 0], [2, 2], 1]]
+    assert l2["links"] == [[[0, 2], [2, 0]]]
+    assert l2["bridges"] == [(3, 0, 1)]
+
+    # Verify build_manifest handles v2 packs cleanly.
+    pfile = tmp_path / "mixed-v2.flp"
+    pfile.write_bytes(raw)
+    manifest = pack_levels.build_manifest(tmp_path)
+    assert len(manifest["packs"]) == 1
+    entry = manifest["packs"][0]
+    assert entry["levels"] == 3
+    assert entry["sizes"] == ["3x3", "hex-r2"]
+    assert entry["has_walls"] and entry["has_warps"] and entry["has_links"] and entry["has_bridges"] and entry["has_shapes"]
+
+
 
 
 

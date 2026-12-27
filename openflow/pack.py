@@ -36,6 +36,7 @@ from openflow.geometry import _transform_coord
 
 MAGIC = b"FLPK"
 VERSION = 1
+VERSION_V2 = 2
 FLAG_FILL_ALL = 1 << 0
 FLAG_FORBID_SELF_TOUCH = 1 << 1
 FLAG_HAS_WALLS = 1 << 2
@@ -43,10 +44,58 @@ FLAG_HAS_WARPS = 1 << 3
 FLAG_HAS_LINKS = 1 << 4
 FLAG_HAS_BRIDGES = 1 << 5
 FLAG_HAS_SHAPES = 1 << 6
+VOID_BYTE = 0x7E
 EMPTY_BYTE = 0x7F
 ENDPOINT_BIT = 0x80
 HEADER_STRUCT = struct.Struct("<4sBBIHI")
 BRIDGE_STRUCT = struct.Struct("<HBB")
+
+# FLPK v2 header, flags, and TLV tags
+V2_HEADER_STRUCT = struct.Struct("<4sBBHHHII")
+V2_PACK_FILL_ALL = 1 << 0
+V2_PACK_FORBID_SELF_TOUCH = 1 << 1
+V2_PACK_HAS_TLVS = 1 << 2
+V2_TOPO_HAS_FACE_IDS = 1 << 0
+V2_TOPO_HAS_EDGE_KINDS = 1 << 1
+V2_TOPO_HAS_TLVS = 1 << 2
+V2_BOARD_GRID = 0
+V2_BOARD_TOPOLOGY = 1
+V2_LVL_FILL_ALL = 1 << 0
+V2_LVL_FORBID_SELF_TOUCH = 1 << 1
+V2_LVL_OVERRIDE_RULES = 1 << 2
+V2_LVL_HAS_TLVS = 1 << 3
+V2_LVL_HAS_SOLUTION = 1 << 4
+TLV_HEADER_STRUCT = struct.Struct("<BBI")
+
+TLV_CATEGORY = 0x01
+TLV_TAGS = 0x02
+TLV_AUTHOR_NOTES = 0x03
+TLV_PALETTE_HINT = 0x04
+
+TLV_GRID_WALLS = 0x80
+TLV_EDGE_WALLS = 0x81
+TLV_WARPS = 0x82
+TLV_LINKS = 0x83
+TLV_GRID_BRIDGES = 0x84
+TLV_GRAPH_BRIDGES = 0x85
+TLV_BLOCKED_MASK = 0x86
+TLV_METRICS = 0x87
+TLV_PAR_TIME = 0x88
+TLV_MODE = 0x89
+TLV_NAME = 0x8A
+
+V2_MODE_IDS = {
+    "standard": 0,
+    "chain": 1,
+    "loop": 2,
+    "single_line": 3,
+    "multi_loop": 4,
+    "amoeba": 5,
+}
+V2_MODE_NAMES = {v: k for k, v in V2_MODE_IDS.items()}
+V2_METRICS_STRUCT = struct.Struct("<HIHB")
+V2_PAR_TIME_STRUCT = struct.Struct("<HH")
+V2_GRAPH_BRIDGE_STRUCT = struct.Struct("<HHHHHBB")
 
 
 def _encode_edge_list(rows: int, cols: int, raw_edges: object) -> bytes:
@@ -307,6 +356,8 @@ def decode_pack(data: bytes) -> dict:
     magic, version, flags, count, title_len, _reserved = HEADER_STRUCT.unpack_from(data, 0)
     if magic != MAGIC:
         raise ValueError(f"Bad magic: {magic!r}")
+    if version == VERSION_V2:
+        return decode_pack_v2(data)
     if version != VERSION:
         raise ValueError(f"Unsupported FLPK version: {version}")
     pos = HEADER_STRUCT.size
@@ -397,6 +448,676 @@ def decode_pack(data: bytes) -> dict:
     }
 
 
+def _pack_tlv(tag: int, payload: bytes, flags: int = 0) -> bytes:
+    return TLV_HEADER_STRUCT.pack(tag, flags, len(payload)) + payload
+
+
+def _unpack_tlvs_bytes(buf: bytes) -> list[tuple[int, int, bytes]]:
+    out: list[tuple[int, int, bytes]] = []
+    pos = 0
+    end = len(buf)
+    while pos < end:
+        if pos + TLV_HEADER_STRUCT.size > end:
+            raise ValueError("Truncated TLV header")
+        tag, flags, length = TLV_HEADER_STRUCT.unpack_from(buf, pos)
+        pos += TLV_HEADER_STRUCT.size
+        if pos + length > end:
+            raise ValueError(f"Truncated TLV payload for tag 0x{tag:02x}")
+        out.append((tag, flags, buf[pos : pos + length]))
+        pos += length
+    return out
+
+
+def _unpack_tlvs_count(data: bytes, pos: int, count: int) -> tuple[list[tuple[int, int, bytes]], int]:
+    out: list[tuple[int, int, bytes]] = []
+    for _ in range(count):
+        if pos + TLV_HEADER_STRUCT.size > len(data):
+            raise ValueError("Truncated TLV header")
+        tag, flags, length = TLV_HEADER_STRUCT.unpack_from(data, pos)
+        pos += TLV_HEADER_STRUCT.size
+        if pos + length > len(data):
+            raise ValueError(f"Truncated TLV payload for tag 0x{tag:02x}")
+        out.append((tag, flags, data[pos : pos + length]))
+        pos += length
+    return out, pos
+
+
+def _quantize_coord(val: float, max_val: float) -> int:
+    if max_val <= 0:
+        return 0
+    scaled = round((val / max_val) * 65535.0)
+    return max(0, min(65535, scaled))
+
+
+def _dequantize_coord(q: int, max_val: float) -> float:
+    return round((q / 65535.0) * max_val, 2)
+
+
+def _encode_topology(topo: dict) -> bytes:
+    name = str(topo.get("name") or topo.get("shape") or "graph").encode("utf-8")
+    if len(name) > 65535:
+        raise ValueError("Topology name exceeds 65535 bytes")
+    vb = topo.get("viewbox") or [600.0, 600.0]
+    vb_w, vb_h = float(vb[0]), float(vb[1])
+    polygons = topo.get("polygons") or []
+    centers = topo.get("centers") or []
+    edges = topo.get("edges") or []
+    n_cells = len(polygons)
+    n_edges = len(edges)
+    if len(centers) != n_cells:
+        raise ValueError(f"Topology '{name.decode()}': centers ({len(centers)}) != polygons ({n_cells})")
+    face_ids = topo.get("face_ids")
+    edge_kinds = topo.get("edge_kinds")
+    topo_tlvs = topo.get("tlvs") or []
+    topo_flags = 0
+    if face_ids is not None:
+        if len(face_ids) != n_cells:
+            raise ValueError("face_ids length must match cell_count")
+        topo_flags |= V2_TOPO_HAS_FACE_IDS
+    if edge_kinds is not None:
+        if len(edge_kinds) != n_edges:
+            raise ValueError("edge_kinds length must match edge_count")
+        topo_flags |= V2_TOPO_HAS_EDGE_KINDS
+    if topo_tlvs:
+        topo_flags |= V2_TOPO_HAS_TLVS
+
+    out = bytearray()
+    out.extend(struct.pack("<H", len(name)))
+    out.extend(name)
+    out.extend(struct.pack("<ffHHB", vb_w, vb_h, n_cells, n_edges, topo_flags))
+    for i in range(n_cells):
+        cx, cy = centers[i]
+        out.extend(struct.pack("<HH", _quantize_coord(float(cx), vb_w), _quantize_coord(float(cy), vb_h)))
+        poly = polygons[i]
+        if len(poly) > 255:
+            raise ValueError("Polygon has more than 255 vertices")
+        out.append(len(poly))
+        for px, py in poly:
+            out.extend(struct.pack("<HH", _quantize_coord(float(px), vb_w), _quantize_coord(float(py), vb_h)))
+    for u, v in edges:
+        out.extend(struct.pack("<HH", int(u), int(v)))
+    if face_ids is not None:
+        out.extend(bytes(int(f) & 0xFF for f in face_ids))
+    if edge_kinds is not None:
+        out.extend(bytes(int(k) & 0xFF for k in edge_kinds))
+    if topo_tlvs:
+        out.extend(struct.pack("<H", len(topo_tlvs)))
+        for tag, payload in topo_tlvs:
+            out.extend(_pack_tlv(tag, payload))
+    return bytes(out)
+
+
+def _decode_topology(data: bytes, pos: int) -> tuple[dict, int]:
+    if pos + 2 > len(data):
+        raise ValueError("Truncated topology name length")
+    (name_len,) = struct.unpack_from("<H", data, pos)
+    pos += 2
+    if pos + name_len + 13 > len(data):
+        raise ValueError("Truncated topology header")
+    name = data[pos : pos + name_len].decode("utf-8")
+    pos += name_len
+    vb_w, vb_h, n_cells, n_edges, topo_flags = struct.unpack_from("<ffHHB", data, pos)
+    pos += 13
+
+    centers: list[list[float]] = []
+    polygons: list[list[list[float]]] = []
+    for _ in range(n_cells):
+        if pos + 5 > len(data):
+            raise ValueError("Truncated topology cell header")
+        qcx, qcy, poly_len = struct.unpack_from("<HHB", data, pos)
+        pos += 5
+        if pos + poly_len * 4 > len(data):
+            raise ValueError("Truncated topology polygon vertices")
+        centers.append([_dequantize_coord(qcx, vb_w), _dequantize_coord(qcy, vb_h)])
+        poly: list[list[float]] = []
+        for _ in range(poly_len):
+            qx, qy = struct.unpack_from("<HH", data, pos)
+            pos += 4
+            poly.append([_dequantize_coord(qx, vb_w), _dequantize_coord(qy, vb_h)])
+        polygons.append(poly)
+
+    if pos + n_edges * 4 > len(data):
+        raise ValueError("Truncated topology edges")
+    edges: list[list[int]] = []
+    for _ in range(n_edges):
+        u, v = struct.unpack_from("<HH", data, pos)
+        pos += 4
+        edges.append([u, v])
+
+    topo: dict = {
+        "name": name,
+        "viewbox": [round(vb_w, 2), round(vb_h, 2)],
+        "centers": centers,
+        "polygons": polygons,
+        "edges": edges,
+    }
+    if topo_flags & V2_TOPO_HAS_FACE_IDS:
+        if pos + n_cells > len(data):
+            raise ValueError("Truncated topology face_ids")
+        topo["face_ids"] = list(data[pos : pos + n_cells])
+        pos += n_cells
+    if topo_flags & V2_TOPO_HAS_EDGE_KINDS:
+        if pos + n_edges > len(data):
+            raise ValueError("Truncated topology edge_kinds")
+        topo["edge_kinds"] = list(data[pos : pos + n_edges])
+        pos += n_edges
+    if topo_flags & V2_TOPO_HAS_TLVS:
+        if pos + 2 > len(data):
+            raise ValueError("Truncated topology TLV count")
+        (tlv_count,) = struct.unpack_from("<H", data, pos)
+        pos += 2
+        tlvs, pos = _unpack_tlvs_count(data, pos, tlv_count)
+        topo["tlvs"] = tlvs
+    return topo, pos
+
+
+def _topology_key(topo: dict) -> str:
+    return json.dumps(
+        {
+            "name": topo.get("name") or topo.get("shape") or "graph",
+            "viewbox": topo.get("viewbox"),
+            "centers": topo.get("centers"),
+            "polygons": topo.get("polygons"),
+            "edges": topo.get("edges"),
+            "face_ids": topo.get("face_ids"),
+            "edge_kinds": topo.get("edge_kinds"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _encode_edge_list_styled(n_cells: int, raw_edges: object, default_style: int = 0) -> bytes:
+    entries: list[tuple[int, int, int]] = []
+    if raw_edges:
+        seen: set[tuple[int, int]] = set()
+        for item in raw_edges:  # type: ignore[union-attr]
+            if len(item) == 3:
+                u, v, style = int(item[0]), int(item[1]), int(item[2])
+            else:
+                u, v = int(item[0]), int(item[1])
+                style = default_style
+            if u == v or not (0 <= u < n_cells and 0 <= v < n_cells):
+                continue
+            pair = (u, v) if u < v else (v, u)
+            if pair not in seen:
+                seen.add(pair)
+                entries.append((pair[0], pair[1], style & 0xFF))
+        entries.sort()
+    out = bytearray(struct.pack("<H", len(entries)))
+    for u, v, style in entries:
+        out.extend(struct.pack("<HHB", u, v, style))
+    return bytes(out)
+
+
+def _encode_grid_or_graph_warps(rows: int, cols: int, raw_warps: object) -> bytes:
+    entries: list[tuple[int, int, int]] = []
+    n_cells = rows * cols
+    if raw_warps:
+        seen: set[tuple[int, int]] = set()
+        for item in raw_warps:  # type: ignore[union-attr]
+            a, b = item[0], item[1]
+            style = int(item[2]) if len(item) > 2 else 0
+            if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+                u = int(a[0]) * cols + int(a[1])
+                v = int(b[0]) * cols + int(b[1])
+            else:
+                u, v = int(a), int(b)
+            if u == v or not (0 <= u < n_cells and 0 <= v < n_cells):
+                continue
+            pair = (u, v) if u < v else (v, u)
+            if pair not in seen:
+                seen.add(pair)
+                entries.append((pair[0], pair[1], style & 0xFF))
+        entries.sort()
+    out = bytearray(struct.pack("<H", len(entries)))
+    for u, v, style in entries:
+        out.extend(struct.pack("<HHB", u, v, style))
+    return bytes(out)
+
+
+def encode_pack_v2(
+    levels: list[dict],
+    title: str,
+    fill_all: bool = True,
+    forbid_self_touch: bool = True,
+    topologies: list[dict] | None = None,
+    category: str | None = None,
+    tags: list[str] | None = None,
+    author_notes: dict | None = None,
+    palette_hint: str | None = None,
+) -> bytes:
+    """Encode grid and/or graph-topology levels into FLPK v2 binary format."""
+    title_bytes = title.encode("utf-8")
+    if len(title_bytes) > 65535:
+        raise ValueError("Pack title exceeds 65535 UTF-8 bytes")
+
+    meta_tlv_buf = bytearray()
+    if category:
+        meta_tlv_buf.extend(_pack_tlv(TLV_CATEGORY, category.encode("utf-8")))
+    if tags:
+        meta_tlv_buf.extend(_pack_tlv(TLV_TAGS, json.dumps(tags, separators=(",", ":")).encode("utf-8")))
+    if author_notes:
+        meta_tlv_buf.extend(_pack_tlv(TLV_AUTHOR_NOTES, json.dumps(author_notes, separators=(",", ":")).encode("utf-8")))
+    if palette_hint:
+        meta_tlv_buf.extend(_pack_tlv(TLV_PALETTE_HINT, palette_hint.encode("utf-8")))
+
+    topo_list: list[dict] = []
+    topo_map: dict[str, int] = {}
+    if topologies:
+        for t in topologies:
+            k = _topology_key(t)
+            if k not in topo_map:
+                topo_map[k] = len(topo_list)
+                topo_list.append(t)
+
+    def register_topo(t: dict) -> int:
+        k = _topology_key(t)
+        idx = topo_map.get(k)
+        if idx is None:
+            idx = len(topo_list)
+            topo_map[k] = idx
+            topo_list.append(t)
+        return idx
+
+    level_chunks: list[bytes] = []
+    for idx, lvl in enumerate(levels):
+        is_graph = "polygons" in lvl or "topology_index" in lvl or lvl.get("board_kind") == "topology"
+        l_fill = bool(lvl.get("fill_all", fill_all))
+        l_no_touch = bool(lvl.get("forbid_self_touch", forbid_self_touch))
+        l_flags = 0
+        if l_fill:
+            l_flags |= V2_LVL_FILL_ALL
+        if l_no_touch:
+            l_flags |= V2_LVL_FORBID_SELF_TOUCH
+        if l_fill != fill_all or l_no_touch != forbid_self_touch:
+            l_flags |= V2_LVL_OVERRIDE_RULES
+
+        tlvs: list[tuple[int, bytes]] = []
+        body = bytearray()
+
+        if is_graph:
+            if "topology_index" in lvl:
+                t_idx = int(lvl["topology_index"])
+                topo = topo_list[t_idx]
+            else:
+                topo = {
+                    "name": lvl.get("shape") or lvl.get("name") or "graph",
+                    "viewbox": lvl.get("viewbox"),
+                    "centers": lvl.get("centers"),
+                    "polygons": lvl.get("polygons"),
+                    "edges": lvl.get("edges"),
+                    "face_ids": lvl.get("face_ids"),
+                    "edge_kinds": lvl.get("edge_kinds"),
+                }
+                t_idx = register_topo(topo)
+            n_cells = len(topo["polygons"])
+            raw_sol = lvl.get("sol")
+            if raw_sol is None:
+                sols = lvl.get("solutions") or []
+                raw_sol = sols[0] if sols else None
+            has_sol = raw_sol is not None
+            if has_sol:
+                l_flags |= V2_LVL_HAS_SOLUTION
+            ep_set: set[int] = set()
+            raw_eps = lvl.get("endpoints") or {}
+            if isinstance(raw_eps, dict):
+                for pair in raw_eps.values():
+                    for p in pair:
+                        ep_set.add(int(p))
+            max_color = max((int(v) for v in (raw_sol or []) if int(v) >= 0), default=-1)
+            num_colors = int(lvl.get("num_colors", len(raw_eps) or (max_color + 1)))
+            if num_colors > 127 or max_color >= 127:
+                raise ValueError(f"Level index {idx}: color count exceeds 7-bit limit (127)")
+            blocked_set = {int(b) for b in (lvl.get("blocked") or [])}
+            body.extend(struct.pack("<H", t_idx))
+            for ci in range(n_cells):
+                if ci in blocked_set:
+                    body.append(VOID_BYTE)
+                    continue
+                if has_sol:
+                    v = int(raw_sol[ci])  # type: ignore[index]
+                    if v == -2:
+                        body.append(VOID_BYTE)
+                    elif v < 0:
+                        body.append(EMPTY_BYTE)
+                    else:
+                        b = v & 0x7F
+                        if ci in ep_set:
+                            b |= ENDPOINT_BIT
+                        body.append(b)
+                else:
+                    body.append(EMPTY_BYTE)
+            if lvl.get("edge_walls"):
+                ew = [int(e) for e in lvl["edge_walls"]]
+                ew_buf = bytearray(struct.pack("<H", len(ew)))
+                for e in ew:
+                    ew_buf.extend(struct.pack("<H", e))
+                tlvs.append((TLV_EDGE_WALLS, bytes(ew_buf)))
+            if lvl.get("warps"):
+                tlvs.append((TLV_WARPS, _encode_edge_list_styled(n_cells, lvl["warps"])))
+            if lvl.get("links"):
+                tlvs.append((TLV_LINKS, _encode_edge_list(1, n_cells, lvl["links"])))
+            if lvl.get("graph_bridges"):
+                gb = lvl["graph_bridges"]
+                gb_buf = bytearray(struct.pack("<H", len(gb)))
+                for entry in gb:
+                    gb_buf.extend(V2_GRAPH_BRIDGE_STRUCT.pack(*entry))
+                tlvs.append((TLV_GRAPH_BRIDGES, bytes(gb_buf)))
+        else:
+            rows = int(lvl["rows"])
+            cols = int(lvl["cols"])
+            if not (1 <= rows <= 255 and 1 <= cols <= 255):
+                raise ValueError(f"Level index {idx}: rows/cols out of byte range ({rows}x{cols})")
+            sols = lvl.get("solutions") or []
+            has_sol = bool(sols)
+            if has_sol:
+                l_flags |= V2_LVL_HAS_SOLUTION
+            sol = sols[0] if has_sol else lvl.get("puzzle")
+            if sol is None:
+                raise ValueError(f"Level index {idx} is missing both solutions[0] and puzzle")
+            num_colors = int(lvl.get("num_colors", 0))
+            max_color = max((v for row in sol for v in row if v >= 0), default=-1)
+            if num_colors <= 0:
+                num_colors = max_color + 1
+            if max_color >= 127 or num_colors > 127:
+                raise ValueError(f"Level index {idx}: color count exceeds 7-bit limit (127)")
+            eps = _extract_endpoints(lvl, rows, cols)
+            blocked_rc: set[tuple[int, int]] = set()
+            for item in lvl.get("blocked") or []:
+                if isinstance(item, (list, tuple)) and len(item) == 2:
+                    blocked_rc.add((int(item[0]), int(item[1])))
+                else:
+                    blocked_rc.add(divmod(int(item), cols))
+            body.extend((rows, cols))
+            for r in range(rows):
+                row = sol[r]
+                for c in range(cols):
+                    if (r, c) in blocked_rc:
+                        body.append(VOID_BYTE)
+                        continue
+                    v = int(row[c])
+                    if v == -2:
+                        body.append(VOID_BYTE)
+                    elif v < 0:
+                        body.append(EMPTY_BYTE)
+                    else:
+                        b = v & 0x7F
+                        if (r, c) in eps:
+                            b |= ENDPOINT_BIT
+                        body.append(b)
+            if lvl.get("walls"):
+                tlvs.append((TLV_GRID_WALLS, _encode_walls_bitmask(rows, cols, lvl["walls"])))
+            if lvl.get("warps"):
+                tlvs.append((TLV_WARPS, _encode_grid_or_graph_warps(rows, cols, lvl["warps"])))
+            if lvl.get("links"):
+                tlvs.append((TLV_LINKS, _encode_edge_list(rows, cols, lvl["links"])))
+            if lvl.get("bridges"):
+                raw_b = lvl["bridges"]
+                b_colors = lvl.get("bridge_colors") or {}
+                b_buf = bytearray(struct.pack("<H", len(raw_b)))
+                for item in raw_b:
+                    if isinstance(item, (list, tuple)) and len(item) == 2:
+                        br, bc = int(item[0]), int(item[1])
+                    else:
+                        br, bc = divmod(int(item), cols)
+                    pair = b_colors.get(f"{br},{bc}") or [sol[br][bc], sol[br][bc]]
+                    b_buf.extend(BRIDGE_STRUCT.pack(br * cols + bc, int(pair[0]) & 0x7F, int(pair[1]) & 0x7F))
+                tlvs.append((TLV_GRID_BRIDGES, bytes(b_buf)))
+
+        if lvl.get("metrics") and isinstance(lvl["metrics"], dict):
+            m = lvl["metrics"]
+            turns = min(65535, int(m.get("total_turns", 0)))
+            nodes = int(m.get("solver_nodes", 0))
+            fscore = float(m.get("fun_score", 0.0))
+            tier = {"Easy": 0, "Medium": 1, "Hard": 2, "Expert": 3}.get(difficulty_label(fscore), 0)
+            tlvs.append((TLV_METRICS, V2_METRICS_STRUCT.pack(turns, nodes, min(65535, round(fscore * 100)), tier)))
+        if lvl.get("par_moves") is not None or lvl.get("target_time_s") is not None:
+            tlvs.append((TLV_PAR_TIME, V2_PAR_TIME_STRUCT.pack(int(lvl.get("par_moves", 0)), int(lvl.get("target_time_s", 0)))))
+        if lvl.get("mode") in V2_MODE_IDS:
+            tlvs.append((TLV_MODE, bytes((V2_MODE_IDS[lvl["mode"]],))))
+        if lvl.get("name"):
+            tlvs.append((TLV_NAME, str(lvl["name"]).encode("utf-8")))
+        for extra_tag, extra_payload in lvl.get("extra_tlvs") or []:
+            tlvs.append((int(extra_tag) & 0xFF, bytes(extra_payload)))
+
+        if tlvs:
+            l_flags |= V2_LVL_HAS_TLVS
+
+        rec = bytearray((V2_BOARD_TOPOLOGY if is_graph else V2_BOARD_GRID, l_flags, num_colors))
+        rec.extend(body)
+        if tlvs:
+            rec.extend(struct.pack("<H", len(tlvs)))
+            for tag, payload in tlvs:
+                rec.extend(_pack_tlv(tag, payload))
+        level_chunks.append(bytes(rec))
+
+    pack_flags = 0
+    if fill_all:
+        pack_flags |= V2_PACK_FILL_ALL
+    if forbid_self_touch:
+        pack_flags |= V2_PACK_FORBID_SELF_TOUCH
+    if meta_tlv_buf:
+        pack_flags |= V2_PACK_HAS_TLVS
+
+    out = bytearray()
+    out.extend(
+        V2_HEADER_STRUCT.pack(
+            MAGIC,
+            VERSION_V2,
+            pack_flags,
+            len(level_chunks),
+            len(topo_list),
+            len(title_bytes),
+            len(meta_tlv_buf),
+            0,
+        )
+    )
+    out.extend(title_bytes)
+    out.extend(meta_tlv_buf)
+    for t in topo_list:
+        out.extend(_encode_topology(t))
+    for chunk in level_chunks:
+        out.extend(chunk)
+    return bytes(out)
+
+
+def decode_pack_v2(data: bytes) -> dict:
+    """Decode an FLPK v2 binary pack (preserving unknown TLV tags safely)."""
+    if len(data) < V2_HEADER_STRUCT.size:
+        raise ValueError("Data too short for FLPK v2 header")
+    magic, version, pack_flags, level_count, topo_count, title_len, meta_tlv_len, _reserved = (
+        V2_HEADER_STRUCT.unpack_from(data, 0)
+    )
+    if magic != MAGIC:
+        raise ValueError(f"Bad magic: {magic!r}")
+    if version != VERSION_V2:
+        raise ValueError(f"Unsupported FLPK v2 version: {version}")
+    pos = V2_HEADER_STRUCT.size
+    if pos + title_len + meta_tlv_len > len(data):
+        raise ValueError("Truncated FLPK v2 title or metadata")
+    title = data[pos : pos + title_len].decode("utf-8")
+    pos += title_len
+    meta_tlvs = _unpack_tlvs_bytes(data[pos : pos + meta_tlv_len]) if meta_tlv_len else []
+    pos += meta_tlv_len
+
+    default_fill_all = bool(pack_flags & V2_PACK_FILL_ALL)
+    default_no_touch = bool(pack_flags & V2_PACK_FORBID_SELF_TOUCH)
+    pack_meta: dict = {}
+    for tag, _tflags, payload in meta_tlvs:
+        if tag == TLV_CATEGORY:
+            pack_meta["category"] = payload.decode("utf-8")
+        elif tag == TLV_TAGS:
+            pack_meta["tags"] = json.loads(payload.decode("utf-8"))
+        elif tag == TLV_AUTHOR_NOTES:
+            pack_meta["author_notes"] = json.loads(payload.decode("utf-8"))
+        elif tag == TLV_PALETTE_HINT:
+            pack_meta["palette_hint"] = payload.decode("utf-8")
+
+    topologies: list[dict] = []
+    for _ in range(topo_count):
+        topo, pos = _decode_topology(data, pos)
+        topologies.append(topo)
+
+    levels: list[dict] = []
+    has_walls = False
+    has_warps = False
+    has_links = False
+    has_bridges = False
+    has_shapes = topo_count > 0
+
+    for _ in range(level_count):
+        if pos + 3 > len(data):
+            raise ValueError("Truncated FLPK v2 level header")
+        board_kind, l_flags, num_colors = data[pos], data[pos + 1], data[pos + 2]
+        pos += 3
+        override = bool(l_flags & V2_LVL_OVERRIDE_RULES)
+        fill_all = bool(l_flags & V2_LVL_FILL_ALL) if override else default_fill_all
+        no_touch = bool(l_flags & V2_LVL_FORBID_SELF_TOUCH) if override else default_no_touch
+        has_sol = bool(l_flags & V2_LVL_HAS_SOLUTION)
+
+        if board_kind == V2_BOARD_TOPOLOGY:
+            if pos + 2 > len(data):
+                raise ValueError("Truncated FLPK v2 topology_index")
+            (t_idx,) = struct.unpack_from("<H", data, pos)
+            pos += 2
+            if t_idx >= len(topologies):
+                raise ValueError(f"Invalid topology_index: {t_idx}")
+            n_cells = len(topologies[t_idx]["polygons"])
+            if pos + n_cells > len(data):
+                raise ValueError("Truncated FLPK v2 topology cell data")
+            cells = data[pos : pos + n_cells]
+            pos += n_cells
+            if any(b == VOID_BYTE for b in cells):
+                has_shapes = True
+            lvl: dict = {
+                "board_kind": "topology",
+                "topology_index": t_idx,
+                "num_colors": num_colors,
+                "fill_all": fill_all,
+                "forbid_self_touch": no_touch,
+                "has_solution": has_sol,
+                "cells": cells,
+            }
+            rows = cols = 0
+        elif board_kind == V2_BOARD_GRID:
+            if pos + 2 > len(data):
+                raise ValueError("Truncated FLPK v2 grid dims")
+            rows, cols = data[pos], data[pos + 1]
+            pos += 2
+            n_cells = rows * cols
+            if pos + n_cells > len(data):
+                raise ValueError("Truncated FLPK v2 grid cell data")
+            cells = data[pos : pos + n_cells]
+            pos += n_cells
+            if any(b == VOID_BYTE for b in cells):
+                has_shapes = True
+            lvl = {
+                "board_kind": "grid",
+                "rows": rows,
+                "cols": cols,
+                "num_colors": num_colors,
+                "fill_all": fill_all,
+                "forbid_self_touch": no_touch,
+                "has_solution": has_sol,
+                "cells": cells,
+            }
+        else:
+            raise ValueError(f"Unknown FLPK v2 board_kind: {board_kind}")
+
+        if l_flags & V2_LVL_HAS_TLVS:
+            if pos + 2 > len(data):
+                raise ValueError("Truncated FLPK v2 level TLV count")
+            (tlv_count,) = struct.unpack_from("<H", data, pos)
+            pos += 2
+            tlvs, pos = _unpack_tlvs_count(data, pos, tlv_count)
+            unknown_tlvs: list[tuple[int, bytes]] = []
+            for tag, _tflags, payload in tlvs:
+                if tag == TLV_GRID_WALLS and board_kind == V2_BOARD_GRID:
+                    lvl["walls"] = decode_walls_bitmask(rows, cols, payload)
+                    has_walls = True
+                elif tag == TLV_EDGE_WALLS:
+                    (cnt,) = struct.unpack_from("<H", payload, 0)
+                    lvl["edge_walls"] = [struct.unpack_from("<H", payload, 2 + i * 2)[0] for i in range(cnt)]
+                    has_walls = True
+                elif tag == TLV_WARPS:
+                    (cnt,) = struct.unpack_from("<H", payload, 0)
+                    warps = []
+                    for i in range(cnt):
+                        u, v, style = struct.unpack_from("<HHB", payload, 2 + i * 5)
+                        if board_kind == V2_BOARD_GRID:
+                            r1, c1 = divmod(u, cols)
+                            r2, c2 = divmod(v, cols)
+                            warps.append([[r1, c1], [r2, c2], style] if style else [[r1, c1], [r2, c2]])
+                        else:
+                            warps.append([u, v, style])
+                    lvl["warps"] = warps
+                    has_warps = True
+                elif tag == TLV_LINKS:
+                    if board_kind == V2_BOARD_GRID:
+                        links, _ = decode_edge_list(rows, cols, payload, 0)
+                    else:
+                        (cnt,) = struct.unpack_from("<H", payload, 0)
+                        links = [list(struct.unpack_from("<HH", payload, 2 + i * 4)) for i in range(cnt)]
+                    lvl["links"] = links
+                    has_links = True
+                elif tag == TLV_GRID_BRIDGES and board_kind == V2_BOARD_GRID:
+                    (cnt,) = struct.unpack_from("<H", payload, 0)
+                    bridges = []
+                    for i in range(cnt):
+                        ci, hc, vc = BRIDGE_STRUCT.unpack_from(payload, 2 + i * BRIDGE_STRUCT.size)
+                        bridges.append((ci, hc, vc))
+                    lvl["bridges"] = bridges
+                    has_bridges = True
+                elif tag == TLV_GRAPH_BRIDGES:
+                    (cnt,) = struct.unpack_from("<H", payload, 0)
+                    gb = []
+                    for i in range(cnt):
+                        gb.append(V2_GRAPH_BRIDGE_STRUCT.unpack_from(payload, 2 + i * V2_GRAPH_BRIDGE_STRUCT.size))
+                    lvl["graph_bridges"] = gb
+                    has_bridges = True
+                elif tag == TLV_METRICS and len(payload) == V2_METRICS_STRUCT.size:
+                    turns, nodes, fscore_x100, tier = V2_METRICS_STRUCT.unpack(payload)
+                    lvl["metrics"] = {
+                        "total_turns": turns,
+                        "solver_nodes": nodes,
+                        "fun_score": round(fscore_x100 / 100.0, 2),
+                        "difficulty_tier": tier,
+                    }
+                elif tag == TLV_PAR_TIME and len(payload) == V2_PAR_TIME_STRUCT.size:
+                    par_moves, target_time_s = V2_PAR_TIME_STRUCT.unpack(payload)
+                    lvl["par_moves"] = par_moves
+                    lvl["target_time_s"] = target_time_s
+                elif tag == TLV_MODE and payload:
+                    lvl["mode"] = V2_MODE_NAMES.get(payload[0], payload[0])
+                elif tag == TLV_NAME:
+                    lvl["name"] = payload.decode("utf-8")
+                else:
+                    unknown_tlvs.append((tag, payload))
+            if unknown_tlvs:
+                lvl["unknown_tlvs"] = unknown_tlvs
+
+        levels.append(lvl)
+
+    if pos != len(data):
+        raise ValueError(f"Trailing bytes in FLPK v2: {len(data) - pos}")
+
+    return {
+        "version": VERSION_V2,
+        "fill_all": default_fill_all,
+        "forbid_self_touch": default_no_touch,
+        "has_walls": has_walls,
+        "has_warps": has_warps,
+        "has_links": has_links,
+        "has_bridges": has_bridges,
+        "has_shapes": has_shapes,
+        "title": title,
+        "meta": pack_meta,
+        "topologies": topologies,
+        "levels": levels,
+    }
+
+
 def build_manifest(packs_dir: Path) -> dict:
     """Scan a directory for .flp/.flp.gz files and build a GitHub Pages manifest."""
     entries = []
@@ -411,17 +1132,32 @@ def build_manifest(packs_dir: Path) -> dict:
         else:
             raw = pf.read_bytes()
         decoded = decode_pack(raw)
-        sizes = sorted(
-            {f"{rec[0]}x{rec[1]}" for rec in decoded["levels"]},
-            key=lambda s: tuple(map(int, s.split("x"))),
-        )
+        if decoded["version"] == VERSION_V2:
+            size_set: set[str] = set()
+            for lvl in decoded["levels"]:
+                if lvl["board_kind"] == "grid":
+                    size_set.add(f"{lvl['rows']}x{lvl['cols']}")
+                else:
+                    size_set.add(decoded["topologies"][lvl["topology_index"]]["name"])
+            sizes = sorted(size_set)
+            scores = [
+                lvl["metrics"]["fun_score"]
+                for lvl in decoded["levels"]
+                if isinstance(lvl.get("metrics"), dict) and "fun_score" in lvl["metrics"]
+            ]
+            avg_score = round(sum(scores) / len(scores), 2) if scores else 0.0
+        else:
+            sizes = sorted(
+                {f"{rec[0]}x{rec[1]}" for rec in decoded["levels"]},
+                key=lambda s: tuple(map(int, s.split("x"))),
+            )
+            lvl_dicts = _decode_pack_to_dicts(decoded)
+            avg_score = (
+                round(sum(compute_fun_score(lvl) for lvl in lvl_dicts) / len(lvl_dicts), 2)
+                if lvl_dicts
+                else 0.0
+            )
         stem = pf.name.removesuffix(".gz").removesuffix(".flp")
-        lvl_dicts = _decode_pack_to_dicts(decoded)
-        avg_score = (
-            round(sum(compute_fun_score(lvl) for lvl in lvl_dicts) / len(lvl_dicts), 2)
-            if lvl_dicts
-            else 0.0
-        )
         entries.append(
             {
                 "id": stem,
@@ -721,6 +1457,7 @@ def main() -> None:
     parser.add_argument("--size", default=None, help="Optional size filter like 5x5 for --audit")
     parser.add_argument("--write-canon-jsonl", default=None, help="Optional path to write D4+color-deduped JSONL when using --audit")
     parser.add_argument("--sort-by-difficulty", action="store_true", help="Sort packed levels easiest -> hardest by fun/difficulty score")
+    parser.add_argument("--v2", action="store_true", help="Write FLPK v2 format (auto-enabled for graph/topology packs)")
     args = parser.parse_args()
 
     in_path = Path(args.input)
@@ -779,13 +1516,21 @@ def main() -> None:
         else:
             raw = in_path.read_bytes()
         pack = decode_pack(raw)
-        dims = {}
+        dims: dict[str, int] = {}
         for rec in pack["levels"]:
-            r, c = rec[0], rec[1]
-            key = f"{r}x{c}"
+            if pack["version"] == VERSION_V2:
+                key = (
+                    f"{rec['rows']}x{rec['cols']}"
+                    if rec["board_kind"] == "grid"
+                    else pack["topologies"][rec["topology_index"]]["name"]
+                )
+            else:
+                r, c = rec[0], rec[1]
+                key = f"{r}x{c}"
             dims[key] = dims.get(key, 0) + 1
         print(f"Title: {pack['title']}")
-        print(f"Version: {pack['version']} | fill_all={pack['fill_all']} | forbid_self_touch={pack['forbid_self_touch']} | has_walls={pack.get('has_walls', False)} | has_warps={pack.get('has_warps', False)} | has_links={pack.get('has_links', False)} | has_bridges={pack.get('has_bridges', False)}")
+        extra_topo = f" | topologies={len(pack.get('topologies', []))}" if pack["version"] == VERSION_V2 else ""
+        print(f"Version: {pack['version']} | fill_all={pack['fill_all']} | forbid_self_touch={pack['forbid_self_touch']} | has_walls={pack.get('has_walls', False)} | has_warps={pack.get('has_warps', False)} | has_links={pack.get('has_links', False)} | has_bridges={pack.get('has_bridges', False)}{extra_topo}")
         print(f"Levels: {len(pack['levels'])} | Sizes: {dims} | Raw bytes: {len(raw):,}")
         return
 
@@ -801,7 +1546,11 @@ def main() -> None:
     forbid_self_touch = bool(first.get("forbid_self_touch", True))
     title = args.title or in_path.name.split(".")[0]
 
-    raw = encode_pack(levels, title=title, fill_all=fill_all, forbid_self_touch=forbid_self_touch)
+    use_v2 = args.v2 or any("polygons" in lvl or "topology_index" in lvl for lvl in levels)
+    if use_v2:
+        raw = encode_pack_v2(levels, title=title, fill_all=fill_all, forbid_self_touch=forbid_self_touch)
+    else:
+        raw = encode_pack(levels, title=title, fill_all=fill_all, forbid_self_touch=forbid_self_touch)
     # Round-trip sanity check
     _ = decode_pack(raw)
 
