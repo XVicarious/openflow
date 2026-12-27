@@ -556,6 +556,27 @@
       "bytes": 248662
     },
     {
+      "id": "rainbow-progression",
+      "title": "Rainbow Progression (5x5-9x9)",
+      "file": "rainbow-progression.flp.gz",
+      "levels": 6,
+      "sizes": [
+        "5x5",
+        "6x6",
+        "7x7"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 30.61,
+      "difficulty": "Easy",
+      "bytes": 341
+    },
+    {
       "id": "shapes-amoeba-7x7",
       "title": "Inkblot Amoeba (7x7)",
       "file": "shapes-amoeba-7x7.flp.gz",
