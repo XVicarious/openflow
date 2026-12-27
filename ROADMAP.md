@@ -3,17 +3,20 @@
 Tracking completed work, near-term features, and future ideas.
 
 ## Completed
-- Pure-stdlib `openflow/` package (`geometry`, `solvers`, `generators`, `cache`, `pack`) with `flow-gen` and `flow-pack` CLIs.
+- Pure-stdlib `openflow/` package (`geometry`, `solvers`, `generators`, `cache`, `pack`, `graph_shapes`) with `flow-gen` and `flow-pack` CLIs.
 - Optional `python-sat` CEGAR solver backend (`--solver sat` / `auto`).
 - Game modes implemented end-to-end (generator, solvers, verifier, cache/D4 dedupe, FLPK binary format, player):
   - Standard (up to `16×16`)
   - Courtyard walls (`FLAG_HAS_WALLS`)
-  - Warps: horizontal, vertical, torus, edges (`FLAG_HAS_WARPS`)
-  - Links: pairs, chain, constructive closed loop (`FLAG_HAS_LINKS`)
-- 31 pre-generated packs in `packs/` (150 unique SAT-verified levels each) indexed in `packs/manifest.json`.
-- Playable web UI (`flow_player.html`) with GitHub Pages deployment, desktop docked sidebars / mobile modals, pack & level filters, solved checkmarks, perfect (`★`) and min-line link badges, keyboard shortcuts, and Web Audio plop sound effects.
+  - Warps: horizontal, vertical, torus (even & odd grids), edges, Möbius, Klein bottle (`FLAG_HAS_WARPS`)
+  - Links: pairs, chain, constructive closed loop, single-line, multi-loop (`FLAG_HAS_LINKS`)
+  - Bridges (`FLAG_HAS_BRIDGES`)
+  - Masked grid Shapes: donut, cross, diamond, corners, lshape (`FLAG_HAS_SHAPES`)
+- Prototype polygon/graph Shapes engine (`openflow/graph_shapes.py`, `openflow-graph-v1` JSON) with **Hex**, **Concentric Ring**, **Triangle**, and **Figure-8** boards + native player rendering and hit-testing.
+- Pre-generated packs in `packs/` including 7 sample packs for Möbius, Klein, and masked Shapes, plus `graph-shapes-sample.json`, indexed in `packs/manifest.json`.
+- Playable web UI (`flow_player.html`) with inlined static Tailwind CSS, layered SVG rendering, incremental level grid updates, cached pack progress, lazy `dupSet`, `?pack=&level=` deep links, viewer/curator mode, settings/palettes/haptics/plops, and GitHub Pages deployment.
 - `flow-pack --audit` supporting `.json` / `.jsonl` / `.flp` / `.gz` with duplicate breakdown, feature counts, color histogram, and solution/difficulty metrics.
-- Automated `pytest` suite (22 tests, including inline JS `node --check`) and `ruff` linting.
+- Automated `pytest` suite (31 tests, including inline JS `node --check`) and `ruff` linting.
 
 ## Near-Term
 - [x] **Bridges pack (`FLAG_HAS_BRIDGES`)**
@@ -43,12 +46,27 @@ Tracking completed work, near-term features, and future ideas.
   - Remaining: upgrade actions in `.github/workflows/pages.yml` as Node 24 becomes default.
 
 ## Future / Big Ideas
-- [ ] **Hexes mode (hexagonal grid)**
-  - 6-neighbor axial/cube coordinate system replacing 4-neighbor `(r, c)`.
-  - New D6 symmetry group (12 transforms) for canonical deduplication.
-  - New grid renderer, hit-testing (`cellFromEvent`), and pipe drawing in `flow_player.html`.
-  - New FLPK flag or format version (`FLPK v2`) for hex geometry.
-- [ ] **Odd-grid torus initializer**
-  - Support `warps-torus-15x15` cleanly in `rem0_scramble` (currently `_init_torus_staircases` handles even `n × n`).
-- [ ] **Daily puzzle / shareable seed URLs**
-  - Seeded client-side or pre-generated daily pack with shareable `?pack=...&level=...` links.
+- [ ] **3D Cubes & Multi-Face Boards (`GraphBoard` extensions)**
+  - Isometric 3-face **Cube** (and **Cube Mania**) boards where flows wrap across the 3 visible edges.
+  - **Triple Cube**, **Cube Stacks**, and **Cubic Amoeba** (irregular cut-out cube silhouettes).
+  - Full 6-face rotatable/net Cube, Pyramid, and Octahedron topologies.
+- [ ] **More *Flow Free: Shapes* Layouts (`GraphBoard` + Bridges)**
+  - **Oval** & **Infinity** tracks (extended polar/spline loops).
+  - **Celtic** & **Knot** boards (crossing loops using graph-level bridge edges).
+  - **Polygon** & **Star** tilings (mixed degree cells, Cairo/rhombic grids).
+  - **Party** & **Animal** themed silhouettes (custom mask/SVG import).
+- [ ] **Classic *Flow Free* Wiki Pack Varieties**
+  - **Inkblot** / **Amoeba** (organic random connected shape masks via flood-grown cutouts).
+  - **Rainbow** (color-progression/ordered difficulty packs).
+  - **Interval** & **Tower** (rectangular and tall narrow strips with structured wall/corridor layouts).
+  - **Extreme** & **Mega Mania** (high-node/high-branching `14×14–16×16` packs).
+  - **Kids Pack** (friendly `4×4`–`5×5` low-color packs).
+- [ ] **Game Modes & Player Features**
+  - **Time Trial mode** (solve as many puzzles as possible before the clock runs out).
+  - **Daily / Weekly puzzles** (deterministic date-seeded challenges + streak tracking).
+  - **Smart single-step Hints** (highlight one forced segment instead of full `Peek`).
+  - **Achievements & completion stats** (stars, min-line badges, time-trial bests).
+- [ ] **Format & Community Tooling**
+  - **`FLPK v2`** binary format for compact `GraphBoard` packs (hex, rings, triangles, cubes).
+  - **In-browser custom shape & level editor** with URL-encoded puzzle sharing.
+  - **Full Hexes mode**: D6 symmetry deduplication + large `radius=3..5` packs.
