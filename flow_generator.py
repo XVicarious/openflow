@@ -327,6 +327,7 @@ def _parse_generation_config(cfg: dict) -> dict:
         "max_solver_nodes": max_solver_nodes,
         "flood_prune": bool(cfg.get("flood_prune", True)),
         "solver_backend": solver_backend,
+        "strict_unique": bool(cfg.get("strict_unique", True)),
         "max_cache_streak": int(cfg.get("max_cache_streak", 200)),
         "max_seed_rotations": int(cfg.get("max_seed_rotations", 0)),
         "base_seed": cfg.get("seed"),
@@ -357,7 +358,11 @@ def _parse_generation_config(cfg: dict) -> dict:
     }
 
 
-def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[dict]:
+def generate_levels(
+    cfg: dict,
+    existing_keys: set[str] | None = None,
+    ignore_cache_accepted: bool = False,
+) -> list[dict]:
     pc = _parse_generation_config(cfg)
     rows = pc["rows"]
     cols = pc["cols"]
@@ -378,6 +383,7 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
     max_solver_nodes = pc["max_solver_nodes"]
     flood_prune = pc["flood_prune"]
     solver_backend = pc["solver_backend"]
+    strict_unique = pc["strict_unique"]
     max_cache_streak = pc["max_cache_streak"]
     max_seed_rotations = pc["max_seed_rotations"]
     base_seed = pc["base_seed"]
@@ -402,7 +408,9 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
         db_cache = SQLiteCache(cache_file)
         run_count = db_cache.get_and_bump_run_count(rkey)
         existing_entries = db_cache.count_entries(rkey)
-        cached_skip_sigs = db_cache.load_skippable_sigs(rkey, uniqueness, max_solver_nodes)
+        cached_skip_sigs = db_cache.load_skippable_sigs(
+            rkey, uniqueness, max_solver_nodes, ignore_accepted=ignore_cache_accepted
+        )
         logger.debug(
             "Preloaded %d/%d skippable sig(s) into memory for %s",
             len(cached_skip_sigs),
@@ -751,7 +759,12 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
                         else:
                             entry = db_cache.get_entry(rkey, sig)
                             if entry is not None:
-                                skip, reason = should_skip_cached(entry, uniqueness, max_solver_nodes)
+                                skip, reason = should_skip_cached(
+                                    entry,
+                                    uniqueness,
+                                    max_solver_nodes,
+                                    ignore_accepted=ignore_cache_accepted,
+                                )
                                 if skip:
                                     cached_skip_sigs.add(sig)
                                 else:
@@ -821,6 +834,7 @@ def generate_levels(cfg: dict, existing_keys: set[str] | None = None) -> list[di
                         res.get("walls") or [],
                         res.get("warps") or [],
                         res.get("links") or [],
+                        strict_unique,
                     )
                     sfut._roll_colors = roll_colors  # type: ignore[attr-defined]
                     sfut._attempt = attempt  # type: ignore[attr-defined]
@@ -930,6 +944,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--reseed-cache",
         action="store_true",
         help="Re-hash matching existing levels into SQLite emitted_keys even if already populated.",
+    )
+    parser.add_argument(
+        "--ignore-cache-accepted",
+        action="store_true",
+        help="Ignore cached accepted/emitted entries so they can be regenerated while still skipping known rejects.",
+    )
+    parser.add_argument(
+        "--fill-to",
+        type=int,
+        metavar="N",
+        default=None,
+        help="Generate only enough matching levels to bring the output file up to N total.",
+    )
+    parser.add_argument(
+        "--strict-unique",
+        action=argparse.BooleanOptionalAction,
+        default=_UNSET,
+        help="Reject puzzles that have extra rule-breaking (self-touching) solutions. Default: enabled.",
     )
 
     board_group = parser.add_argument_group("Board & Rules")
@@ -1361,8 +1393,48 @@ def main() -> None:
                 logger.warning("Could not read existing %s (%s); backing up.", out_p.resolve(), exc)
                 out_p.replace(out_p.with_name(f"{out_p.name}.bak"))
 
+    if args.fill_to is not None:
+        if args.fill_to < 0:
+            logger.error("--fill-to must be >= 0")
+            sys.exit(2)
+        rows = int(cfg["rows"])
+        cols = int(cfg["cols"])
+        fill_all = bool(cfg.get("fill_all", True))
+        nst = bool(cfg.get("forbid_self_touch", True))
+        min_pl = int(cfg.get("min_path_len", 3))
+        cmin, cmax = parse_color_range(cfg.get("num_colors", "auto"), rows, cols, fill_all, min_pl)
+        match_count = 0
+        for item in existing:
+            if not (isinstance(item, dict) and "puzzle" in item):
+                continue
+            if (
+                int(item.get("rows", -1)),
+                int(item.get("cols", -1)),
+                bool(item.get("fill_all", True)),
+                bool(item.get("forbid_self_touch", True)),
+            ) != (rows, cols, fill_all, nst):
+                continue
+            raw_nc = item.get("num_colors")
+            it_nc = int(raw_nc) if raw_nc is not None else len(
+                {v for row in item["puzzle"] for v in row if v >= 0}
+            )
+            if cmin <= it_nc <= cmax:
+                match_count += 1
+        needed = max(0, args.fill_to - match_count)
+        logger.info(
+            "fill-to=%d: found %d matching existing level(s), generating %d more.",
+            args.fill_to,
+            match_count,
+            needed,
+        )
+        cfg["num_levels"] = needed
+
     try:
-        levels = generate_levels(cfg, existing_keys=existing_keys)
+        levels = generate_levels(
+            cfg,
+            existing_keys=existing_keys,
+            ignore_cache_accepted=args.ignore_cache_accepted,
+        )
     except RuntimeError as exc:
         logger.error("%s", exc)
         sys.exit(1)

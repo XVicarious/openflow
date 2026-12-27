@@ -222,7 +222,11 @@ class SQLiteCache:
         return int(row[0]) if row else 0
 
     def load_skippable_sigs(
-        self, rkey: str, uniqueness: str, max_solver_nodes: int
+        self,
+        rkey: str,
+        uniqueness: str,
+        max_solver_nodes: int,
+        ignore_accepted: bool = False,
     ) -> set[bytes]:
         """Preload signatures guaranteed to be skipped under current rules."""
         skippable: set[bytes] = set()
@@ -242,7 +246,9 @@ class SQLiteCache:
                 "max_solver_nodes": int(prev_nodes),
                 "emitted": bool(emitted),
             }
-            skip, _ = should_skip_cached(entry, uniqueness, max_solver_nodes)
+            skip, _ = should_skip_cached(
+                entry, uniqueness, max_solver_nodes, ignore_accepted=ignore_accepted
+            )
             if skip:
                 skippable.add(bytes(sig))
         return skippable
@@ -345,10 +351,13 @@ def should_skip_cached(
     entry: dict,
     uniqueness: str,
     max_solver_nodes: int,
+    ignore_accepted: bool = False,
 ) -> tuple[bool, str]:
+    status = entry.get("status", "")
+    if ignore_accepted and (entry.get("emitted", False) or status == "accepted"):
+        return False, "retry_ignore_accepted"
     if entry.get("emitted", False):
         return True, "already_emitted"
-    status = entry.get("status", "")
     capped = bool(entry.get("capped", False))
     sols_found = int(entry.get("solutions_found", 0))
     prev_nodes = int(entry.get("max_solver_nodes", 0))

@@ -1881,6 +1881,7 @@ def _solve_worker(
     walls: list[WallEdge] | None = None,
     warps: list[WallEdge] | None = None,
     links: list[WallEdge] | None = None,
+    strict_unique: bool = True,
 ) -> dict:
     use_sat = solver_backend == "sat" or (
         solver_backend == "auto"
@@ -1920,6 +1921,41 @@ def _solve_worker(
         )
         if ok:
             verified_sols.append(sol)
+    if strict_unique and forbid_self_touch and len(verified_sols) == 1 and not solve_capped:
+        loose_max = max(2, max_solutions)
+        if use_sat:
+            loose_sols, loose_nodes, loose_capped = solve_puzzle_sat(
+                rows=rows,
+                cols=cols,
+                endpoints=endpoints,
+                fill_all=fill_all,
+                forbid_self_touch=False,
+                max_solutions=loose_max,
+                max_nodes=max_solver_nodes,
+                walls=walls,
+                warps=warps,
+            )
+        else:
+            loose_sols, loose_nodes, loose_capped = solve_puzzle(
+                rows=rows,
+                cols=cols,
+                endpoints=endpoints,
+                fill_all=fill_all,
+                forbid_self_touch=False,
+                max_solutions=loose_max,
+                max_nodes=max_solver_nodes,
+                flood_prune=flood_prune,
+                walls=walls,
+                warps=warps,
+            )
+        solve_nodes += loose_nodes
+        if loose_capped:
+            solve_capped = True
+        elif len(loose_sols) > 1:
+            for ls in loose_sols:
+                if ls != verified_sols[0]:
+                    verified_sols.append(ls)
+                    break
     return {
         "roll": roll,
         "sig": sig,

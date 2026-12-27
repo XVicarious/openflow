@@ -31,7 +31,14 @@ def test_cli_exposes_all_config_keys() -> None:
             cfg_keys |= set(json.loads(cfg_path.read_text(encoding="utf-8")).keys())
 
     parser = fg.build_parser()
-    dests = {a.dest for a in parser._actions} - {"help", "config", "check", "reseed_cache"}
+    dests = {a.dest for a in parser._actions} - {
+        "help",
+        "config",
+        "check",
+        "reseed_cache",
+        "ignore_cache_accepted",
+        "fill_to",
+    }
     assert cfg_keys == dests
 
 
@@ -782,6 +789,34 @@ def test_bridges_generator_solver_verifier_and_pack_roundtrip() -> None:
     assert len(rec[7]) == len(bridges)
     audit_res = pack_levels.audit_levels([lvl])
     assert audit_res["bridge_levels"] == 1 and audit_res["bridge_avg"] == float(len(bridges))
+
+
+def test_should_skip_cached_ignore_accepted() -> None:
+    acc = {"status": "accepted", "solutions_found": 1, "capped": False, "max_solver_nodes": 1000, "emitted": True}
+    uns = {"status": "unsolvable", "solutions_found": 0, "capped": False, "max_solver_nodes": 1000, "emitted": False}
+    assert fg.should_skip_cached(acc, "unique", 1000)[0] is True
+    assert fg.should_skip_cached(acc, "unique", 1000, ignore_accepted=True)[0] is False
+    assert fg.should_skip_cached(uns, "unique", 1000, ignore_accepted=True)[0] is True
+    args = fg.build_parser().parse_args(["--fill-to", "150", "--ignore-cache-accepted"])
+    assert args.fill_to == 150 and args.ignore_cache_accepted is True
+
+
+def test_strict_unique_rejects_self_touch_alt_solution() -> None:
+    lvls = pack_levels._load_levels_for_audit(ROOT / "packs" / "standard-5x5.flp.gz")
+    lvl39 = lvls[38]
+    eps: dict[int, list[tuple[int, int]]] = {}
+    for r in range(5):
+        for c in range(5):
+            v = lvl39["puzzle"][r][c]
+            if v >= 0:
+                eps.setdefault(v, []).append((r, c))
+    ep_map = {c: (ps[0], ps[1]) for c, ps in eps.items()}
+    res_loose = fg._solve_worker(1, b"x", ep_map, 0, 5, 5, True, True, 2, 100000, strict_unique=False)
+    res_strict = fg._solve_worker(1, b"x", ep_map, 0, 5, 5, True, True, 2, 100000, strict_unique=True)
+    assert len(res_loose["sols"]) == 1
+    assert len(res_strict["sols"]) >= 2
+
+
 
 
 
