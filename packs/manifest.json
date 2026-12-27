@@ -173,6 +173,25 @@
       "bytes": 5884
     },
     {
+      "id": "cube3d-sample",
+      "title": "3D Cube (Rotatable)",
+      "file": "cube3d-sample.flp.gz",
+      "levels": 5,
+      "sizes": [
+        "cube6-2"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 700
+    },
+    {
       "id": "cubes-sample",
       "title": "3D Cubes (Sample)",
       "file": "cubes-sample.flp.gz",

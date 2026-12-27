@@ -25,6 +25,7 @@ class GraphBoard:
     viewbox: tuple[float, float]
     face_ids: tuple[int, ...] | None = None
     edge_kinds: tuple[int, ...] | None = None
+    mesh3d: dict[str, Any] | None = None
 
     @property
     def num_cells(self) -> int:
@@ -329,6 +330,85 @@ def build_cubic_amoeba() -> GraphBoard:
     for cutout in ((2, 2, 2), (2, 1, 2), (2, 2, 1), (0, 2, 2)):
         voxels.discard(cutout)
     return _build_voxel_surface(voxels, "cubic-amoeba")
+
+
+def build_cube6_board(size: int = 2) -> GraphBoard:
+    """Build a full closed 6-face rotatable 3D cube board of `6 * size**2` cells."""
+    # Cube spans [-1, 1]^3 with origin at center.
+    # Each face specifies (face_id, outward_normal, origin_corner, u_dir, v_dir)
+    # ordered so u x v points outward (CCW from outside).
+    face_defs: list[tuple[int, tuple[float, float, float], tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = [
+        (0, (0, 0, 1), (-1, -1, 1), (1, 0, 0), (0, 1, 0)),     # +z front
+        (1, (0, 0, -1), (1, -1, -1), (-1, 0, 0), (0, 1, 0)),   # -z back
+        (2, (1, 0, 0), (1, -1, 1), (0, 0, -1), (0, 1, 0)),     # +x right
+        (3, (-1, 0, 0), (-1, -1, -1), (0, 0, 1), (0, 1, 0)),   # -x left
+        (4, (0, 1, 0), (-1, 1, 1), (1, 0, 0), (0, 0, -1)),     # +y top
+        (5, (0, -1, 0), (-1, -1, -1), (1, 0, 0), (0, 0, 1)),   # -y bottom
+    ]
+    step = 2.0 / size
+
+    def qkey(pt: tuple[float, float, float]) -> tuple[int, int, int]:
+        return (round(pt[0] * 1000), round(pt[1] * 1000), round(pt[2] * 1000))
+
+    polys3d: list[list[list[float]]] = []
+    normals3d: list[list[float]] = []
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    face_ids: list[int] = []
+    edge_owners: dict[tuple[tuple[int, int, int], tuple[int, int, int]], list[int]] = {}
+
+    for fid, norm, orig, udir, vdir in face_defs:
+        for ui in range(size):
+            for vi in range(size):
+                verts3: list[tuple[float, float, float]] = []
+                for du, dv in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    su = (ui + du) * step
+                    sv = (vi + dv) * step
+                    verts3.append(
+                        (
+                            round(orig[0] + udir[0] * su + vdir[0] * sv, 4),
+                            round(orig[1] + udir[1] * su + vdir[1] * sv, 4),
+                            round(orig[2] + udir[2] * su + vdir[2] * sv, 4),
+                        )
+                    )
+                idx = len(polys3d)
+                polys3d.append([list(v) for v in verts3])
+                normals3d.append([float(norm[0]), float(norm[1]), float(norm[2])])
+                face_ids.append(fid)
+                # Initial 2D placeholder projection (yaw/pitch recomputed live in player)
+                pts2 = [(v[0] * 150.0, -v[1] * 150.0) for v in verts3]
+                raw_polys.append(pts2)
+                raw_centers.append((sum(p[0] for p in pts2) / 4.0, sum(p[1] for p in pts2) / 4.0))
+                for k in range(4):
+                    a, b = qkey(verts3[k]), qkey(verts3[(k + 1) % 4])
+                    ek = (a, b) if a < b else (b, a)
+                    edge_owners.setdefault(ek, []).append(idx)
+
+    raw_edges: set[tuple[int, int]] = set()
+    edge_kinds_map: dict[tuple[int, int], int] = {}
+    for owners in edge_owners.values():
+        if len(owners) == 2:
+            u, v = (owners[0], owners[1]) if owners[0] < owners[1] else (owners[1], owners[0])
+            raw_edges.add((u, v))
+            edge_kinds_map[(u, v)] = 2 if face_ids[u] != face_ids[v] else 0
+
+    edges = tuple(sorted(raw_edges))
+    n = len(polys3d)
+    adj_lists: list[list[int]] = [[] for _ in range(n)]
+    for u, v in edges:
+        adj_lists[u].append(v)
+        adj_lists[v].append(u)
+    return GraphBoard(
+        name=f"cube6-{size}",
+        polygons=tuple(tuple(p) for p in raw_polys),
+        centers=tuple(raw_centers),
+        edges=edges,
+        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
+        viewbox=(600.0, 600.0),
+        face_ids=tuple(face_ids),
+        edge_kinds=tuple(edge_kinds_map.get(e, 0) for e in edges),
+        mesh3d={"polys3d": polys3d, "normals3d": normals3d},
+    )
 
 
 def verify_graph_solution(
@@ -664,6 +744,8 @@ def export_graph_pack(
             entry["face_ids"] = list(board.face_ids)
         if board.edge_kinds is not None:
             entry["edge_kinds"] = list(board.edge_kinds)
+        if board.mesh3d is not None:
+            entry["mesh3d"] = board.mesh3d
         out_levels.append(entry)
     return {
         "format": "openflow-graph-v1",

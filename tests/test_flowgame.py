@@ -1152,6 +1152,40 @@ def test_3d_cube_boards() -> None:
             assert len(sols) == 1
 
 
+def test_rotatable_cube6_board() -> None:
+    from openflow.graph_shapes import (
+        build_cube6_board,
+        export_graph_pack,
+        generate_graph_puzzle,
+        solve_graph_puzzle_sat,
+        verify_graph_solution,
+    )
+
+    board = build_cube6_board(size=2)
+    assert board.num_cells == 24
+    assert len(board.edges) == 48
+    assert all(len(a) == 4 for a in board.adj)
+    assert board.mesh3d is not None
+    assert len(board.mesh3d["polys3d"]) == 24
+    assert len(board.mesh3d["normals3d"]) == 24
+
+    rng = random.Random(314)
+    part = generate_graph_puzzle(board, 5, True, rng, min_path_len=3, max_nodes=30000)
+    assert part is not None
+    sol, eps = part
+    ok, err = verify_graph_solution(board, sol, eps, True, True)
+    assert ok, err
+    if fg.sat_available():
+        sols, _ = solve_graph_puzzle_sat(board, eps, True, True, 1)
+        assert len(sols) == 1
+
+    exported = export_graph_pack("3D Cube", [(board, sol, eps)])
+    raw = pack_levels.encode_pack_v2(exported["levels"], title="3D Cube")
+    decoded = pack_levels.decode_pack(raw)
+    assert len(decoded["topologies"]) == 1
+    assert any(tag == pack_levels.TLV_TOPO_MESH3D for tag, _, _ in decoded["topologies"][0]["tlvs"])
+
+
 
 
 

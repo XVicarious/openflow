@@ -72,6 +72,8 @@ TLV_TAGS = 0x02
 TLV_AUTHOR_NOTES = 0x03
 TLV_PALETTE_HINT = 0x04
 
+TLV_TOPO_MESH3D = 0x10
+
 TLV_GRID_WALLS = 0x80
 TLV_EDGE_WALLS = 0x81
 TLV_WARPS = 0x82
@@ -621,6 +623,7 @@ def _topology_key(topo: dict) -> str:
             "edges": topo.get("edges"),
             "face_ids": topo.get("face_ids"),
             "edge_kinds": topo.get("edge_kinds"),
+            "has_mesh3d": bool(topo.get("tlvs")),
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -750,6 +753,10 @@ def encode_pack_v2(
                     "face_ids": lvl.get("face_ids"),
                     "edge_kinds": lvl.get("edge_kinds"),
                 }
+                if lvl.get("mesh3d") is not None:
+                    topo["tlvs"] = [
+                        (TLV_TOPO_MESH3D, json.dumps(lvl["mesh3d"], separators=(",", ":")).encode("utf-8"))
+                    ]
                 t_idx = register_topo(topo)
             n_cells = len(topo["polygons"])
             raw_sol = lvl.get("sol")
