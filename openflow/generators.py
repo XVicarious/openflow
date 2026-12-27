@@ -594,6 +594,8 @@ def _init_valid_strips(
     # and require >= 2*rows colors; fall back to 2-diagonal staircase rings which need >= rows colors.
     if warp_set and rows == cols and rows >= 6 and rows % 2 == 0 and num_colors >= rows:
         return _init_torus_staircases(rows, num_colors, min_path_len, max_path_len, rng)
+    if warp_set and rows == cols and rows >= 5 and rows % 2 == 1 and num_colors >= rows:
+        return _init_odd_torus_staircases(rows, num_colors, min_path_len, max_path_len, rng)
     return None
 
 
@@ -643,6 +645,69 @@ def _init_torus_staircases(
         cur = 0
         for ln in lens:
             paths.append(deque(ring[cur : cur + ln]))
+            cur += ln
+
+    grid = [-1] * (n * n)
+    for c, p in enumerate(paths):
+        for u in p:
+            grid[u] = c
+    return grid, paths
+
+
+def _init_odd_torus_staircases(
+    n: int,
+    num_colors: int,
+    min_path_len: int,
+    max_path_len: int | None,
+    rng: random.Random,
+) -> tuple[list[int], list[deque[int]]] | None:
+    """Tile an odd n x n torus with num_colors >= n self-touch-free staircase paths.
+
+    Along an alternating (0,1)/(1,0) staircase of length n, r+c visits 0..n-1.
+    Translating by k*(1,-1) preserves r+c and shifts r-c by 2k mod n; since n
+    is odd, gcd(2, n) == 1 so the n translates partition the torus cleanly.
+    """
+    if num_colors < n or n < min_path_len:
+        return None
+    base_path: list[tuple[int, int]] = [(0, 0)]
+    for i in range(n - 1):
+        r, c = base_path[-1]
+        if i % 2 == 0:
+            base_path.append((r, (c + 1) % n))
+        else:
+            base_path.append(((r + 1) % n, c))
+
+    r0 = int(rng.random() * n)
+    c0 = int(rng.random() * n)
+    strips: list[list[int]] = []
+    for k in range(n):
+        dr = (r0 + k) % n
+        dc = (c0 - k) % n
+        strip = [((r + dr) % n) * n + ((c + dc) % n) for r, c in base_path]
+        if rng.random() < 0.5:
+            strip.reverse()
+        strips.append(strip)
+
+    counts = [1] * n
+    rem = num_colors - n
+    for _ in range(rem):
+        cands = [i for i in range(n) if n // (counts[i] + 1) >= min_path_len]
+        if not cands:
+            return None
+        counts[cands[int(rng.random() * len(cands))]] += 1
+
+    paths: list[deque[int]] = []
+    for strip, k in zip(strips, counts, strict=True):
+        base, extra = divmod(n, k)
+        lens = [base + (1 if i < extra else 0) for i in range(k)]
+        rng.shuffle(lens)
+        if any(ln < min_path_len for ln in lens):
+            return None
+        if max_path_len is not None and any(ln > max_path_len for ln in lens):
+            return None
+        cur = 0
+        for ln in lens:
+            paths.append(deque(strip[cur : cur + ln]))
             cur += ln
 
     grid = [-1] * (n * n)

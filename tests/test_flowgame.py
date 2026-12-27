@@ -633,6 +633,31 @@ def test_torus_staircase_init_and_scramble() -> None:
     assert ok, err
 
 
+def test_odd_torus_staircase_init_and_scramble() -> None:
+    import random
+
+    for n, num_colors in [(5, 5), (7, 9), (15, 15), (15, 18)]:
+        rng = random.Random(100 + n * 10 + num_colors)
+        warps = set(fg.generate_warps(n, n, "torus", None, rng))
+        part, _, capped = fg.generate_partition_rem0_scramble(
+            rows=n,
+            cols=n,
+            num_colors=num_colors,
+            fill_all=True,
+            forbid_self_touch=True,
+            min_path_len=3,
+            max_path_len=None,
+            rng=rng,
+            steps=120,
+            warps=warps,
+        )
+        assert part is not None and not capped, f"failed for {n}x{n} c={num_colors}"
+        sol, eps = part
+        puz = fg.endpoints_to_grid(n, n, eps)
+        ok, err = fg.verify_solution_paths(sol, puz, n, n, True, True, warps=warps)
+        assert ok, f"{n}x{n} c={num_colors}: {err}"
+
+
 def test_parse_generation_config_defaults_and_clamping() -> None:
     pc = fg._parse_generation_config(
         {
