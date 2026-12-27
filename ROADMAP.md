@@ -46,7 +46,7 @@ Tracking completed work, near-term features, and future ideas.
 - [ ] **Hexes mode (hexagonal grid)**
   - 6-neighbor axial/cube coordinate system replacing 4-neighbor `(r, c)`.
   - New D6 symmetry group (12 transforms) for canonical deduplication.
-  - New grid renderer, hit-testing (`cellFromEvent`), and pipe drawing in `flow_player.html` & `flow_viewer.html`.
+  - New grid renderer, hit-testing (`cellFromEvent`), and pipe drawing in `flow_player.html`.
   - New FLPK flag or format version (`FLPK v2`) for hex geometry.
 - [ ] **Odd-grid torus initializer**
   - Support `warps-torus-15x15` cleanly in `rem0_scramble` (currently `_init_torus_staircases` handles even `n × n`).

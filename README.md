@@ -7,8 +7,7 @@ Tools for generating, auditing, migrating, packing, viewing, and playing Flow Fr
 - `flow_generator.py` — CLI and compatibility wrapper around `openflow/` (parallel generator, solver, SQLite cache, D4 + color-orbit dedupe, optional `python-sat` CEGAR solver, walls, warps, links).
 - `openflow/` — Pure-stdlib core package (`geometry.py`, `solvers.py`, `generators.py`, `cache.py`, `pack.py` — includes pack, inspect, audit, and manifest CLI via `flow-pack`).
 - `packs/` — 43 pre-generated `.flp.gz` packs spanning Standard, Courtyard (walls), Warps (H & Torus), Links (chain, loop, 2-loop, single-line), and Bridges, indexed in `packs/manifest.json`.
-- `flow_viewer.html` — Browser-based level viewer and validator (supports drag-and-drop).
-- `flow_player.html` — Playable browser client with docked desktop sidebars / mobile modals, pack category & level filters, solved checkmarks, perfect-solve (`★`) and min-line link badges, Bridges crossing support, keyboard shortcuts (`P`, `L`, `Z`, `R`, `H`, `←`/`→`, `Esc`), and Web Audio plop sound effects with mute toggle.
+- `flow_player.html` — Playable browser client (includes hidden **Viewer / Curator Mode** in Settings for JSON/JSONL loading, flagging invalid levels, dup counts, and export) with docked desktop sidebars / mobile modals, pack category & level filters, solved checkmarks, perfect-solve (`★`) and min-line link badges, Bridges crossing support, keyboard shortcuts (`P`, `L`, `Z`, `R`, `H`, `S`, `←`/`→`, `Esc`), color palettes, and Web Audio plop sound effects + haptics.
 - `config.json` / `jons-config.json` — Generator configuration files.
 - `configs/` — Benchmark configuration presets (`bench_01`–`bench_07` and `README.txt`).
 

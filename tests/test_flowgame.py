@@ -590,7 +590,7 @@ def test_html_inline_js_syntax() -> None:
         pytest.skip("node is not installed")
 
     root = Path(__file__).resolve().parent.parent
-    for name in ("flow_player.html", "flow_viewer.html"):
+    for name in ("flow_player.html",):
         html = (root / name).read_text(encoding="utf-8")
         scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
         assert scripts, f"{name} has no inline <script> blocks"
