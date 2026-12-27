@@ -233,6 +233,16 @@
           </div>
           <button id="btnLockDone" class="px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0">Off</button>
         </div>
+        <div class="pt-2 border-t border-zinc-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Inspect Level</div>
+            <div class="flex items-center gap-1.5">
+              <button id="btnCopyLevelJson" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Copy JSON</button>
+              <button id="btnDownloadLevelJson" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Save .json</button>
+            </div>
+          </div>
+          <pre id="inspectSummary" class="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 text-[10px] font-mono text-zinc-300 overflow-x-auto max-h-32 whitespace-pre-wrap"></pre>
+        </div>
       </div>
     </div>
   </div>
@@ -2098,6 +2108,58 @@
           ? 'bg-indigo-600/25 border-indigo-400 text-indigo-200'
           : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:bg-zinc-800'
       }`;
+      const pre = $('inspectSummary');
+      if (pre && pack) {
+        const lvl = currentLevel();
+        pre.textContent = JSON.stringify(
+          {
+            pack: pack.title,
+            level: levelIdx + 1,
+            size: `${lvl.rows}x${lvl.cols}`,
+            colors: lvl.numColors,
+            fill_all: pack.fillAll,
+            forbid_self_touch: pack.forbidSelfTouch,
+            walls: lvl.wallPairs?.length || 0,
+            warps: lvl.warpPairs?.length || 0,
+            links: lvl.linkPairs?.length || 0,
+            bridges: lvl.bridges?.size || 0,
+          },
+          null,
+          2
+        );
+      }
+    }
+
+    function currentLevelExportObject() {
+      const lvl = currentLevel();
+      const puzzle = Array.from({ length: lvl.rows }, () => Array(lvl.cols).fill(-1));
+      const sol = Array.from({ length: lvl.rows }, (_, r) => lvl.sol.slice(r * lvl.cols, (r + 1) * lvl.cols));
+      for (const [cKey, pair] of Object.entries(lvl.endpoints)) {
+        const c = Number(cKey);
+        for (const idx of pair) {
+          puzzle[Math.floor(idx / lvl.cols)][idx % lvl.cols] = c;
+        }
+      }
+      const out = {
+        rows: lvl.rows,
+        cols: lvl.cols,
+        num_colors: lvl.numColors,
+        fill_all: pack.fillAll,
+        forbid_self_touch: pack.forbidSelfTouch,
+        puzzle,
+        solutions: [sol],
+      };
+      if (lvl.wallPairs?.length) out.walls = lvl.wallPairs.map(([u, v]) => [[Math.floor(u / lvl.cols), u % lvl.cols], [Math.floor(v / lvl.cols), v % lvl.cols]]);
+      if (lvl.warpPairs?.length) out.warps = lvl.warpPairs.map(([u, v]) => [[Math.floor(u / lvl.cols), u % lvl.cols], [Math.floor(v / lvl.cols), v % lvl.cols]]);
+      if (lvl.linkPairs?.length) out.links = lvl.linkPairs.map(([u, v]) => [[Math.floor(u / lvl.cols), u % lvl.cols], [Math.floor(v / lvl.cols), v % lvl.cols]]);
+      if (lvl.bridges?.size) {
+        out.bridges = Array.from(lvl.bridges).map((idx) => [Math.floor(idx / lvl.cols), idx % lvl.cols]);
+        out.bridge_colors = {};
+        for (const idx of lvl.bridges) {
+          out.bridge_colors[`${Math.floor(idx / lvl.cols)},${idx % lvl.cols}`] = lvl.bridgeColors[idx];
+        }
+      }
+      return out;
     }
 
     function openSettingsModal() {
@@ -2114,6 +2176,23 @@
       lockCompleted = !lockCompleted;
       try { localStorage.setItem(LOCK_DONE_KEY, lockCompleted ? '1' : '0'); } catch {}
       renderSettingsModal();
+    });
+    $('btnCopyLevelJson').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(currentLevelExportObject()));
+        showToast('Copied level JSON');
+      } catch {
+        showToast('Clipboard unavailable', true);
+      }
+    });
+    $('btnDownloadLevelJson').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(currentLevelExportObject(), null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(currentPackId || 'level')}-${levelIdx + 1}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
     });
     $('btnNextPack').addEventListener('click', async () => {
       if (!manifestPacks.length) return;

@@ -817,6 +817,25 @@ def test_strict_unique_rejects_self_touch_alt_solution() -> None:
     assert len(res_strict["sols"]) >= 2
 
 
+def test_compute_fun_score_ranks_richer_levels_higher() -> None:
+    straight = {
+        "rows": 3,
+        "cols": 3,
+        "puzzle": [[0, -1, 0], [1, -1, 1], [2, -1, 2]],
+        "solutions": [[[0, 0, 0], [1, 1, 1], [2, 2, 2]]],
+    }
+    curvy = {
+        "rows": 3,
+        "cols": 3,
+        "puzzle": [[0, -1, -1], [-1, 1, -1], [0, -1, 1]],
+        "solutions": [[[0, 0, 0], [1, 1, 0], [1, 1, 0]]],
+        "walls": [[(0, 0), (1, 0)]],
+        "bridges": [[1, 1]],
+    }
+    assert pack_levels.compute_fun_score(curvy) > pack_levels.compute_fun_score(straight)
+
+
+
 
 
 

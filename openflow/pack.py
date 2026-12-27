@@ -608,8 +608,48 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
         "avg_empty": (empty_total / sol_seen_cnt) if sol_seen_cnt else 0.0,
         "avg_turns": (sum(turns_vals) / len(turns_vals)) if turns_vals else None,
         "avg_solver_nodes": (sum(solver_nodes_vals) / len(solver_nodes_vals)) if solver_nodes_vals else None,
+        "avg_fun_score": (
+            sum(compute_fun_score(lvl) for lvl in levels) / total if total else 0.0
+        ),
         "kept": kept,
     }
+
+
+def compute_fun_score(lvl: dict) -> float:
+    """Heuristic curation score (higher = richer/harder puzzle)."""
+    rows, cols = int(lvl["rows"]), int(lvl["cols"])
+    puzzle = lvl["puzzle"]
+    area = max(1, rows * cols)
+    ep_cells = 0
+    interior_eps = 0
+    for r in range(rows):
+        for c in range(cols):
+            if puzzle[r][c] >= 0:
+                ep_cells += 1
+                if 0 < r < rows - 1 and 0 < c < cols - 1:
+                    interior_eps += 1
+    interior_ratio = (interior_eps / ep_cells) if ep_cells else 0.0
+    turns = 0
+    sols = lvl.get("solutions") or []
+    if sols and isinstance(sols[0], list):
+        sol = sols[0]
+        # Count direction changes around each color cell (corner proxy).
+        for r in range(rows):
+            for c in range(cols):
+                v = sol[r][c]
+                if v < 0:
+                    continue
+                h = (c > 0 and sol[r][c - 1] == v) or (c + 1 < cols and sol[r][c + 1] == v)
+                vert = (r > 0 and sol[r - 1][c] == v) or (r + 1 < rows and sol[r + 1][c] == v)
+                if h and vert:
+                    turns += 1
+    feat_bonus = (
+        len(lvl.get("walls") or []) * 0.4
+        + len(lvl.get("warps") or []) * 0.6
+        + len(lvl.get("links") or []) * 0.8
+        + len(lvl.get("bridges") or []) * 1.5
+    )
+    return round((turns / area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
 
 
 def main() -> None:
@@ -623,6 +663,7 @@ def main() -> None:
     parser.add_argument("--audit", action="store_true", help="Audit levels for exact, color-relabeled, and D4+color-orbit duplicates")
     parser.add_argument("--size", default=None, help="Optional size filter like 5x5 for --audit")
     parser.add_argument("--write-canon-jsonl", default=None, help="Optional path to write D4+color-deduped JSONL when using --audit")
+    parser.add_argument("--sort-by-difficulty", action="store_true", help="Sort packed levels easiest -> hardest by fun/difficulty score")
     args = parser.parse_args()
 
     in_path = Path(args.input)
@@ -663,6 +704,8 @@ def main() -> None:
             if res["avg_solver_nodes"] is not None:
                 m_parts.append(f"avg_solver_nodes={res['avg_solver_nodes']:.0f}")
             print(f"Metrics:                     {' | '.join(m_parts)}")
+        if res["total"]:
+            print(f"Avg fun score:               {res['avg_fun_score']:.2f}")
         if args.write_canon_jsonl:
             out_p = Path(args.write_canon_jsonl)
             out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -693,6 +736,8 @@ def main() -> None:
     if not levels:
         print("No levels found in input.", file=sys.stderr)
         sys.exit(1)
+    if args.sort_by_difficulty:
+        levels = sorted(levels, key=compute_fun_score)
 
     first = levels[0]
     fill_all = bool(first.get("fill_all", True))
