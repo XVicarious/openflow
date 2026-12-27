@@ -1,0 +1,33 @@
+services:
+  openflow-server:
+    build: .
+    container_name: openflow-server
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: "${DATABASE_URL:-postgresql://openflow:openflow@postgres:5432/openflow}"
+      ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      SESSION_DAYS: "${SESSION_DAYS:-30}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # Optional standalone PostgreSQL for local testing:
+  #   docker compose --profile with-db up --build
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["with-db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-openflow}"
+      POSTGRES_USER: "${POSTGRES_USER:-openflow}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-openflow}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

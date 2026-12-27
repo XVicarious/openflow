@@ -259,6 +259,35 @@
           <div id="settingsStatsSummary" class="text-[11px] font-mono text-zinc-300"></div>
           <div id="settingsBadges" class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono"></div>
         </div>
+        <div id="serverSyncSection" class="hidden pt-2 border-t border-zinc-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Account &amp; Sync</div>
+            <span id="syncStatus" class="text-[10px] font-mono text-zinc-400">Offline</span>
+          </div>
+          <div id="authForms" class="space-y-1.5">
+            <div class="grid grid-cols-2 gap-1.5">
+              <input id="authUser" type="text" placeholder="username" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-indigo-500" />
+              <input id="authPass" type="password" placeholder="password" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="btnAuthLogin" class="px-2.5 py-1 text-[10px] font-mono rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Sign In</button>
+              <button id="btnAuthRegister" class="px-2.5 py-1 text-[10px] font-mono rounded-lg bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Register</button>
+            </div>
+          </div>
+          <div id="authSignedIn" class="hidden items-center justify-between gap-2">
+            <span id="authUserLabel" class="text-[11px] font-mono text-emerald-300"></span>
+            <div class="flex items-center gap-1.5">
+              <button id="btnSyncNow" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 cursor-pointer">Sync</button>
+              <button id="btnAuthLogout" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Out</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap pt-1">
+            <button data-lb="solved" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer">Top Solved</button>
+            <button data-lb="streaks" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer">Top Streaks</button>
+            <button data-lb="timetrial" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer">Top Trials</button>
+          </div>
+          <pre id="lbPreview" class="hidden p-2 rounded-lg bg-zinc-950 border border-zinc-800 text-[10px] font-mono text-zinc-300 overflow-x-auto max-h-28 whitespace-pre-wrap"></pre>
+        </div>
         <div class="pt-2 border-t border-zinc-800 space-y-2">
           <div class="flex items-center justify-between">
             <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Inspect Level</div>
@@ -2710,6 +2739,7 @@
         }
         $('solvedDetail').textContent = detailParts.join(' · ');
         recordDailySolveIfMatch();
+        if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, moves, hasLinks ? strokes : null, perfectNow);
         if (timeTrialActive) {
           timeTrialScore++;
           $('statTrialScore').textContent = String(timeTrialScore);
@@ -3598,6 +3628,7 @@
           localStorage.setItem(WEEKLY_KEY, JSON.stringify({ lastWeek: weeklyTarget.week }));
         } catch {}
         updateWeeklyButton();
+        if (typeof syncPostWeekly === 'function') syncPostWeekly(weeklyTarget.week);
       }
       if (!dailyTarget || currentPackId !== dailyTarget.packId || levelIdx !== dailyTarget.levelIdx) return;
       const st = loadDailyState();
@@ -3608,6 +3639,7 @@
       st.lastDate = dailyTarget.date;
       saveDailyState(st);
       updateDailyButton();
+      if (typeof syncPostDaily === 'function') syncPostDaily(dailyTarget.date);
     }
     function updateDailyButton() {
       const st = loadDailyState();
@@ -3676,6 +3708,7 @@
       if (finished) {
         const best = Number(localStorage.getItem(TRIAL_KEY) || 0);
         $('btnTimeTrial').textContent = `Trial Best: ${best}`;
+        if (typeof syncPostTrial === 'function' && currentPackId) syncPostTrial(currentPackId, timeTrialScore, 90);
       }
     }
     function toggleTimeTrial() {
@@ -3943,7 +3976,161 @@
     updateHapticsButton();
     updateSoundButton();
 
+    // --- Optional Backend Cloud Sync (auto-detected via /api/health) ---
+    let apiAvailable = false;
+    let apiUser = null;
+
+    function collectLocalSyncPayload() {
+      const prog = {};
+      const prefix = `${STORAGE_PREFIX}id:`;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith(prefix)) continue;
+        try { prog[k.slice(prefix.length)] = JSON.parse(localStorage.getItem(k) || '{}'); } catch {}
+      }
+      let weekly = [];
+      try {
+        const w = JSON.parse(localStorage.getItem(WEEKLY_KEY) || '{}');
+        if (w.lastWeek) weekly = [w.lastWeek];
+      } catch {}
+      return {
+        progress: prog,
+        daily: loadDailyState(),
+        weekly,
+        settings: { palette: paletteId, sound: soundEnabled, haptics: hapticsEnabled, cut: flowCutMode, link: flowLinking, labels: showLabels, lockDone: lockCompleted },
+      };
+    }
+
+    function applyMergedSnapshot(snap) {
+      if (!snap) return;
+      const prefix = `${STORAGE_PREFIX}id:`;
+      for (const [pid, levels] of Object.entries(snap.progress || {})) {
+        try { localStorage.setItem(`${prefix}${pid}`, JSON.stringify(levels)); } catch {}
+        if (pid === currentPackId) { progress = levels; renderLevelsModal(); }
+      }
+      if (snap.daily && snap.daily.lastDate) saveDailyState(snap.daily);
+      if (Array.isArray(snap.weekly) && snap.weekly.length) {
+        try { localStorage.setItem(WEEKLY_KEY, JSON.stringify({ lastWeek: snap.weekly[snap.weekly.length - 1] })); } catch {}
+      }
+      if (typeof snap.trial_best === 'number') {
+        const cur = Number(localStorage.getItem(TRIAL_KEY) || 0);
+        if (snap.trial_best > cur) try { localStorage.setItem(TRIAL_KEY, String(snap.trial_best)); } catch {}
+      }
+      updateDailyButton();
+      updateWeeklyButton();
+      renderPacksModal();
+      renderStatsPanel();
+    }
+
+    function updateAuthUI() {
+      const sec = $('serverSyncSection');
+      if (!sec) return;
+      if (!apiAvailable) { sec.classList.add('hidden'); return; }
+      sec.classList.remove('hidden');
+      if (apiUser) {
+        $('authForms').classList.add('hidden');
+        $('authSignedIn').classList.remove('hidden');
+        $('authSignedIn').classList.add('flex');
+        $('authUserLabel').textContent = apiUser.display_name || apiUser.username;
+        $('syncStatus').textContent = 'Synced';
+      } else {
+        $('authForms').classList.remove('hidden');
+        $('authSignedIn').classList.add('hidden');
+        $('authSignedIn').classList.remove('flex');
+        $('syncStatus').textContent = 'Guest';
+      }
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', ...opts });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function syncPostProgress(packId, lvlIdx, mv, st, isPerfect) {
+      if (!apiAvailable || !apiUser || !packId || packId === 'custom') return;
+      apiFetch('/api/progress', { method: 'POST', body: JSON.stringify({ pack_id: packId, level_idx: lvlIdx, moves: mv, strokes: st, is_perfect: Boolean(isPerfect) }) }).catch(() => {});
+    }
+    function syncPostDaily(dateKey) {
+      if (!apiAvailable || !apiUser) return;
+      apiFetch('/api/daily/solve', { method: 'POST', body: JSON.stringify({ date_key: dateKey }) }).catch(() => {});
+    }
+    function syncPostWeekly(weekKey) {
+      if (!apiAvailable || !apiUser) return;
+      apiFetch('/api/weekly/solve', { method: 'POST', body: JSON.stringify({ week_key: weekKey }) }).catch(() => {});
+    }
+    function syncPostTrial(packId, score, durationS) {
+      if (!apiAvailable || !apiUser || !packId) return;
+      apiFetch('/api/timetrial', { method: 'POST', body: JSON.stringify({ pack_id: packId, score, duration_s: durationS }) }).catch(() => {});
+    }
+
+    async function runCloudSync() {
+      if (!apiAvailable || !apiUser) return;
+      try {
+        const snap = await apiFetch('/api/sync/import', { method: 'POST', body: JSON.stringify(collectLocalSyncPayload()) });
+        applyMergedSnapshot(snap);
+        showToast('Cloud save synced!');
+      } catch (err) {
+        showToast('Sync failed: ' + err.message, true);
+      }
+    }
+
+    async function probeServer() {
+      if (location.protocol === 'file:') return;
+      try {
+        const ctl = new AbortController();
+        const tid = setTimeout(() => ctl.abort(), 1500);
+        const res = await fetch('/api/health', { signal: ctl.signal });
+        clearTimeout(tid);
+        if (!res.ok) return;
+        apiAvailable = true;
+        const meData = await apiFetch('/api/auth/me').catch(() => ({ player: null }));
+        apiUser = meData.player || null;
+        updateAuthUI();
+      } catch {}
+    }
+
+    $('btnAuthLogin').addEventListener('click', async () => {
+      try {
+        const d = await apiFetch('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: $('authUser').value, password: $('authPass').value }) });
+        apiUser = d.player;
+        updateAuthUI();
+        await runCloudSync();
+      } catch (err) { showToast(err.message, true); }
+    });
+    $('btnAuthRegister').addEventListener('click', async () => {
+      try {
+        const d = await apiFetch('/api/auth/register', { method: 'POST', body: JSON.stringify({ username: $('authUser').value, password: $('authPass').value }) });
+        apiUser = d.player;
+        updateAuthUI();
+        await runCloudSync();
+      } catch (err) { showToast(err.message, true); }
+    });
+    $('btnAuthLogout').addEventListener('click', async () => {
+      await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      apiUser = null;
+      updateAuthUI();
+    });
+    $('btnSyncNow').addEventListener('click', runCloudSync);
+    document.querySelectorAll('#serverSyncSection button[data-lb]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const kind = btn.dataset.lb;
+          const d = await apiFetch(`/api/leaderboards/${kind}`);
+          const pre = $('lbPreview');
+          pre.classList.remove('hidden');
+          if (!d.entries.length) { pre.textContent = 'No entries yet.'; return; }
+          pre.textContent = d.entries.map((e) => {
+            const val = kind === 'solved' ? `${e.total_solved} solved` : (kind === 'streaks' ? `${e.best_streak}d streak` : `${e.score} pts`);
+            return `#${e.rank} ${e.display_name} — ${val}`;
+          }).join('\n');
+        } catch (err) { showToast(err.message, true); }
+      });
+    });
+
     boot();
+    probeServer();
   </script>
 </body>
 </html>

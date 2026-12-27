@@ -1,0 +1,488 @@
+"""Database pool, stdlib scrypt auth helpers, and PostgreSQL repository."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from openflow_server.achievements import evaluate_achievements
+
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+SESSION_COOKIE = "openflow_session"
+_SCRYPT_N = 1 << 14
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+
+
+def hash_password(password: str) -> str:
+    """Hash a password with stdlib scrypt (salted)."""
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P)
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    """Verify a password against a stored scrypt hash in constant time."""
+    try:
+        algo, n_s, r_s, p_s, salt_hex, dk_hex = stored.split("$")
+        if algo != "scrypt":
+            return False
+        dk = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=bytes.fromhex(salt_hex),
+            n=int(n_s),
+            r=int(r_s),
+            p=int(p_s),
+        )
+        return hmac.compare_digest(dk, bytes.fromhex(dk_hex))
+    except Exception:
+        return False
+
+
+def hash_session_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def new_session_token() -> tuple[str, str]:
+    """Return (raw_cookie_token, sha256_db_hash)."""
+    raw = secrets.token_urlsafe(32)
+    return raw, hash_session_token(raw)
+
+
+def _iso(val: Any) -> str | None:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.isoformat()
+    return str(val)
+
+
+class PostgresStore:
+    """Thin synchronous psycopg3 connection-pool repository."""
+
+    def __init__(self, database_url: str | None = None) -> None:
+        from psycopg_pool import ConnectionPool
+
+        url = database_url or os.environ.get("DATABASE_URL", "")
+        if not url:
+            raise RuntimeError("DATABASE_URL environment variable is required")
+        self.pool = ConnectionPool(url, min_size=1, max_size=10, open=True)
+
+    def close(self) -> None:
+        self.pool.close()
+
+    def init_schema(self) -> None:
+        sql = SCHEMA_PATH.read_text(encoding="utf-8")
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql)
+            conn.commit()
+
+    def register_player(self, username: str, password: str, display_name: str | None = None) -> dict[str, Any]:
+        uname = username.strip().lower()
+        dname = (display_name or username).strip()[:40]
+        pw_hash = hash_password(password)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO players (username, display_name, password_hash)
+                    VALUES (%s, %s, %s)
+                    RETURNING id, username, display_name, is_admin
+                    """,
+                    (uname, dname, pw_hash),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        assert row is not None
+        return {"id": row[0], "username": row[1], "display_name": row[2], "is_admin": bool(row[3])}
+
+    def authenticate_player(self, username: str, password: str) -> dict[str, Any] | None:
+        uname = username.strip().lower()
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, username, display_name, password_hash, is_admin FROM players WHERE username = %s",
+                    (uname,),
+                )
+                row = cur.fetchone()
+        if row is None or not verify_password(password, row[3]):
+            return None
+        return {"id": row[0], "username": row[1], "display_name": row[2], "is_admin": bool(row[4])}
+
+    def create_session(self, player_id: int, days: int = 30) -> str:
+        raw, token_hash = new_session_token()
+        expires = datetime.now(timezone.utc) + timedelta(days=days)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO sessions (token_hash, player_id, expires_at) VALUES (%s, %s, %s)",
+                    (token_hash, player_id, expires),
+                )
+            conn.commit()
+        return raw
+
+    def get_player_by_session(self, raw_token: str | None) -> dict[str, Any] | None:
+        if not raw_token:
+            return None
+        token_hash = hash_session_token(raw_token)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT p.id, p.username, p.display_name, p.is_admin
+                    FROM sessions s
+                    JOIN players p ON p.id = s.player_id
+                    WHERE s.token_hash = %s AND s.expires_at > NOW()
+                    """,
+                    (token_hash,),
+                )
+                row = cur.fetchone()
+        if row is None:
+            return None
+        return {"id": row[0], "username": row[1], "display_name": row[2], "is_admin": bool(row[3])}
+
+    def delete_session(self, raw_token: str | None) -> None:
+        if not raw_token:
+            return
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM sessions WHERE token_hash = %s", (hash_session_token(raw_token),))
+            conn.commit()
+
+    def _recompute_achievements(self, cur: Any, player_id: int) -> list[str]:
+        cur.execute(
+            """
+            SELECT COUNT(*), COUNT(DISTINCT pack_id), COUNT(*) FILTER (WHERE is_perfect)
+            FROM level_progress WHERE player_id = %s
+            """,
+            (player_id,),
+        )
+        total_solved, packs_touched, perfect_count = cur.fetchone()
+        cur.execute("SELECT COALESCE(best_streak, 0) FROM daily_state WHERE player_id = %s", (player_id,))
+        row = cur.fetchone()
+        best_streak = row[0] if row else 0
+        cur.execute("SELECT COUNT(*) FROM weekly_completions WHERE player_id = %s", (player_id,))
+        weekly_count = cur.fetchone()[0]
+        cur.execute("SELECT COALESCE(MAX(score), 0) FROM time_trial_runs WHERE player_id = %s", (player_id,))
+        best_trial = cur.fetchone()[0]
+
+        codes = evaluate_achievements(
+            total_solved=total_solved,
+            packs_touched=packs_touched,
+            perfect_count=perfect_count,
+            best_streak=best_streak,
+            weekly_count=weekly_count,
+            best_trial_score=best_trial,
+        )
+        for code in codes:
+            cur.execute(
+                "INSERT INTO achievements (player_id, code) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (player_id, code),
+            )
+        cur.execute("SELECT code FROM achievements WHERE player_id = %s ORDER BY code", (player_id,))
+        return [r[0] for r in cur.fetchall()]
+
+    def upsert_progress(
+        self,
+        player_id: int,
+        pack_id: str,
+        level_idx: int,
+        moves: int,
+        strokes: int | None = None,
+        is_perfect: bool = False,
+    ) -> list[str]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO level_progress (player_id, pack_id, level_idx, best_moves, best_strokes, is_perfect)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (player_id, pack_id, level_idx) DO UPDATE SET
+                        best_moves = LEAST(level_progress.best_moves, EXCLUDED.best_moves),
+                        best_strokes = CASE
+                            WHEN level_progress.best_strokes IS NULL THEN EXCLUDED.best_strokes
+                            WHEN EXCLUDED.best_strokes IS NULL THEN level_progress.best_strokes
+                            ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
+                        END,
+                        is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect
+                    """,
+                    (player_id, pack_id, level_idx, moves, strokes, is_perfect),
+                )
+                achs = self._recompute_achievements(cur, player_id)
+            conn.commit()
+        return achs
+
+    def record_daily_solve(self, player_id: int, date_key: str) -> dict[str, Any]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT streak, best_streak, last_date FROM daily_state WHERE player_id = %s", (player_id,))
+                row = cur.fetchone()
+                streak, best_streak, last_date = row if row else (0, 0, None)
+                if last_date != date_key:
+                    try:
+                        yest = (datetime.strptime(date_key, "%Y-%m-%d").date() - timedelta(days=1)).isoformat()
+                    except ValueError:
+                        yest = ""
+                    streak = (streak + 1) if last_date == yest else 1
+                    best_streak = max(best_streak, streak)
+                    last_date = date_key
+                    cur.execute(
+                        """
+                        INSERT INTO daily_state (player_id, streak, best_streak, last_date)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (player_id) DO UPDATE SET
+                            streak = EXCLUDED.streak,
+                            best_streak = EXCLUDED.best_streak,
+                            last_date = EXCLUDED.last_date
+                        """,
+                        (player_id, streak, best_streak, last_date),
+                    )
+                achs = self._recompute_achievements(cur, player_id)
+            conn.commit()
+        return {"streak": streak, "best_streak": best_streak, "last_date": last_date, "achievements": achs}
+
+    def record_weekly_solve(self, player_id: int, week_key: str) -> list[str]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO weekly_completions (player_id, week_key) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    (player_id, week_key),
+                )
+                achs = self._recompute_achievements(cur, player_id)
+            conn.commit()
+        return achs
+
+    def record_time_trial(self, player_id: int, pack_id: str, score: int, duration_s: int) -> dict[str, Any]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO time_trial_runs (player_id, pack_id, score, duration_s) VALUES (%s, %s, %s, %s)",
+                    (player_id, pack_id, score, duration_s),
+                )
+                cur.execute("SELECT COALESCE(MAX(score), 0) FROM time_trial_runs WHERE player_id = %s", (player_id,))
+                best = cur.fetchone()[0]
+                achs = self._recompute_achievements(cur, player_id)
+            conn.commit()
+        return {"trial_best": best, "achievements": achs}
+
+    def save_settings(self, player_id: int, settings: dict[str, Any]) -> None:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO player_settings (player_id, settings_json, updated_at)
+                    VALUES (%s, %s::jsonb, NOW())
+                    ON CONFLICT (player_id) DO UPDATE SET
+                        settings_json = EXCLUDED.settings_json,
+                        updated_at = NOW()
+                    """,
+                    (player_id, json.dumps(settings)),
+                )
+            conn.commit()
+
+    def get_sync_snapshot(self, player_id: int) -> dict[str, Any]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT pack_id, level_idx, best_moves, best_strokes, is_perfect FROM level_progress WHERE player_id = %s",
+                    (player_id,),
+                )
+                progress: dict[str, dict[str, Any]] = {}
+                for pack_id, level_idx, best_moves, best_strokes, is_perfect in cur.fetchall():
+                    progress.setdefault(pack_id, {})[str(level_idx)] = {
+                        "solved": True,
+                        "moves": best_moves,
+                        "strokes": best_strokes,
+                        "perfect": bool(is_perfect),
+                    }
+                cur.execute("SELECT streak, best_streak, last_date FROM daily_state WHERE player_id = %s", (player_id,))
+                dr = cur.fetchone()
+                daily = (
+                    {"streak": dr[0], "bestStreak": dr[1], "lastDate": dr[2]}
+                    if dr
+                    else {"streak": 0, "bestStreak": 0, "lastDate": None}
+                )
+                cur.execute("SELECT week_key FROM weekly_completions WHERE player_id = %s ORDER BY week_key", (player_id,))
+                weekly = [r[0] for r in cur.fetchall()]
+                cur.execute("SELECT COALESCE(MAX(score), 0) FROM time_trial_runs WHERE player_id = %s", (player_id,))
+                trial_best = cur.fetchone()[0]
+                cur.execute("SELECT settings_json FROM player_settings WHERE player_id = %s", (player_id,))
+                sr = cur.fetchone()
+                settings = sr[0] if sr and isinstance(sr[0], dict) else {}
+                cur.execute("SELECT code FROM achievements WHERE player_id = %s ORDER BY code", (player_id,))
+                achs = [r[0] for r in cur.fetchall()]
+        return {
+            "progress": progress,
+            "daily": daily,
+            "weekly": weekly,
+            "trial_best": trial_best,
+            "settings": settings,
+            "achievements": achs,
+        }
+
+    def merge_sync_import(self, player_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        """Merge a full client localStorage dump into Postgres using keep-best rules."""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                raw_prog = payload.get("progress") or {}
+                for pack_id, levels in raw_prog.items():
+                    if not isinstance(levels, dict):
+                        continue
+                    for idx_s, rec in levels.items():
+                        if not isinstance(rec, dict) or not rec.get("solved"):
+                            continue
+                        try:
+                            li = int(idx_s)
+                            mv = max(1, int(rec.get("moves", 1)))
+                        except (TypeError, ValueError):
+                            continue
+                        st_raw = rec.get("strokes")
+                        st = int(st_raw) if isinstance(st_raw, (int, float)) else None
+                        perf = bool(rec.get("perfect", False))
+                        cur.execute(
+                            """
+                            INSERT INTO level_progress (player_id, pack_id, level_idx, best_moves, best_strokes, is_perfect)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (player_id, pack_id, level_idx) DO UPDATE SET
+                                best_moves = LEAST(level_progress.best_moves, EXCLUDED.best_moves),
+                                best_strokes = CASE
+                                    WHEN level_progress.best_strokes IS NULL THEN EXCLUDED.best_strokes
+                                    WHEN EXCLUDED.best_strokes IS NULL THEN level_progress.best_strokes
+                                    ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
+                                END,
+                                is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect
+                            """,
+                            (player_id, str(pack_id)[:120], li, mv, st, perf),
+                        )
+                raw_daily = payload.get("daily") or {}
+                if isinstance(raw_daily, dict) and raw_daily.get("lastDate"):
+                    cur.execute(
+                        """
+                        INSERT INTO daily_state (player_id, streak, best_streak, last_date)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (player_id) DO UPDATE SET
+                            streak = GREATEST(daily_state.streak, EXCLUDED.streak),
+                            best_streak = GREATEST(daily_state.best_streak, EXCLUDED.best_streak),
+                            last_date = COALESCE(GREATEST(daily_state.last_date, EXCLUDED.last_date), daily_state.last_date)
+                        """,
+                        (
+                            player_id,
+                            max(0, int(raw_daily.get("streak", 0))),
+                            max(0, int(raw_daily.get("bestStreak", 0))),
+                            str(raw_daily.get("lastDate"))[:16],
+                        ),
+                    )
+                for wk in payload.get("weekly") or []:
+                    if isinstance(wk, str) and wk:
+                        cur.execute(
+                            "INSERT INTO weekly_completions (player_id, week_key) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                            (player_id, wk[:16]),
+                        )
+                raw_settings = payload.get("settings")
+                if isinstance(raw_settings, dict) and raw_settings:
+                    cur.execute(
+                        """
+                        INSERT INTO player_settings (player_id, settings_json, updated_at)
+                        VALUES (%s, %s::jsonb, NOW())
+                        ON CONFLICT (player_id) DO UPDATE SET
+                            settings_json = EXCLUDED.settings_json,
+                            updated_at = NOW()
+                        """,
+                        (player_id, json.dumps(raw_settings)),
+                    )
+                self._recompute_achievements(cur, player_id)
+            conn.commit()
+        return self.get_sync_snapshot(player_id)
+
+    def leaderboard_timetrial(self, pack_id: str | None, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
+        cap = min(max(1, limit), 50 if signed_in else 10)
+        where = "WHERE t.pack_id = %s" if pack_id else ""
+        params: tuple[Any, ...] = (pack_id, cap) if pack_id else (cap,)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT p.id, p.display_name, t.score, t.pack_id, t.duration_s, t.played_at
+                    FROM time_trial_runs t
+                    JOIN players p ON p.id = t.player_id
+                    {where}
+                    ORDER BY t.score DESC, t.played_at ASC
+                    LIMIT %s
+                    """,
+                    params,
+                )
+                rows = cur.fetchall()
+        entries = []
+        me_rank = None
+        for rank, (pid, dname, score, p_id, dur, played_at) in enumerate(rows, 1):
+            item: dict[str, Any] = {"rank": rank, "display_name": dname, "score": score}
+            if signed_in:
+                item.update({"pack_id": p_id, "duration_s": dur, "played_at": _iso(played_at)})
+            if me_id is not None and pid == me_id and me_rank is None:
+                me_rank = rank
+            entries.append(item)
+        return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
+
+    def leaderboard_solved(self, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
+        cap = min(max(1, limit), 50 if signed_in else 10)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT p.id, p.display_name, COUNT(lp.level_idx) AS total_solved,
+                           COUNT(DISTINCT lp.pack_id) AS packs_touched,
+                           COUNT(*) FILTER (WHERE lp.is_perfect) AS perfect_count,
+                           (SELECT COUNT(*) FROM achievements a WHERE a.player_id = p.id) AS ach_count
+                    FROM players p
+                    JOIN level_progress lp ON lp.player_id = p.id
+                    GROUP BY p.id, p.display_name
+                    ORDER BY total_solved DESC, perfect_count DESC, p.id ASC
+                    LIMIT %s
+                    """,
+                    (cap,),
+                )
+                rows = cur.fetchall()
+        entries = []
+        me_rank = None
+        for rank, (pid, dname, total, packs, perf, ach_cnt) in enumerate(rows, 1):
+            item: dict[str, Any] = {"rank": rank, "display_name": dname, "total_solved": total}
+            if signed_in:
+                item.update({"packs_touched": packs, "perfect_count": perf, "achievements_count": ach_cnt})
+            if me_id is not None and pid == me_id and me_rank is None:
+                me_rank = rank
+            entries.append(item)
+        return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
+
+    def leaderboard_streaks(self, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
+        cap = min(max(1, limit), 50 if signed_in else 10)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT p.id, p.display_name, d.best_streak, d.streak, d.last_date
+                    FROM daily_state d
+                    JOIN players p ON p.id = d.player_id
+                    WHERE d.best_streak > 0
+                    ORDER BY d.best_streak DESC, d.streak DESC, p.id ASC
+                    LIMIT %s
+                    """,
+                    (cap,),
+                )
+                rows = cur.fetchall()
+        entries = []
+        me_rank = None
+        for rank, (pid, dname, best_streak, streak, last_date) in enumerate(rows, 1):
+            item: dict[str, Any] = {"rank": rank, "display_name": dname, "best_streak": best_streak}
+            if signed_in:
+                item.update({"streak": streak, "last_date": last_date})
+            if me_id is not None and pid == me_id and me_rank is None:
+                me_rank = rank
+            entries.append(item)
+        return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}

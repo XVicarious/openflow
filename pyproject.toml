@@ -12,10 +12,17 @@ dependencies = []
 
 [project.optional-dependencies]
 sat = ["python-sat>=1.8"]
+server = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "psycopg[binary,pool]>=3.2",
+    "httpx>=0.27",
+]
 
 [project.scripts]
 flow-gen = "flow_generator:main"
 flow-pack = "openflow.pack:main"
+flow-server = "openflow_server.app:main"
 
 [dependency-groups]
 dev = [
@@ -24,7 +31,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["openflow"]
+packages = ["openflow", "openflow_server"]
 py-modules = ["flow_generator"]
 
 [tool.pytest.ini_options]

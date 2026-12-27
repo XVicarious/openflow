@@ -1,0 +1,150 @@
+"""Unit tests for openflow_server (core logic runs without [server] extra)."""
+
+from __future__ import annotations
+
+import pytest
+
+from openflow_server.achievements import CATALOG, evaluate_achievements
+from openflow_server.db import hash_password, hash_session_token, new_session_token, verify_password
+
+
+def test_password_scrypt_and_session_tokens() -> None:
+    hashed = hash_password("correct-horse-battery-staple")
+    assert hashed.startswith("scrypt$")
+    assert verify_password("correct-horse-battery-staple", hashed) is True
+    assert verify_password("wrong-password", hashed) is False
+    assert verify_password("anything", "corrupt") is False
+
+    raw, digest = new_session_token()
+    assert raw != digest
+    assert hash_session_token(raw) == digest
+
+
+def test_evaluate_achievements() -> None:
+    assert evaluate_achievements(
+        total_solved=0,
+        packs_touched=0,
+        perfect_count=0,
+        best_streak=0,
+        weekly_count=0,
+        best_trial_score=0,
+    ) == []
+
+    unlocked = set(
+        evaluate_achievements(
+            total_solved=55,
+            packs_touched=6,
+            perfect_count=12,
+            best_streak=7,
+            weekly_count=1,
+            best_trial_score=10,
+        )
+    )
+    valid_codes = {a.code for a in CATALOG}
+    assert unlocked.issubset(valid_codes)
+    assert {
+        "first_flow",
+        "solved_10",
+        "solved_50",
+        "explorer_5",
+        "perfect_10",
+        "streak_3",
+        "streak_7",
+        "weekly_1",
+        "sprinter_5",
+        "sprinter_10",
+    }.issubset(unlocked)
+    assert "solved_100" not in unlocked
+    assert "streak_30" not in unlocked
+
+
+class _FakeStore:
+    def __init__(self) -> None:
+        self.players: dict[str, dict] = {}
+        self.sessions: dict[str, dict] = {}
+        self.progress: dict[tuple[int, str, int], dict] = {}
+        self._next_id = 1
+
+    def register_player(self, username: str, password: str, display_name: str | None = None) -> dict:
+        uname = username.lower()
+        if uname in self.players:
+            raise ValueError("duplicate key value violates unique constraint")
+        p = {"id": self._next_id, "username": uname, "display_name": display_name or username, "is_admin": False}
+        self._next_id += 1
+        self.players[uname] = {**p, "pw": hash_password(password)}
+        return p
+
+    def authenticate_player(self, username: str, password: str) -> dict | None:
+        rec = self.players.get(username.lower())
+        if not rec or not verify_password(password, rec["pw"]):
+            return None
+        return {k: rec[k] for k in ("id", "username", "display_name", "is_admin")}
+
+    def create_session(self, player_id: int, days: int = 30) -> str:
+        raw, digest = new_session_token()
+        p = next(v for v in self.players.values() if v["id"] == player_id)
+        self.sessions[digest] = {k: p[k] for k in ("id", "username", "display_name", "is_admin")}
+        return raw
+
+    def get_player_by_session(self, raw_token: str | None) -> dict | None:
+        if not raw_token:
+            return None
+        return self.sessions.get(hash_session_token(raw_token))
+
+    def delete_session(self, raw_token: str | None) -> None:
+        if raw_token:
+            self.sessions.pop(hash_session_token(raw_token), None)
+
+    def upsert_progress(self, player_id: int, pack_id: str, level_idx: int, moves: int, strokes: int | None = None, is_perfect: bool = False) -> list[str]:
+        self.progress[(player_id, pack_id, level_idx)] = {"moves": moves, "strokes": strokes, "perfect": is_perfect}
+        return ["first_flow"]
+
+    def get_sync_snapshot(self, player_id: int) -> dict:
+        return {"progress": {}, "daily": {"streak": 0, "bestStreak": 0, "lastDate": None}, "weekly": [], "trial_best": 0, "settings": {}, "achievements": ["first_flow"]}
+
+    def merge_sync_import(self, player_id: int, payload: dict) -> dict:
+        return self.get_sync_snapshot(player_id)
+
+    def leaderboard_solved(self, signed_in: bool, limit: int, me_id: int | None) -> dict:
+        entry = {"rank": 1, "display_name": "Alice", "total_solved": 1}
+        if signed_in:
+            entry["packs_touched"] = 1
+        return {"entries": [entry], "me_rank": 1 if signed_in else None, "detailed": signed_in}
+
+    def leaderboard_timetrial(self, pack_id: str | None, signed_in: bool, limit: int, me_id: int | None) -> dict:
+        return {"entries": [], "me_rank": None, "detailed": signed_in}
+
+    def leaderboard_streaks(self, signed_in: bool, limit: int, me_id: int | None) -> dict:
+        return {"entries": [], "me_rank": None, "detailed": signed_in}
+
+
+def test_server_api_auth_sync_and_leaderboard_visibility() -> None:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from openflow_server.app import create_app
+
+    store = _FakeStore()
+    client = TestClient(create_app(store=store))
+
+    assert client.get("/api/health").json()["ok"] is True
+    # Anonymous leaderboard gets limited view
+    anon = client.get("/api/leaderboards/solved").json()
+    assert anon["detailed"] is False
+    assert "packs_touched" not in anon["entries"][0]
+
+    # Register & verify cookie auth
+    r = client.post("/api/auth/register", json={"username": "alice", "password": "secretpassword"})
+    assert r.status_code == 200
+    assert client.get("/api/auth/me").json()["player"]["username"] == "alice"
+
+    # Signed-in leaderboard gets detailed view
+    authed = client.get("/api/leaderboards/solved").json()
+    assert authed["detailed"] is True
+    assert authed["entries"][0]["packs_touched"] == 1
+
+    # Save progress
+    pr = client.post("/api/progress", json={"pack_id": "kids-4x4", "level_idx": 0, "moves": 3, "is_perfect": True})
+    assert pr.status_code == 200
+    assert "first_flow" in pr.json()["achievements"]

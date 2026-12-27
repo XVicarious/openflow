@@ -64,3 +64,20 @@ uv run flow-pack --manifest packs/
 python3 -m http.server 8000
 # open http://localhost:8000/flow_player.html
 ```
+
+## Self-Hosting with Docker + PostgreSQL
+
+An optional FastAPI + PostgreSQL backend (`openflow_server/`) serves `flow_player.html` and `packs/` alongside cloud save sync, achievements, Daily/Weekly streaks, and Time Trial leaderboards. Core `openflow/` stays pure stdlib.
+
+```bash
+cp .env.example .env   # set DATABASE_URL to your existing Postgres container
+docker compose up --build -d
+```
+
+For standalone local testing with a bundled Postgres container:
+
+```bash
+docker compose --profile with-db up --build
+```
+
+When served statically (e.g. GitHub Pages or `file://`), the player automatically stays in offline `localStorage` mode.
