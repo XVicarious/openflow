@@ -788,6 +788,58 @@
 
     function decodeJsonLevels(arrayBuffer, title = 'Imported JSON') {
       const text = new TextDecoder('utf-8').decode(arrayBuffer).trim();
+      if (text.startsWith('{')) {
+        const parsed = JSON.parse(text);
+        if (parsed && parsed.format === 'openflow-graph-v1' && Array.isArray(parsed.levels)) {
+          const gLevels = parsed.levels.map((item) => {
+            const n = item.polygons.length;
+            const adj = Array.from({ length: n }, () => []);
+            for (const [u, v] of item.edges) {
+              adj[u].push(v);
+              adj[v].push(u);
+            }
+            const endpoints = {};
+            for (const [ck, pair] of Object.entries(item.endpoints)) {
+              endpoints[Number(ck)] = [Number(pair[0]), Number(pair[1])];
+            }
+            return {
+              rows: 1,
+              cols: n,
+              numColors: Number(item.num_colors || Object.keys(endpoints).length),
+              sol: item.sol.slice(),
+              endpoints,
+              walls: new Set(),
+              wallPairs: [],
+              warps: new Set(),
+              warpPairs: [],
+              linkPairs: [],
+              linkPartner: {},
+              bridges: new Set(),
+              bridgeColors: {},
+              blocked: new Set(),
+              graph: {
+                shape: item.shape || 'shape',
+                viewbox: item.viewbox,
+                polygons: item.polygons,
+                centers: item.centers,
+                edges: item.edges,
+                adj,
+              },
+            };
+          });
+          return {
+            title: parsed.title || title,
+            fillAll: Boolean(parsed.fill_all ?? true),
+            forbidSelfTouch: Boolean(parsed.forbid_self_touch ?? true),
+            hasWalls: false,
+            hasWarps: false,
+            hasLinks: false,
+            hasBridges: false,
+            hasShapes: true,
+            levels: gLevels,
+          };
+        }
+      }
       let rawLevels = [];
       if (text.startsWith('[')) {
         rawLevels = JSON.parse(text);
@@ -1054,7 +1106,15 @@
       return (first === pair[0] && last === pair[1]) || (first === pair[1] && last === pair[0]);
     }
 
-    function isAdjacent(cols, a, b) {
+    function isAdjacent(lvlOrCols, a, b) {
+      if (typeof lvlOrCols === 'object' && lvlOrCols !== null) {
+        if (lvlOrCols.graph) return Boolean(lvlOrCols.graph.adj[a] && lvlOrCols.graph.adj[a].includes(b));
+        const cols = lvlOrCols.cols;
+        const r1 = Math.floor(a / cols), c1 = a % cols;
+        const r2 = Math.floor(b / cols), c2 = b % cols;
+        return Math.abs(r1 - r2) + Math.abs(c1 - c2) === 1;
+      }
+      const cols = lvlOrCols;
       const r1 = Math.floor(a / cols), c1 = a % cols;
       const r2 = Math.floor(b / cols), c2 = b % cols;
       return Math.abs(r1 - r2) + Math.abs(c1 - c2) === 1;
@@ -1074,12 +1134,17 @@
         for (let i = 0; i < p.length; i++) posMap.set(p[i], i);
         for (let i = 0; i < p.length; i++) {
           const u = p[i];
-          const r = Math.floor(u / cols), c = u % cols;
-          const adj = [];
-          if (r > 0) adj.push(u - cols);
-          if (r + 1 < rows) adj.push(u + cols);
-          if (c > 0) adj.push(u - 1);
-          if (c + 1 < cols) adj.push(u + 1);
+          let adj;
+          if (lvl.graph) {
+            adj = lvl.graph.adj[u] || [];
+          } else {
+            const r = Math.floor(u / cols), c = u % cols;
+            adj = [];
+            if (r > 0) adj.push(u - cols);
+            if (r + 1 < rows) adj.push(u + cols);
+            if (c > 0) adj.push(u - 1);
+            if (c + 1 < cols) adj.push(u + 1);
+          }
           for (const v of adj) {
             if (isWallBetween(lvl, u, v)) continue;
             const j = posMap.get(v);
@@ -1246,8 +1311,106 @@
       return rec.strokes <= countLinkComponents(lvl);
     }
 
+    function renderGraphBoard(lvl) {
+      const svg = $('boardSvg');
+      const g = lvl.graph;
+      const [vbW, vbH] = g.viewbox;
+      const n = g.polygons.length;
+      const curKey = `${currentPackId || pack.title}:${levelIdx}:graph:${g.shape}`;
+      let layerBase = svg.querySelector('#layerBase');
+      let layerDyn = svg.querySelector('#layerDyn');
+      let layerOver = svg.querySelector('#layerOver');
+      let layerEps = svg.querySelector('#layerEps');
+      if (!layerBase) {
+        svg.innerHTML = '<g id="layerBase"></g><g id="layerDyn"></g><g id="layerOver"></g><g id="layerEps"></g>';
+        layerBase = svg.querySelector('#layerBase');
+        layerDyn = svg.querySelector('#layerDyn');
+        layerOver = svg.querySelector('#layerOver');
+        layerEps = svg.querySelector('#layerEps');
+      }
+      const ptsStr = (poly) => poly.map((p) => `${p[0]},${p[1]}`).join(' ');
+      const cx = (i) => g.centers[i][0];
+      const cy = (i) => g.centers[i][1];
+      const cellScale = Math.max(22, Math.min(82, Math.sqrt((vbW * vbH) / Math.max(1, n)) * 0.72));
+
+      if (curKey !== staticLayerKey) {
+        staticLayerKey = curKey;
+        svg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
+        let baseOut = '';
+        for (let i = 0; i < n; i++) {
+          baseOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="#18181b" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
+        }
+        layerBase.innerHTML = baseOut;
+        layerOver.innerHTML = '';
+      }
+
+      let out = '';
+      if (isPeeking) {
+        for (let i = 0; i < n; i++) {
+          const v = lvl.sol[i];
+          if (v < 0) continue;
+          const col = colorHex(v);
+          out += `<polygon points="${ptsStr(g.polygons[i])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+        }
+        for (const [u, v] of g.edges) {
+          const cu = lvl.sol[u];
+          if (cu >= 0 && cu === lvl.sol[v]) {
+            out += `<line x1="${cx(u)}" y1="${cy(u)}" x2="${cx(v)}" y2="${cy(v)}" stroke="${colorHex(cu)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" opacity="0.7" />`;
+          }
+        }
+      } else {
+        for (const cKey of Object.keys(paths)) {
+          const c = Number(cKey);
+          const col = colorHex(c);
+          for (const idx of paths[c]) {
+            out += `<polygon points="${ptsStr(g.polygons[idx])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+          }
+        }
+        for (const cKey of Object.keys(paths)) {
+          const c = Number(cKey);
+          const p = paths[c];
+          if (!p || p.length < 2) continue;
+          const col = colorHex(c);
+          let d = `M ${cx(p[0])} ${cy(p[0])}`;
+          for (let i = 1; i < p.length; i++) d += ` L ${cx(p[i])} ${cy(p[i])}`;
+          const strokeCol = blockedColor === c ? '#fda4af' : col;
+          if (draggingColor === c) {
+            out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+          }
+          out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
+        }
+      }
+      layerDyn.innerHTML = out;
+
+      let epsOut = '';
+      const nowMs = performance.now();
+      for (const cKey of Object.keys(lvl.endpoints)) {
+        const c = Number(cKey);
+        const col = colorHex(c);
+        const done = !isPeeking && isColorComplete(lvl, c);
+        const isPop = popColors[c] && nowMs - popColors[c] < 380;
+        for (const idx of lvl.endpoints[c]) {
+          if (draggingColor === c) {
+            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.44}" fill="${col}" fill-opacity="0.22" />`;
+          }
+          if (isPop) {
+            epsOut += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.32}" fill="none" stroke="#ffffff" stroke-width="4" />`;
+          }
+          epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.30}" fill="${col}" stroke="${done ? '#ffffff' : '#09090b'}" stroke-width="${done ? 3.5 : 4}" />`;
+          if (showLabels) {
+            const ch = DOT_LABELS[c % DOT_LABELS.length];
+            epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(cellScale * 0.34)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${ch}</text>`;
+          } else {
+            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
+          }
+        }
+      }
+      layerEps.innerHTML = epsOut;
+    }
+
     function renderBoard() {
       const lvl = currentLevel();
+      if (lvl.graph) { renderGraphBoard(lvl); return; }
       const svg = $('boardSvg');
       const { rows, cols } = lvl;
       const pad = 8;
@@ -1480,10 +1643,31 @@
       layerEps.innerHTML = epsOut;
     }
 
+    function pointInPolygon(x, y, poly) {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i][0], yi = poly[i][1];
+        const xj = poly[j][0], yj = poly[j][1];
+        const intersect = ((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
     function cellFromEvent(e) {
       const svg = $('boardSvg');
       const lvl = currentLevel();
       const rect = svg.getBoundingClientRect();
+      if (lvl.graph) {
+        const [vbW, vbH] = lvl.graph.viewbox;
+        const x = ((e.clientX - rect.left) / rect.width) * vbW;
+        const y = ((e.clientY - rect.top) / rect.height) * vbH;
+        const polys = lvl.graph.polygons;
+        for (let i = 0; i < polys.length; i++) {
+          if (pointInPolygon(x, y, polys[i])) return i;
+        }
+        return -1;
+      }
       const pad = 8;
       const cell = 100;
       const vbW = lvl.cols * cell + pad * 2;
@@ -1629,7 +1813,7 @@
         }
       }
 
-      const stepOk = (isAdjacent(lvl.cols, head, idx) && !isWallBetween(lvl, head, idx)) || isWarpBetween(lvl, head, idx);
+      const stepOk = (isAdjacent(lvl, head, idx) && !isWallBetween(lvl, head, idx)) || isWarpBetween(lvl, head, idx);
       if (!stepOk) return false;
 
       // Don't enter a foreign endpoint
@@ -1695,7 +1879,7 @@
       if (!p0 || !p0.length) return;
       const startHead = p0[p0.length - 1];
       if (target === startHead) return;
-      if (isWarpBetween(lvl, startHead, target) || isAdjacent(lvl.cols, startHead, target)) {
+      if (lvl.graph || isWarpBetween(lvl, startHead, target) || isAdjacent(lvl, startHead, target)) {
         changed = trySingleStep(lvl, target);
       } else {
         // Fast/diagonal drag: greedily interpolate orthogonally toward target

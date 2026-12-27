@@ -950,6 +950,52 @@ def test_shapes_mask_generator_solver_verifier_and_pack_roundtrip() -> None:
     assert decoded["levels"][0][-1] == sorted(blocked)
 
 
+def test_graph_shapes_engine() -> None:
+    import random
+
+    from openflow.graph_shapes import (
+        build_figure8_board,
+        build_hex_board,
+        build_ring_board,
+        build_triangle_board,
+        export_graph_pack,
+        generate_graph_puzzle,
+        solve_graph_puzzle_sat,
+        verify_graph_solution,
+    )
+
+    boards = [
+        (build_hex_board(radius=2), 4, 19),
+        (build_ring_board(rings=3, sectors=8), 5, 24),
+        (build_triangle_board(side=5), 5, 25),
+        (build_figure8_board(sectors=8), 6, 32),
+    ]
+    exported = []
+    for board, n_colors, expected_cells in boards:
+        assert board.num_cells == expected_cells
+        assert len(board.edges) > 0
+        rng = random.Random(17 + expected_cells)
+        part = None
+        for _ in range(50):
+            part = generate_graph_puzzle(board, n_colors, True, rng, min_path_len=3, max_nodes=20000)
+            if part is not None:
+                break
+        assert part is not None, f"failed to generate for {board.name}"
+        sol, eps = part
+        ok, err = verify_graph_solution(board, sol, eps, True, True)
+        assert ok, f"{board.name}: {err}"
+        if fg.sat_available():
+            sols, _ = solve_graph_puzzle_sat(board, eps, True, True, 1)
+            assert len(sols) == 1
+            ok2, err2 = verify_graph_solution(board, sols[0], eps, True, True)
+            assert ok2, f"{board.name} sat: {err2}"
+        exported.append((board, sol, eps))
+
+    pack_json = export_graph_pack("Test Graph", exported)
+    assert pack_json["format"] == "openflow-graph-v1"
+    assert len(pack_json["levels"]) == 4
+
+
 
 
 
