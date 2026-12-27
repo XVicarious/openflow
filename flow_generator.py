@@ -358,6 +358,75 @@ def _parse_generation_config(cfg: dict) -> dict:
     }
 
 
+def _classify_solve_status(sols: list, uniqueness: str) -> str:
+    if not sols:
+        return "unsolvable"
+    if uniqueness == "unique" and len(sols) != 1:
+        return "rejected_not_unique"
+    if uniqueness == "multi" and len(sols) < 2:
+        return "rejected_not_multi"
+    return "accepted"
+
+
+def _build_level_entry(
+    level_num: int,
+    rows: int,
+    cols: int,
+    num_colors: int,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    res: dict,
+    puzzle_grid: list[list[int]],
+    walls_json: list,
+    warps_json: list,
+    links_json: list,
+    attempt: int,
+    effective_seed: int | None,
+    sig: bytes,
+) -> dict:
+    sols = res["sols"]
+    lvl_entry: dict = {
+        "level": level_num,
+        "rows": rows,
+        "cols": cols,
+        "num_colors": num_colors,
+        "fill_all": fill_all,
+        "forbid_self_touch": forbid_self_touch,
+        "solutions_found": len(sols),
+        "puzzle": puzzle_grid,
+        "endpoints": {LABELS[c]: [list(s), list(e)] for c, (s, e) in res["endpoints"].items()},
+        "solutions": sols,
+        "attempt": attempt,
+        "roll": res["roll"],
+        "seed": effective_seed,
+        "sig": sig.hex(),
+    }
+    if walls_json:
+        lvl_entry["walls"] = walls_json
+    if warps_json:
+        lvl_entry["warps"] = warps_json
+    if links_json:
+        lvl_entry["links"] = links_json
+    lvl_entry["metrics"] = compute_level_metrics(lvl_entry)
+    return lvl_entry
+
+
+def _streak_action(
+    cache_streak: int,
+    max_cache_streak: int,
+    effective_seed: int | None,
+    rotate_seed: bool,
+    seed_rotations: int,
+    max_seed_rotations: int,
+) -> str:
+    """Return 'continue', 'rotate', or 'stop' based on cache-hit streak policy."""
+    if max_cache_streak <= 0 or cache_streak < max_cache_streak:
+        return "continue"
+    if effective_seed is not None and rotate_seed and seed_rotations < max_seed_rotations:
+        return "rotate"
+    return "stop"
+
+
 def generate_levels(
     cfg: dict,
     existing_keys: set[str] | None = None,
@@ -593,14 +662,7 @@ def generate_levels(
                     if solve_capped:
                         stats["solver_capped"] += 1
 
-                    if not sols:
-                        status = "unsolvable"
-                    elif uniqueness == "unique" and len(sols) != 1:
-                        status = "rejected_not_unique"
-                    elif uniqueness == "multi" and len(sols) < 2:
-                        status = "rejected_not_multi"
-                    else:
-                        status = "accepted"
+                    status = _classify_solve_status(sols, uniqueness)
 
                     puzzle_grid = endpoints_to_grid(rows, cols, res["endpoints"])
                     res_walls = res.get("walls") or []
@@ -688,32 +750,22 @@ def generate_levels(
                         db_cache.add_emitted_key(rkey, dedupe_key)
                         pending_writes += 1
                         maybe_flush()
-                    lvl_entry = {
-                        "level": len(results) + 1,
-                        "rows": rows,
-                        "cols": cols,
-                        "num_colors": getattr(fut, "_roll_colors", color_min),
-                        "fill_all": fill_all,
-                        "forbid_self_touch": forbid_self_touch,
-                        "solutions_found": len(sols),
-                        "puzzle": puzzle_grid,
-                        "endpoints": {
-                            LABELS[c]: [list(s), list(e)]
-                            for c, (s, e) in res["endpoints"].items()
-                        },
-                        "solutions": sols,
-                        "attempt": getattr(fut, "_attempt", attempt),
-                        "roll": res["roll"],
-                        "seed": effective_seed,
-                        "sig": sig.hex(),
-                    }
-                    if walls_json:
-                        lvl_entry["walls"] = walls_json
-                    if warps_json:
-                        lvl_entry["warps"] = warps_json
-                    if links_json:
-                        lvl_entry["links"] = links_json
-                    lvl_entry["metrics"] = compute_level_metrics(lvl_entry)
+                    lvl_entry = _build_level_entry(
+                        level_num=len(results) + 1,
+                        rows=rows,
+                        cols=cols,
+                        num_colors=getattr(fut, "_roll_colors", color_min),
+                        fill_all=fill_all,
+                        forbid_self_touch=forbid_self_touch,
+                        res=res,
+                        puzzle_grid=puzzle_grid,
+                        walls_json=walls_json,
+                        warps_json=warps_json,
+                        links_json=links_json,
+                        attempt=getattr(fut, "_attempt", attempt),
+                        effective_seed=effective_seed,
+                        sig=sig,
+                    )
                     results.append(lvl_entry)
                     logger.debug(
                         "roll=%d: ACCEPTED level %d (solutions=%d, gen_nodes=%d, solve_nodes=%d)",
@@ -779,32 +831,35 @@ def generate_levels(
                                 reason,
                                 cache_streak,
                             )
-                            if max_cache_streak > 0 and cache_streak >= max_cache_streak:
-                                if (
-                                    effective_seed is not None
-                                    and rotate_seed
-                                    and seed_rotations < max_seed_rotations
-                                ):
-                                    effective_seed = int(effective_seed) + 1
-                                    seed_rotations += 1
-                                    master_rng = random.Random(effective_seed)
-                                    cache_streak = 0
-                                    logger.info(
-                                        "Hit %d consecutive cached layouts; rotating seed -> %d (%d/%d).",
-                                        max_cache_streak,
-                                        effective_seed,
-                                        seed_rotations,
-                                        max_seed_rotations,
-                                    )
-                                else:
-                                    logger.info(
-                                        "Hit %d consecutive cached layouts on seed=%s; stopping early "
-                                        "(run again to rotate seed, or bump 'seed').",
-                                        cache_streak,
-                                        effective_seed,
-                                    )
-                                    stop_reason = "cache_streak"
-                                    stop_submitting = True
+                            action = _streak_action(
+                                cache_streak,
+                                max_cache_streak,
+                                effective_seed,
+                                rotate_seed,
+                                seed_rotations,
+                                max_seed_rotations,
+                            )
+                            if action == "rotate":
+                                effective_seed = int(effective_seed) + 1  # type: ignore[arg-type]
+                                seed_rotations += 1
+                                master_rng = random.Random(effective_seed)
+                                cache_streak = 0
+                                logger.info(
+                                    "Hit %d consecutive cached layouts; rotating seed -> %d (%d/%d).",
+                                    max_cache_streak,
+                                    effective_seed,
+                                    seed_rotations,
+                                    max_seed_rotations,
+                                )
+                            elif action == "stop":
+                                logger.info(
+                                    "Hit %d consecutive cached layouts on seed=%s; stopping early "
+                                    "(run again to rotate seed, or bump 'seed').",
+                                    cache_streak,
+                                    effective_seed,
+                                )
+                                stop_reason = "cache_streak"
+                                stop_submitting = True
                             continue
 
                     if stop_submitting or stop_requested or len(results) >= num_levels:
