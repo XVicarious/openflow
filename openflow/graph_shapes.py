@@ -81,14 +81,57 @@ def _finalize_board(
     )
 
 
-def build_hex_board(radius: int = 2) -> GraphBoard:
-    """Build a pointy-top hexagonal honeycomb of the given axial radius."""
+def hex_axial_coords(radius: int) -> list[tuple[int, int]]:
+    """Return pointy-top axial (q, r) coordinates in the same order as `build_hex_board`."""
     coords: list[tuple[int, int]] = []
     for q in range(-radius, radius + 1):
         r1 = max(-radius, -q - radius)
         r2 = min(radius, -q + radius)
         for r in range(r1, r2 + 1):
             coords.append((q, r))
+    return coords
+
+
+def canon_hex_d6(values: list[int], radius: int) -> tuple[int, ...]:
+    """Canonicalize a hex-board cell array under D6 symmetry (12 rotations/reflections) and color relabeling."""
+    coords = hex_axial_coords(radius)
+    idx_map = {qr: i for i, qr in enumerate(coords)}
+
+    def relabel(seq: list[int]) -> tuple[int, ...]:
+        remap: dict[int, int] = {}
+        nxt = 0
+        out: list[int] = []
+        for v in seq:
+            if v < 0:
+                out.append(v)
+            else:
+                if v not in remap:
+                    remap[v] = nxt
+                    nxt += 1
+                out.append(remap[v])
+        return tuple(out)
+
+    best: tuple[int, ...] | None = None
+    for reflect in (False, True):
+        for rot in range(6):
+            mapped: list[int] = []
+            for q, r in coords:
+                x, y, z = q, -q - r, r
+                if reflect:
+                    x, y = y, x
+                for _ in range(rot):
+                    x, y, z = -z, -x, -y
+                mapped.append(values[idx_map[(x, z)]])
+            cand = relabel(mapped)
+            if best is None or cand < best:
+                best = cand
+    assert best is not None
+    return best
+
+
+def build_hex_board(radius: int = 2) -> GraphBoard:
+    """Build a pointy-top hexagonal honeycomb of the given axial radius."""
+    coords = hex_axial_coords(radius)
     idx_map = {qr: i for i, qr in enumerate(coords)}
     size = 1.0
     sqrt3 = math.sqrt(3.0)
@@ -409,6 +452,315 @@ def build_cube6_board(size: int = 2) -> GraphBoard:
         edge_kinds=tuple(edge_kinds_map.get(e, 0) for e in edges),
         mesh3d={"polys3d": polys3d, "normals3d": normals3d},
     )
+
+
+def _subdivide_triangle(
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+) -> list[list[tuple[float, float, float]]]:
+    def mid(p: tuple[float, float, float], q: tuple[float, float, float]) -> tuple[float, float, float]:
+        return ((p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5, (p[2] + q[2]) * 0.5)
+
+    ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
+    return [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+
+
+def _build_polyhedron_board(
+    name: str,
+    faces: list[tuple[int, list[tuple[float, float, float]]]],
+    target_r: float = 1.48,
+) -> GraphBoard:
+    """Build a closed rotatable 3D polyhedron GraphBoard from parent-tagged face loops."""
+    # Scale vertices uniformly so max vertex radius matches target_r.
+    max_r = max(
+        math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        for _, f in faces
+        for v in f
+    )
+    scale = target_r / max(max_r, 1e-6)
+
+    def qkey(pt: tuple[float, float, float]) -> tuple[int, int, int]:
+        return (round(pt[0] * 1000), round(pt[1] * 1000), round(pt[2] * 1000))
+
+    polys3d: list[list[list[float]]] = []
+    normals3d: list[list[float]] = []
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    face_ids: list[int] = []
+    edge_owners: dict[tuple[tuple[int, int, int], tuple[int, int, int]], list[int]] = {}
+
+    for fid, raw_verts in faces:
+        verts = [(round(v[0] * scale, 4), round(v[1] * scale, 4), round(v[2] * scale, 4)) for v in raw_verts]
+        cx = sum(v[0] for v in verts) / len(verts)
+        cy = sum(v[1] for v in verts) / len(verts)
+        cz = sum(v[2] for v in verts) / len(verts)
+        ux, uy, uz = verts[1][0] - verts[0][0], verts[1][1] - verts[0][1], verts[1][2] - verts[0][2]
+        vx, vy, vz = verts[2][0] - verts[0][0], verts[2][1] - verts[0][1], verts[2][2] - verts[0][2]
+        nx = uy * vz - uz * vy
+        ny = uz * vx - ux * vz
+        nz = ux * vy - uy * vx
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+        if nx * cx + ny * cy + nz * cz < 0:
+            nx, ny, nz = -nx, -ny, -nz
+            verts = list(reversed(verts))
+        idx = len(polys3d)
+        polys3d.append([list(v) for v in verts])
+        normals3d.append([round(nx, 5), round(ny, 5), round(nz, 5)])
+        face_ids.append(fid)
+        pts2 = [(v[0] * 150.0, -v[1] * 150.0) for v in verts]
+        raw_polys.append(pts2)
+        raw_centers.append((sum(p[0] for p in pts2) / len(pts2), sum(p[1] for p in pts2) / len(pts2)))
+        k_len = len(verts)
+        for k in range(k_len):
+            a, b = qkey(verts[k]), qkey(verts[(k + 1) % k_len])
+            ek = (a, b) if a < b else (b, a)
+            edge_owners.setdefault(ek, []).append(idx)
+
+    raw_edges: set[tuple[int, int]] = set()
+    edge_kinds_map: dict[tuple[int, int], int] = {}
+    for owners in edge_owners.values():
+        if len(owners) == 2:
+            u, v = (owners[0], owners[1]) if owners[0] < owners[1] else (owners[1], owners[0])
+            raw_edges.add((u, v))
+            edge_kinds_map[(u, v)] = 2 if face_ids[u] != face_ids[v] else 0
+
+    edges = tuple(sorted(raw_edges))
+    n = len(polys3d)
+    adj_lists: list[list[int]] = [[] for _ in range(n)]
+    for u, v in edges:
+        adj_lists[u].append(v)
+        adj_lists[v].append(u)
+    return GraphBoard(
+        name=name,
+        polygons=tuple(tuple(p) for p in raw_polys),
+        centers=tuple(raw_centers),
+        edges=edges,
+        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
+        viewbox=(600.0, 600.0),
+        face_ids=tuple(face_ids),
+        edge_kinds=tuple(edge_kinds_map.get(e, 0) for e in edges),
+        mesh3d={"polys3d": polys3d, "normals3d": normals3d},
+    )
+
+
+def build_tetrahedron_board(subdiv: int = 1) -> GraphBoard:
+    """Build a rotatable tetrahedron (`4 * 4**subdiv` triangular cells)."""
+    verts = [(1.0, 1.0, 1.0), (1.0, -1.0, -1.0), (-1.0, 1.0, -1.0), (-1.0, -1.0, 1.0)]
+    tris = [(0, 1, 2), (0, 2, 3), (0, 3, 1), (1, 3, 2)]
+    faces: list[tuple[int, list[tuple[float, float, float]]]] = []
+    for fid, (i, j, k) in enumerate(tris):
+        cur = [[verts[i], verts[j], verts[k]]]
+        for _ in range(subdiv):
+            nxt: list[list[tuple[float, float, float]]] = []
+            for a, b, c in cur:
+                nxt.extend(_subdivide_triangle(a, b, c))
+            cur = nxt
+        for t in cur:
+            faces.append((fid, t))
+    return _build_polyhedron_board(f"tetra-s{subdiv}", faces, target_r=1.55)
+
+
+def build_octahedron_board(subdiv: int = 1) -> GraphBoard:
+    """Build a rotatable octahedron (`8 * 4**subdiv` triangular cells)."""
+    verts = [
+        (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0), (0.0, -1.0, 0.0),
+        (0.0, 0.0, 1.0), (0.0, 0.0, -1.0),
+    ]
+    tris = [
+        (0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4),
+        (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5),
+    ]
+    faces: list[tuple[int, list[tuple[float, float, float]]]] = []
+    for fid, (i, j, k) in enumerate(tris):
+        cur = [[verts[i], verts[j], verts[k]]]
+        for _ in range(subdiv):
+            nxt: list[list[tuple[float, float, float]]] = []
+            for a, b, c in cur:
+                nxt.extend(_subdivide_triangle(a, b, c))
+            cur = nxt
+        for t in cur:
+            faces.append((fid, t))
+    return _build_polyhedron_board(f"octa-s{subdiv}", faces, target_r=1.52)
+
+
+def build_dodecahedron_board() -> GraphBoard:
+    """Build a rotatable 12-face regular dodecahedron (pentagonal cells)."""
+    phi = (1.0 + math.sqrt(5.0)) / 2.0
+    inv = 1.0 / phi
+    verts = [
+        (sx, sy, sz) for sx in (-1.0, 1.0) for sy in (-1.0, 1.0) for sz in (-1.0, 1.0)
+    ] + [
+        (0.0, sy * inv, sz * phi) for sy in (-1.0, 1.0) for sz in (-1.0, 1.0)
+    ] + [
+        (sx * inv, sy * phi, 0.0) for sx in (-1.0, 1.0) for sy in (-1.0, 1.0)
+    ] + [
+        (sx * phi, 0.0, sz * inv) for sx in (-1.0, 1.0) for sz in (-1.0, 1.0)
+    ]
+    # Find the 12 pentagonal face planes from edge graph (shortest nonzero distance).
+    n = len(verts)
+    edge_len = 2.0 * inv
+    tol = 0.05
+    adj: list[list[int]] = [[] for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = math.dist(verts[i], verts[j])
+            if abs(d - edge_len) < tol:
+                adj[i].append(j)
+                adj[j].append(i)
+    # Collect unique 5-cycles that are coplanar (regular faces).
+    seen_sets: set[frozenset[int]] = set()
+    faces: list[tuple[int, list[tuple[float, float, float]]]] = []
+
+    def dist_to_plane(p: tuple[float, float, float], nvec: tuple[float, float, float], d0: float) -> float:
+        return abs(p[0] * nvec[0] + p[1] * nvec[1] + p[2] * nvec[2] - d0)
+
+    def dfs(start: int, path: list[int]) -> None:
+        if len(path) == 5:
+            if start in adj[path[-1]]:
+                fs = frozenset(path)
+                if fs not in seen_sets:
+                    a, b, c = verts[path[0]], verts[path[1]], verts[path[2]]
+                    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+                    vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+                    nx = uy * vz - uz * vy
+                    ny = uz * vx - ux * vz
+                    nz = ux * vy - uy * vx
+                    nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+                    if nlen > 1e-6:
+                        nv = (nx / nlen, ny / nlen, nz / nlen)
+                        d0 = a[0] * nv[0] + a[1] * nv[1] + a[2] * nv[2]
+                        if all(dist_to_plane(verts[idx], nv, d0) < 0.05 for idx in path):
+                            seen_sets.add(fs)
+                            faces.append((len(faces), [verts[idx] for idx in path]))
+            return
+        cur = path[-1]
+        for nxt in adj[cur]:
+            if nxt > start and nxt not in path:
+                dfs(start, path + [nxt])
+
+    for i in range(n):
+        dfs(i, [i])
+    return _build_polyhedron_board("dodecahedron", faces, target_r=1.48)
+
+
+    for i in range(n):
+        dfs(i, [i])
+    return _build_polyhedron_board("dodecahedron", faces, target_r=1.48)
+
+
+def build_oval_board(rings: int = 2, sectors: int = 12, stretch_x: float = 1.65) -> GraphBoard:
+    """Build an elliptical/oval concentric track of annular wedge cells."""
+    r_base = 0.75
+    r_step = 0.72
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    edges: set[tuple[int, int]] = set()
+    for ri in range(rings):
+        r_in = r_base + ri * r_step
+        r_out = r_in + r_step
+        r_mid = (r_in + r_out) / 2.0
+        for si in range(sectors):
+            a0 = 2.0 * math.pi * si / sectors - math.pi / 2.0
+            a1 = 2.0 * math.pi * (si + 1) / sectors - math.pi / 2.0
+            am = (a0 + a1) / 2.0
+            poly = _wedge_poly(0.0, 0.0, r_in, r_out, a0, a1, arc_steps=5)
+            raw_polys.append([(x * stretch_x, y) for x, y in poly])
+            raw_centers.append((r_mid * math.cos(am) * stretch_x, r_mid * math.sin(am)))
+    for ri in range(rings):
+        for si in range(sectors):
+            u = ri * sectors + si
+            v_next = ri * sectors + ((si + 1) % sectors)
+            edges.add((min(u, v_next), max(u, v_next)))
+            if ri + 1 < rings:
+                v_out = (ri + 1) * sectors + si
+                edges.add((min(u, v_out), max(u, v_out)))
+    return _finalize_board(f"oval-{rings}x{sectors}", raw_polys, raw_centers, edges)
+
+
+def build_star_board(points: int = 6) -> GraphBoard:
+    """Build a star-shaped polygon board: central polygon + inner ring + outer star tips."""
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    edges: set[tuple[int, int]] = set()
+    r_hub = 0.9
+    r_mid = 1.75
+    r_tip = 2.85
+    # Cell 0: central regular `points`-gon
+    hub_poly = [
+        (r_hub * math.cos(2 * math.pi * k / points - math.pi / 2), r_hub * math.sin(2 * math.pi * k / points - math.pi / 2))
+        for k in range(points)
+    ]
+    raw_polys.append(hub_poly)
+    raw_centers.append((0.0, 0.0))
+    # Ring 1: `points` inner trapezoids (indices 1..points)
+    for k in range(points):
+        a0 = 2 * math.pi * k / points - math.pi / 2
+        a1 = 2 * math.pi * (k + 1) / points - math.pi / 2
+        am = (a0 + a1) / 2
+        p0 = (r_hub * math.cos(a0), r_hub * math.sin(a0))
+        p1 = (r_hub * math.cos(a1), r_hub * math.sin(a1))
+        p2 = (r_mid * math.cos(a1), r_mid * math.sin(a1))
+        p3 = (r_mid * math.cos(a0), r_mid * math.sin(a0))
+        raw_polys.append([p0, p1, p2, p3])
+        rc = (r_hub + r_mid) * 0.5
+        raw_centers.append((rc * math.cos(am), rc * math.sin(am)))
+        edges.add((0, 1 + k))
+        edges.add((min(1 + k, 1 + (k + 1) % points), max(1 + k, 1 + (k + 1) % points)))
+    # Ring 2: `points` triangular star points (indices points+1..2*points)
+    for k in range(points):
+        a0 = 2 * math.pi * k / points - math.pi / 2
+        a1 = 2 * math.pi * (k + 1) / points - math.pi / 2
+        am = (a0 + a1) / 2
+        p0 = (r_mid * math.cos(a0), r_mid * math.sin(a0))
+        p1 = (r_mid * math.cos(a1), r_mid * math.sin(a1))
+        tip = (r_tip * math.cos(am), r_tip * math.sin(am))
+        raw_polys.append([p0, p1, tip])
+        raw_centers.append(((p0[0] + p1[0] + tip[0]) / 3.0, (p0[1] + p1[1] + tip[1]) / 3.0))
+        edges.add((1 + k, points + 1 + k))
+    return _finalize_board(f"star-{points}", raw_polys, raw_centers, edges)
+
+
+def build_diamond_tiling_board(rows: int = 4, cols: int = 4) -> GraphBoard:
+    """Build a rhombic/diamond grid board with staggered diamond cells."""
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    idx_map: dict[tuple[int, int], int] = {}
+    for r in range(rows):
+        for c in range(cols):
+            cx = c * 2.0 + (1.0 if r % 2 else 0.0)
+            cy = r * 1.0
+            idx_map[(r, c)] = len(raw_polys)
+            raw_polys.append([(cx, cy - 1.0), (cx + 1.0, cy), (cx, cy + 1.0), (cx - 1.0, cy)])
+            raw_centers.append((cx, cy))
+    edges: set[tuple[int, int]] = set()
+    for (r, c), u in idx_map.items():
+        if r % 2 == 0:
+            nbrs = ((r - 1, c - 1), (r - 1, c), (r + 1, c - 1), (r + 1, c))
+        else:
+            nbrs = ((r - 1, c), (r - 1, c + 1), (r + 1, c), (r + 1, c + 1))
+        for nr, nc in nbrs:
+            v = idx_map.get((nr, nc))
+            if v is not None and u < v:
+                edges.add((u, v))
+    return _finalize_board(f"rhombic-{rows}x{cols}", raw_polys, raw_centers, edges)
+
+
+def build_celtic_knot_board() -> tuple[GraphBoard, list[tuple[int, int, int, int, int]]]:
+    """Build a 2-ring woven Celtic knot topology with crossing bridge metadata."""
+    b = build_oval_board(rings=2, sectors=8, stretch_x=1.45)
+    # Mark two opposite outer-inner pairs as crossing bridge cells (node, a1, a2, b1, b2)
+    bridges: list[tuple[int, int, int, int, int]] = []
+    for si in (0, 4):
+        u = si
+        a1 = (si - 1) % 8
+        a2 = (si + 1) % 8
+        b1 = 8 + si
+        b2 = (si + 4) % 8
+        bridges.append((u, a1, a2, b1, b2))
+    return b, bridges
 
 
 def verify_graph_solution(

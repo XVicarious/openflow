@@ -231,6 +231,39 @@ def generate_shape_mask(rows: int, cols: int, shape: str) -> list[int]:
     return sorted(out)
 
 
+def generate_amoeba_mask(
+    rows: int,
+    cols: int,
+    target_active_ratio: float = 0.72,
+    rng: object | None = None,
+) -> list[int]:
+    """Generate an organic connected Inkblot/Amoeba void-cell mask via flood growth."""
+    import random as _random
+
+    rgen = rng if rng is not None else _random.Random()
+    total = rows * cols
+    target = max(9, min(total - 1, round(total * target_active_ratio)))
+    start = (rows // 2) * cols + (cols // 2)
+    active: set[int] = {start}
+    frontier: list[int] = []
+
+    def push_nbrs(u: int) -> None:
+        r, c = divmod(u, cols)
+        for nr, nc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+            if 0 <= nr < rows and 0 <= nc < cols:
+                v = nr * cols + nc
+                if v not in active and v not in frontier:
+                    frontier.append(v)
+
+    push_nbrs(start)
+    while len(active) < target and frontier:
+        idx = int(rgen.random() * len(frontier))  # type: ignore[union-attr]
+        cell = frontier.pop(idx)
+        active.add(cell)
+        push_nbrs(cell)
+    return sorted(u for u in range(total) if u not in active)
+
+
 def normalize_links(
     links: object,
     rows: int,

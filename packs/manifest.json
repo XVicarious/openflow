@@ -214,6 +214,44 @@
       "bytes": 1713
     },
     {
+      "id": "interval-5x8",
+      "title": "Interval (5x8)",
+      "file": "interval-5x8.flp.gz",
+      "levels": 10,
+      "sizes": [
+        "5x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 37.28,
+      "difficulty": "Medium",
+      "bytes": 416
+    },
+    {
+      "id": "kids-4x4",
+      "title": "Kids Pack (4x4)",
+      "file": "kids-4x4.flp.gz",
+      "levels": 10,
+      "sizes": [
+        "4x4"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 33.84,
+      "difficulty": "Easy",
+      "bytes": 264
+    },
+    {
       "id": "links-2loop-6x6",
       "title": "Links 2-Loop 6x6",
       "file": "links-2loop-6x6.flp.gz",
@@ -499,6 +537,25 @@
       "bytes": 248662
     },
     {
+      "id": "shapes-amoeba-7x7",
+      "title": "Inkblot Amoeba (7x7)",
+      "file": "shapes-amoeba-7x7.flp.gz",
+      "levels": 10,
+      "sizes": [
+        "7x7"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 36.73,
+      "difficulty": "Medium",
+      "bytes": 496
+    },
+    {
       "id": "shapes-corners-6x6",
       "title": "Shape Corners 6x6 (Sample)",
       "file": "shapes-corners-6x6.flp.gz",
@@ -575,6 +632,27 @@
       "bytes": 190
     },
     {
+      "id": "shapes-extra-sample",
+      "title": "Shapes Extra (Sample)",
+      "file": "shapes-extra-sample.flp.gz",
+      "levels": 9,
+      "sizes": [
+        "oval-2x12",
+        "rhombic-4x4",
+        "star-6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 1879
+    },
+    {
       "id": "shapes-graph-sample",
       "title": "Graph Shapes (Sample)",
       "file": "shapes-graph-sample.flp.gz",
@@ -597,6 +675,25 @@
       "bytes": 4005
     },
     {
+      "id": "shapes-hex-r3",
+      "title": "Hexes (Radius 3)",
+      "file": "shapes-hex-r3.flp.gz",
+      "levels": 10,
+      "sizes": [
+        "hex-r3"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 1175
+    },
+    {
       "id": "shapes-lshape-6x6",
       "title": "Shape Lshape 6x6 (Sample)",
       "file": "shapes-lshape-6x6.flp.gz",
@@ -614,6 +711,28 @@
       "avg_fun_score": 34.76,
       "difficulty": "Easy",
       "bytes": 199
+    },
+    {
+      "id": "solids3d-sample",
+      "title": "3D Solids (Sample)",
+      "file": "solids3d-sample.flp.gz",
+      "levels": 12,
+      "sizes": [
+        "cube6-3",
+        "dodecahedron",
+        "octa-s1",
+        "tetra-s1"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 2642
     },
     {
       "id": "standard-10x10",
@@ -747,6 +866,25 @@
       "avg_fun_score": 45.34,
       "difficulty": "Hard",
       "bytes": 4691
+    },
+    {
+      "id": "tower-9x4",
+      "title": "Tower (9x4)",
+      "file": "tower-9x4.flp.gz",
+      "levels": 10,
+      "sizes": [
+        "9x4"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 30.38,
+      "difficulty": "Easy",
+      "bytes": 419
     },
     {
       "id": "warps-h-10x10",

@@ -161,6 +161,7 @@
       <button id="btnLabels" title="Toggle color-blind letter labels on dots" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 transition cursor-pointer">Labels: Off</button>
       <button id="btnHaptics" title="Toggle vibration haptics (Android/supported browsers)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Vibe: On</button>
       <button id="btnDaily" title="Play today's Daily puzzle" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 transition cursor-pointer">Daily</button>
+      <button id="btnWeekly" title="Play this week's challenge puzzle" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Weekly</button>
       <button id="btnTimeTrial" title="90-second Time Trial sprint" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Trial: 90s</button>
       <button id="btnResetZoom" title="Reset board zoom" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-200 transition cursor-pointer">1.0×</button>
     </div>
@@ -1639,12 +1640,16 @@
             for (const idx of lvl.endpoints[c]) {
               if (isVis(idx)) continue;
               const poly = g.polygons[idx];
-              if (!poly || poly.length !== 4) continue;
-              const p0 = poly[0], p1 = poly[1], p3 = poly[3];
-              const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
-              const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
-              const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
-              baseOut += `<g opacity="0.26" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})" pointer-events="none"><circle cx="0" cy="0" r="0.54" fill="${col}" stroke="#e4e4e7" stroke-width="${(2 / edgeScale).toFixed(4)}" stroke-dasharray="${(4 / edgeScale).toFixed(4)} ${(3 / edgeScale).toFixed(4)}" /></g>`;
+              if (!poly || poly.length < 3) continue;
+              if (poly.length === 4) {
+                const p0 = poly[0], p1 = poly[1], p3 = poly[3];
+                const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
+                const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
+                const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
+                baseOut += `<g opacity="0.26" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})" pointer-events="none"><circle cx="0" cy="0" r="0.54" fill="${col}" stroke="#e4e4e7" stroke-width="${(2 / edgeScale).toFixed(4)}" stroke-dasharray="${(4 / edgeScale).toFixed(4)} ${(3 / edgeScale).toFixed(4)}" /></g>`;
+              } else {
+                baseOut += `<circle opacity="0.26" cx="${cx(idx)}" cy="${cy(idx)}" r="${(cellScale * 0.24).toFixed(1)}" fill="${col}" stroke="#e4e4e7" stroke-width="2" stroke-dasharray="4 3" pointer-events="none" />`;
+              }
             }
           }
         }
@@ -1734,10 +1739,13 @@
       const flushDot3D = (fi, r3, fill, opacity = 1) => {
         if (!isVis(fi)) return '';
         const p3 = g.mesh3d.polys3d[fi];
-        const p0 = g._proj(g._rot(p3[0])), p1 = g._proj(g._rot(p3[1])), p3p = g._proj(g._rot(p3[3]));
-        const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
-        const vx = (p3p[0] - p0[0]) * 0.5, vy = (p3p[1] - p0[1]) * 0.5;
-        return `<g opacity="${opacity}" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(fi)} ${cy(fi)})" pointer-events="none"><circle cx="0" cy="0" r="${r3}" fill="${fill}" /></g>`;
+        if (p3.length === 4) {
+          const p0 = g._proj(g._rot(p3[0])), p1 = g._proj(g._rot(p3[1])), p3p = g._proj(g._rot(p3[3]));
+          const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
+          const vx = (p3p[0] - p0[0]) * 0.5, vy = (p3p[1] - p0[1]) * 0.5;
+          return `<g opacity="${opacity}" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(fi)} ${cy(fi)})" pointer-events="none"><circle cx="0" cy="0" r="${r3}" fill="${fill}" /></g>`;
+        }
+        return `<circle cx="${cx(fi)}" cy="${cy(fi)}" r="${(cellScale * 0.24 * (r3 / 0.36)).toFixed(1)}" fill="${fill}" opacity="${opacity}" pointer-events="none" />`;
       };
 
       const segPath = (u, v) => {
@@ -3330,6 +3338,12 @@
       return h >>> 0;
     }
     function recordDailySolveIfMatch() {
+      if (weeklyTarget && currentPackId === weeklyTarget.packId && levelIdx === weeklyTarget.levelIdx) {
+        try {
+          localStorage.setItem(WEEKLY_KEY, JSON.stringify({ lastWeek: weeklyTarget.week }));
+        } catch {}
+        updateWeeklyButton();
+      }
       if (!dailyTarget || currentPackId !== dailyTarget.packId || levelIdx !== dailyTarget.levelIdx) return;
       const st = loadDailyState();
       if (st.lastDate === dailyTarget.date) return;
@@ -3358,6 +3372,41 @@
           await loadRemotePack(resolvePackUrl(chosen.file), pid);
         } catch (err) {
           showToast('Failed to load daily pack: ' + err.message, true);
+          return;
+        }
+      }
+      loadLevel(lvl);
+    }
+
+    const WEEKLY_KEY = 'openflow:weekly_v1';
+    let weeklyTarget = null;
+    function utcWeekKey() {
+      const d = new Date();
+      const jan1 = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+      const week = Math.ceil((((d - jan1) / 86400000) + jan1.getUTCDay() + 1) / 7);
+      return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+    }
+    function updateWeeklyButton() {
+      try {
+        const st = JSON.parse(localStorage.getItem(WEEKLY_KEY) || '{}');
+        $('btnWeekly').textContent = st.lastWeek === utcWeekKey() ? 'Weekly ✓' : 'Weekly';
+      } catch {}
+    }
+    async function startWeeklyPuzzle() {
+      if (!manifestPacks.length) return;
+      const wk = utcWeekKey();
+      const hard = manifestPacks.filter((p) => p.difficulty === 'Hard' || p.difficulty === 'Expert');
+      const pool = hard.length ? hard : manifestPacks;
+      const h = dailyHash(`openflow-weekly:${wk}`);
+      const chosen = pool[h % pool.length];
+      const lvl = Math.floor(h / 991) % Math.max(1, chosen.levels || 1);
+      const pid = chosen.id || chosen.file;
+      weeklyTarget = { week: wk, packId: pid, levelIdx: lvl };
+      if (currentPackId !== pid) {
+        try {
+          await loadRemotePack(resolvePackUrl(chosen.file), pid);
+        } catch (err) {
+          showToast('Failed to load weekly pack: ' + err.message, true);
           return;
         }
       }
@@ -3483,10 +3532,12 @@
     boardWrap.addEventListener('pointercancel', endTouch);
 
     $('btnDaily').addEventListener('click', startDailyPuzzle);
+    $('btnWeekly').addEventListener('click', startWeeklyPuzzle);
     $('btnTimeTrial').addEventListener('click', toggleTimeTrial);
     $('btnResetZoom').addEventListener('click', resetBoardZoom);
     $('btnSettings').addEventListener('click', renderStatsPanel);
     updateDailyButton();
+    updateWeeklyButton();
 
     $('btnSound').addEventListener('click', () => {
       soundEnabled = !soundEnabled;

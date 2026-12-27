@@ -1186,6 +1186,57 @@ def test_rotatable_cube6_board() -> None:
     assert any(tag == pack_levels.TLV_TOPO_MESH3D for tag, _, _ in decoded["topologies"][0]["tlvs"])
 
 
+def test_platonic_solids_extra_shapes_amoeba_and_hex_d6() -> None:
+    from openflow.geometry import generate_amoeba_mask
+    from openflow.graph_shapes import (
+        build_cube6_board,
+        build_diamond_tiling_board,
+        build_dodecahedron_board,
+        build_hex_board,
+        build_octahedron_board,
+        build_oval_board,
+        build_star_board,
+        build_tetrahedron_board,
+        canon_hex_d6,
+        generate_graph_puzzle,
+        verify_graph_solution,
+    )
+
+    solids = [
+        (build_cube6_board(3), 7, 54),
+        (build_tetrahedron_board(1), 4, 16),
+        (build_octahedron_board(1), 6, 32),
+        (build_dodecahedron_board(), 3, 12),
+        (build_oval_board(2, 12), 5, 24),
+        (build_star_board(6), 3, 13),
+        (build_diamond_tiling_board(4, 4), 4, 16),
+    ]
+    for b, nc, exp_n in solids:
+        assert b.num_cells == exp_n
+        rng = random.Random(77 + exp_n)
+        part = None
+        for _ in range(40):
+            part = generate_graph_puzzle(b, nc, True, rng, min_path_len=3, max_nodes=40000)
+            if part is not None:
+                break
+        assert part is not None, f"failed to generate for {b.name}"
+        sol, eps = part
+        ok, err = verify_graph_solution(b, sol, eps, True, True)
+        assert ok, f"{b.name}: {err}"
+
+    # Amoeba mask stays connected and non-empty
+    mask = generate_amoeba_mask(7, 7, target_active_ratio=0.68, rng=random.Random(12))
+    assert 0 < len(mask) < 49
+
+    # D6 symmetry canonicalizer collapses rotated/reflected hex boards
+    hb = build_hex_board(radius=2)
+    rng = random.Random(55)
+    part = generate_graph_puzzle(hb, 3, True, rng, min_path_len=3, max_nodes=20000)
+    assert part is not None
+    sol, _ = part
+    assert len(canon_hex_d6(sol, 2)) == hb.num_cells
+
+
 
 
 

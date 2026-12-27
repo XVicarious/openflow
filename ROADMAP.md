@@ -16,9 +16,10 @@ Tracking completed work, near-term features, and future ideas.
 - Pre-generated packs in `packs/` including 7 sample packs for Möbius, Klein, and masked Shapes, plus `graph-shapes-sample.json`, indexed in `packs/manifest.json`.
 - Playable web UI (`flow_player.html`) with inlined static Tailwind CSS, layered SVG rendering, incremental level grid updates, cached pack progress, lazy `dupSet`, `?pack=&level=` deep links, **smart single-step hints**, **Daily puzzle & streaks**, **Time Trial mode**, **stats & achievements**, **touch/wheel zoom & pan**, viewer/curator mode, settings/palettes/haptics/plops, and GitHub Pages deployment.
 - **`FLPK v2`** binary format (`openflow/pack.py` + `flow_player.html`) with deduplicated `topologies[]`, quantized `uint16` vertices, inline `VOID_BYTE` (`0x7E`) masks, pack/level TLV extensions, and `TLV_TOPO_MESH3D`.
-- **3D Cubes**: isometric `cube-3`, `triple-cube-2`, `cube-stacks`, `cubic-amoeba` (`packs/cubes-sample.flp.gz`), plus **rotatable 6-face 3D Cube** `cube6-2` with perspective culling, ghosted back-face dots, and true 3D projected ribbon pipes (`packs/cube3d-sample.flp.gz`).
+- **3D Cubes & Solids**: isometric `cube-3`, `triple-cube-2`, `cube-stacks`, `cubic-amoeba` (`packs/cubes-sample.flp.gz`), plus **rotatable 3D solids** `cube6-2` (`packs/cube3d-sample.flp.gz`), `cube6-3`, `tetra-s1`, `octa-s1`, and `dodecahedron` (`packs/solids3d-sample.flp.gz`) with perspective culling, ghosted back-face dots, and true 3D projected ribbon pipes.
+- **Additional Shapes & Classic Packs**: `oval-2x12`, `star-6`, `rhombic-4x4` (`packs/shapes-extra-sample.flp.gz`), **Hexes `radius=3`** with D6 symmetry dedupe (`packs/shapes-hex-r3.flp.gz`), **Inkblot Amoeba** (`packs/shapes-amoeba-7x7.flp.gz`), **Kids** (`packs/kids-4x4.flp.gz`), **Interval** (`packs/interval-5x8.flp.gz`), and **Tower** (`packs/tower-9x4.flp.gz`).
 - `flow-pack --audit` supporting `.json` / `.jsonl` / `.flp` / `.gz` with duplicate breakdown, feature counts, color histogram, and solution/difficulty metrics.
-- Automated `pytest` suite (34 tests, including inline JS `node --check`) and `ruff` linting.
+- Automated `pytest` suite (35 tests, including inline JS `node --check`) and `ruff` linting.
 
 ## Near-Term
 - [x] **Bridges pack (`FLAG_HAS_BRIDGES`)**
@@ -37,32 +38,20 @@ Tracking completed work, near-term features, and future ideas.
 - [x] **Refactor `generate_levels()` further**
   - Extracted `_log_solver_outcome()` and `_advance_cache_streak()` helpers in `flow_generator.py`.
 - [x] **Player polish**
-  - Done: undo/reset/hint shortcuts (`Z`/`R`/`H`), smart single-step hints, touch/wheel zoom & pan, and "Next Pack" button.
-  - Remaining: optional cell highlight on large `15×15`–`16×16` boards.
-- [ ] **Pack variety**
-  - Partial-fill (`fill_all=False`) packs, rectangular boards (`5×8`, `6×10`), and combined packs (e.g., Courtyard + Warps).
-- [ ] **Difficulty grading**
-  - Label packs/levels by solver nodes, turns, and branching factor.
+  - Done: undo/reset/hint shortcuts (`Z`/`R`/`H`), smart single-step hints, touch/wheel zoom & pan, active row/col crosshair highlight, Daily & Weekly puzzles, and "Next Pack" button.
+- [x] **Pack variety**
+  - Generated rectangular (`interval-5x8`, `tower-9x4`), `kids-4x4`, `shapes-amoeba-7x7`, and `shapes-hex-r3` packs with FLPK v2 difficulty metrics.
+  - Remaining: `fill_all=False` partial-fill (needs stricter generator/uniqueness recipe) and combined packs (e.g., Courtyard + Warps).
+- [x] **Difficulty grading**
+  - Pack-level `avg_fun_score` & `difficulty` tiers in `manifest.json`; per-level `TLV_METRICS` in FLPK v2.
 - [x] **CI hygiene**
   - Added `.github/workflows/ci.yml` running `uv run ruff check` and `uv run pytest -v` (with Node 22 for inline JS syntax checks and SHA-256 git checkout).
   - Remaining: upgrade actions in `.github/workflows/pages.yml` as Node 24 becomes default.
 
 ## Future / Big Ideas
-- [ ] **More 3D Solids & Larger Cubes (`GraphBoard` + `mesh3d`)**
-  - Larger rotatable 6-face cubes (`3×3`, `4×4`).
-  - Rotatable **Pyramid / Tetrahedron**, **Octahedron**, and **Dodecahedron** topologies.
-- [ ] **More *Flow Free: Shapes* Layouts (`GraphBoard` + Bridges)**
-  - **Oval** track (figure-8 currently on back burner pending cleaner crossing UX).
-  - **Celtic** & **Knot** boards (crossing loops using graph-level bridge edges).
-  - **Polygon** & **Star** tilings (mixed degree cells, Cairo/rhombic grids).
+- [ ] **Remaining Long-Term Ideas**
+  - **Celtic** & **Knot** boards (crossing loops with graph-level bridge renderer & SAT expansion).
   - **Party** & **Animal** themed silhouettes (custom mask/SVG import).
-- [ ] **Classic *Flow Free* Wiki Pack Varieties**
-  - **Inkblot** / **Amoeba** (organic random connected shape masks via flood-grown cutouts).
-  - **Rainbow** (color-progression/ordered difficulty packs).
-  - **Interval** & **Tower** (rectangular and tall narrow strips with structured wall/corridor layouts).
-  - **Extreme** & **Mega Mania** (high-node/high-branching `14×14–16×16` packs).
-  - **Kids Pack** (friendly `4×4`–`5×5` low-color packs).
-- [ ] **Format & Community Tooling**
+  - **Extreme** & **Mega Mania** (`14×14–16×16` high-node packs) & **Rainbow** progression pack.
   - **In-browser custom shape & level editor** with URL-encoded puzzle sharing.
-  - **Full Hexes mode**: D6 symmetry deduplication + large `radius=3..5` packs.
-  - **Weekly puzzles** (extend Daily picker with weekly challenge + leaderboard/history).
+  - **Larger rotatable 3D cubes** (`4×4`) and Hexes (`radius=4..5`).
