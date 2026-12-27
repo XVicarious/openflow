@@ -67,6 +67,18 @@ class MetricEventReq(BaseModel):
     event: str = Field(pattern=r"^(visit|solve|trial)$")
 
 
+class PlayerAdminPatchReq(BaseModel):
+    is_admin: bool
+
+
+class PlayerPasswordReq(BaseModel):
+    password: str = Field(min_length=6, max_length=128)
+
+
+class AdminConfigReq(BaseModel):
+    allow_registration: bool
+
+
 class GenJobReq(BaseModel):
     rows: int = Field(default=6, ge=4, le=16)
     cols: int = Field(default=6, ge=4, le=16)
@@ -101,7 +113,7 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     session_days = max(1, int(os.environ.get("SESSION_DAYS", "30")))
     static_root = static_dir or Path(os.environ.get("OPENFLOW_STATIC_DIR", "."))
 
-    state: dict[str, Any] = {"store": store}
+    state: dict[str, Any] = {"store": store, "allow_reg": allow_reg}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -188,11 +200,11 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"ok": True, "version": 1, "registration": allow_reg}
+        return {"ok": True, "version": 1, "registration": bool(state["allow_reg"])}
 
     @app.post("/api/auth/register")
     def register(req: RegisterReq, response: Response, db: Any = Depends(get_store)) -> dict[str, Any]:
-        if not allow_reg:
+        if not state["allow_reg"]:
             raise HTTPException(status_code=403, detail="Registration is disabled")
         try:
             player = db.register_player(req.username, req.password, req.display_name)
@@ -396,7 +408,51 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         _admin: dict[str, Any] = Depends(require_admin),
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
-        return {"players": db.list_players(limit=200)}
+        return {"players": db.list_players(limit=200), "allow_registration": bool(state["allow_reg"])}
+
+    @app.patch("/api/admin/config")
+    def admin_patch_config(
+        req: AdminConfigReq,
+        _admin: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        state["allow_reg"] = bool(req.allow_registration)
+        return {"ok": True, "allow_registration": bool(state["allow_reg"])}
+
+    @app.patch("/api/admin/players/{player_id}")
+    def admin_patch_player(
+        player_id: int,
+        req: PlayerAdminPatchReq,
+        admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        if player_id == admin["id"] and not req.is_admin:
+            raise HTTPException(status_code=400, detail="Cannot remove your own admin privileges")
+        if not db.set_player_admin(player_id, req.is_admin):
+            raise HTTPException(status_code=404, detail="Player not found")
+        return {"ok": True}
+
+    @app.post("/api/admin/players/{player_id}/password")
+    def admin_reset_password(
+        player_id: int,
+        req: PlayerPasswordReq,
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        if not db.reset_player_password(player_id, req.password):
+            raise HTTPException(status_code=404, detail="Player not found")
+        return {"ok": True}
+
+    @app.delete("/api/admin/players/{player_id}")
+    def admin_delete_player(
+        player_id: int,
+        admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        if player_id == admin["id"]:
+            raise HTTPException(status_code=400, detail="Cannot delete your own account")
+        if not db.delete_player(player_id):
+            raise HTTPException(status_code=404, detail="Player not found")
+        return {"ok": True}
 
     @app.get("/api/admin/timetrials")
     def admin_trials(

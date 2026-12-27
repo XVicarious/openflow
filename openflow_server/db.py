@@ -629,3 +629,30 @@ class PostgresStore:
                 for r in rows
             ],
         }
+
+    def set_player_admin(self, player_id: int, is_admin: bool) -> bool:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE players SET is_admin = %s WHERE id = %s", (is_admin, player_id))
+                updated = cur.rowcount > 0
+            conn.commit()
+        return updated
+
+    def reset_player_password(self, player_id: int, new_password: str) -> bool:
+        pw_hash = hash_password(new_password)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE players SET password_hash = %s WHERE id = %s", (pw_hash, player_id))
+                updated = cur.rowcount > 0
+                if updated:
+                    cur.execute("DELETE FROM sessions WHERE player_id = %s", (player_id,))
+            conn.commit()
+        return updated
+
+    def delete_player(self, player_id: int) -> bool:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM players WHERE id = %s", (player_id,))
+                deleted = cur.rowcount > 0
+            conn.commit()
+        return deleted

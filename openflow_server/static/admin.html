@@ -186,9 +186,14 @@
       </section>
 
       <section class="card">
-        <h2>Players</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <h2 style="margin:0">Players</h2>
+          <label class="chk" style="font-size:12px;color:#d4d4d8">
+            <input id="cfgAllowReg" type="checkbox" onchange="toggleReg()" /> Allow registration
+          </label>
+        </div>
         <table>
-          <thead><tr><th>ID</th><th>Username</th><th>Display</th><th>Admin</th><th>Solved</th></tr></thead>
+          <thead><tr><th>ID</th><th>Username</th><th>Display</th><th>Admin</th><th>Solved</th><th></th></tr></thead>
           <tbody id="playersBody"></tbody>
         </table>
       </section>
@@ -270,8 +275,14 @@
           : '<tr><td colspan="6" style="color:#71717a">No runs yet.</td></tr>';
 
         const players = await api('/api/admin/players');
+        $('cfgAllowReg').checked = Boolean(players.allow_registration);
         $('playersBody').innerHTML = players.players.map((p) => `<tr>
-          <td>${p.id}</td><td>${p.username}</td><td>${p.display_name}</td><td>${p.is_admin ? 'yes' : 'no'}</td><td>${p.solved_count}</td></tr>`).join('');
+          <td>${p.id}</td><td>${p.username}</td><td>${p.display_name}</td><td>${p.is_admin ? 'yes' : 'no'}</td><td>${p.solved_count}</td>
+          <td style="white-space:nowrap;display:flex;gap:6px">
+            <button onclick="setAdmin(${p.id}, ${!p.is_admin})">${p.is_admin ? 'Demote' : 'Make Admin'}</button>
+            <button onclick="resetPw(${p.id}, '${p.username.replace(/'/g, '')}')">Reset PW</button>
+            <button class="danger" onclick="delPlayer(${p.id}, '${p.username.replace(/'/g, '')}')">Delete</button>
+          </td></tr>`).join('');
       } catch (err) {
         $('adminBody').style.display = 'none';
         $('authNotice').style.display = 'block';
@@ -323,6 +334,36 @@
     async function cancelJob(id) {
       try {
         await api(`/api/admin/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        refreshAll();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function toggleReg() {
+      try {
+        await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ allow_registration: $('cfgAllowReg').checked }) });
+      } catch (err) { alert(err.message); refreshAll(); }
+    }
+
+    async function setAdmin(id, isAdmin) {
+      try {
+        await api(`/api/admin/players/${id}`, { method: 'PATCH', body: JSON.stringify({ is_admin: isAdmin }) });
+        refreshAll();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function resetPw(id, uname) {
+      const pw = prompt(`New password for ${uname} (min 6 chars):`);
+      if (!pw) return;
+      try {
+        await api(`/api/admin/players/${id}/password`, { method: 'POST', body: JSON.stringify({ password: pw }) });
+        alert(`Password updated and sessions revoked for ${uname}.`);
+      } catch (err) { alert(err.message); }
+    }
+
+    async function delPlayer(id, uname) {
+      if (!confirm(`Delete user "${uname}" and all their progress?`)) return;
+      try {
+        await api(`/api/admin/players/${id}`, { method: 'DELETE' });
         refreshAll();
       } catch (err) { alert(err.message); }
     }
