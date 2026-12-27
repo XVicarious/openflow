@@ -427,6 +427,86 @@ def _streak_action(
     return "stop"
 
 
+def _log_solver_outcome(
+    status: str,
+    roll: int,
+    solve_nodes: int,
+    solve_capped: bool,
+    num_sols: int,
+    is_dup: bool,
+    stats: dict[str, int],
+) -> None:
+    """Record stats and debug logs for non-accepted solver outcomes."""
+    if status == "unsolvable":
+        stats["unsolvable"] += 1
+        logger.debug(
+            "roll=%d: solver found 0 solutions (cached, nodes=%d, capped=%s)",
+            roll,
+            solve_nodes,
+            solve_capped,
+        )
+    elif status == "rejected_not_unique":
+        stats["uniqueness_reject"] += 1
+        logger.debug(
+            "roll=%d: rejected for uniqueness='unique' (cached, found=%d, capped=%s)",
+            roll,
+            num_sols,
+            solve_capped,
+        )
+    elif status == "rejected_not_multi":
+        stats["uniqueness_reject"] += 1
+        logger.debug(
+            "roll=%d: rejected for uniqueness='multi' (cached, found=%d, capped=%s)",
+            roll,
+            num_sols,
+            solve_capped,
+        )
+    elif is_dup:
+        logger.debug(
+            "roll=%d: skipped as D4+color-orbit duplicate (cached, nodes=%d)",
+            roll,
+            solve_nodes,
+        )
+
+
+def _advance_cache_streak(
+    cache_streak: int,
+    max_cache_streak: int,
+    effective_seed: int | None,
+    rotate_seed: bool,
+    seed_rotations: int,
+    max_seed_rotations: int,
+) -> tuple[str, int, int, int | None]:
+    """Advance cache-streak state and return (action, new_streak, new_rotations, new_seed)."""
+    action = _streak_action(
+        cache_streak,
+        max_cache_streak,
+        effective_seed,
+        rotate_seed,
+        seed_rotations,
+        max_seed_rotations,
+    )
+    if action == "rotate":
+        new_seed = int(effective_seed) + 1  # type: ignore[arg-type]
+        new_rotations = seed_rotations + 1
+        logger.info(
+            "Hit %d consecutive cached layouts; rotating seed -> %d (%d/%d).",
+            max_cache_streak,
+            new_seed,
+            new_rotations,
+            max_seed_rotations,
+        )
+        return action, 0, new_rotations, new_seed
+    if action == "stop":
+        logger.info(
+            "Hit %d consecutive cached layouts on seed=%s; stopping early "
+            "(run again to rotate seed, or bump 'seed').",
+            cache_streak,
+            effective_seed,
+        )
+    return action, cache_streak, seed_rotations, effective_seed
+
+
 def generate_levels(
     cfg: dict,
     existing_keys: set[str] | None = None,
@@ -708,41 +788,8 @@ def generate_levels(
                         pending_writes += 1
                         maybe_flush()
 
-                    if status == "unsolvable":
-                        stats["unsolvable"] += 1
-                        logger.debug(
-                            "roll=%d: solver found 0 solutions (cached, nodes=%d, capped=%s)",
-                            res["roll"],
-                            solve_nodes,
-                            solve_capped,
-                        )
-                        continue
-                    if status == "rejected_not_unique":
-                        stats["uniqueness_reject"] += 1
-                        logger.debug(
-                            "roll=%d: rejected for uniqueness='unique' (cached, found=%d, capped=%s)",
-                            res["roll"],
-                            len(sols),
-                            solve_capped,
-                        )
-                        continue
-                    if status == "rejected_not_multi":
-                        stats["uniqueness_reject"] += 1
-                        logger.debug(
-                            "roll=%d: rejected for uniqueness='multi' (cached, found=%d, capped=%s)",
-                            res["roll"],
-                            len(sols),
-                            solve_capped,
-                        )
-                        continue
-                    if is_dup:
-                        logger.debug(
-                            "roll=%d: skipped as D4+color-orbit duplicate (cached, nodes=%d)",
-                            res["roll"],
-                            solve_nodes,
-                        )
-                        continue
                     if not accepted_now:
+                        _log_solver_outcome(status, res["roll"], solve_nodes, solve_capped, len(sols), is_dup, stats)
                         continue
 
                     seen_dedupe_keys.add(dedupe_key)
@@ -831,7 +878,7 @@ def generate_levels(
                                 reason,
                                 cache_streak,
                             )
-                            action = _streak_action(
+                            action, cache_streak, seed_rotations, effective_seed = _advance_cache_streak(
                                 cache_streak,
                                 max_cache_streak,
                                 effective_seed,
@@ -840,24 +887,8 @@ def generate_levels(
                                 max_seed_rotations,
                             )
                             if action == "rotate":
-                                effective_seed = int(effective_seed) + 1  # type: ignore[arg-type]
-                                seed_rotations += 1
                                 master_rng = random.Random(effective_seed)
-                                cache_streak = 0
-                                logger.info(
-                                    "Hit %d consecutive cached layouts; rotating seed -> %d (%d/%d).",
-                                    max_cache_streak,
-                                    effective_seed,
-                                    seed_rotations,
-                                    max_seed_rotations,
-                                )
                             elif action == "stop":
-                                logger.info(
-                                    "Hit %d consecutive cached layouts on seed=%s; stopping early "
-                                    "(run again to rotate seed, or bump 'seed').",
-                                    cache_streak,
-                                    effective_seed,
-                                )
                                 stop_reason = "cache_streak"
                                 stop_submitting = True
                             continue
