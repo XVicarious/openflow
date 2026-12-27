@@ -19,7 +19,7 @@ Tracking completed work and remaining future ideas.
   - `expand_graph_bridges()` helper ready for Celtic/Knot crossing nodes.
 - **3D Cubes & Platonic Solids**:
   - Isometric `cube-3`, `triple-cube-2`, `cube-stacks`, `cubic-amoeba` (`packs/cubes-sample.flp.gz`).
-  - Rotatable 6-face `cube6-2` (`packs/cube3d-sample.flp.gz`), `cube6-3`, `tetra-s1`, `octa-s1`, and `dodecahedron` (`packs/solids3d-sample.flp.gz`) with 360° rotation-matrix orbit, perspective culling, ghosted back-face dots, unified drag glow, exact 3D-projected joint caps, and true 3D projected ribbon pipes.
+  - Rotatable 6-face `cube6-2` (`packs/cube3d-sample.flp.gz`), `cube6-3`, `tetra-s1`, `octa-s1`, `dodecahedron` (`packs/solids3d-sample.flp.gz`), and **rotatable 3D torus donut** `torus3d-8x5` (`packs/torus3d-sample.flp.gz`) with 360° rotation-matrix orbit, perspective culling, ghosted back-face dots, unified drag glow, exact 3D-projected joint caps, and true 3D projected ribbon pipes.
 - **Pack catalog & tooling**:
   - **64 packs** indexed in `packs/manifest.json` with `avg_fun_score` & difficulty tiers (incl. `shapes-amoeba-7x7`, `kids-4x4`, `interval-5x8`, `tower-9x4`, `rainbow-progression`).
   - `flow-pack --audit` supporting `.json` / `.jsonl` / `.flp` / `.gz` with duplicate breakdown, feature counts, color histogram, and solution/difficulty metrics.
@@ -39,3 +39,12 @@ Tracking completed work and remaining future ideas.
 - [ ] **Party & Animal silhouettes**: custom mask / SVG importer.
 - [ ] **Constructive large-board generators**: `cube6-4` (96 cells), `hex-r5` (91 cells), `8×8–9×9` Rainbow extension (via `generate_partition_rem0_scramble`), and `Extreme 14×14–16×16` packs.
 - [ ] **Figure-8 crossing UX**: revisited later if a cleaner visual treatment is found.
+- [ ] **Novel modes (beyond Flow Free)**:
+  - Multi-layer / 3D interior voxel grids (`3×3×3` / `4×4×4` with layer slicing).
+  - One-way / directed arrow edges.
+  - Color-mixing / prism nodes.
+  - Length-constrained / numbered endpoints.
+  - Symmetric / mirror-coupled boards.
+  - Blind / Zen / One-Stroke challenge.
+  - Rotatable **Möbius strip** (`mesh3d`).
+  - *(Maybe)* Fog of war / spotlight mode.

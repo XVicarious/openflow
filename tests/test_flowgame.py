@@ -1261,6 +1261,30 @@ def test_expand_graph_bridges() -> None:
     assert ok, err
 
 
+def test_torus3d_board() -> None:
+    from openflow.graph_shapes import (
+        build_torus3d_board,
+        generate_graph_puzzle,
+        verify_graph_solution,
+    )
+
+    b = build_torus3d_board(8, 5)
+    assert b.num_cells == 40
+    assert len(b.edges) == 80
+    assert all(len(a) == 4 for a in b.adj)
+    assert b.mesh3d is not None
+    rng = random.Random(777)
+    part = None
+    for _ in range(30):
+        part = generate_graph_puzzle(b, 6, True, rng, min_path_len=3, max_nodes=40000)
+        if part is not None:
+            break
+    assert part is not None
+    sol, eps = part
+    ok, err = verify_graph_solution(b, sol, eps, True, True)
+    assert ok, err
+
+
 
 
 

@@ -651,6 +651,63 @@ def build_dodecahedron_board() -> GraphBoard:
     return _build_polyhedron_board("dodecahedron", faces, target_r=1.48)
 
 
+def build_torus3d_board(major_segs: int = 8, minor_segs: int = 5, R: float = 1.05, r: float = 0.44) -> GraphBoard:
+    """Build a closed rotatable 3D torus donut (`major_segs * minor_segs` quad cells)."""
+    def pt(u: int, v: int) -> tuple[float, float, float]:
+        theta = 2.0 * math.pi * (u % major_segs) / major_segs
+        phi = 2.0 * math.pi * (v % minor_segs) / minor_segs
+        rr = R + r * math.cos(phi)
+        return (rr * math.cos(theta), r * math.sin(phi), rr * math.sin(theta))
+
+    polys3d: list[list[list[float]]] = []
+    normals3d: list[list[float]] = []
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    face_ids: list[int] = []
+    edges: set[tuple[int, int]] = set()
+    edge_kinds_map: dict[tuple[int, int], int] = {}
+
+    for u in range(major_segs):
+        for v in range(minor_segs):
+            idx = u * minor_segs + v
+            verts = [pt(u, v), pt(u + 1, v), pt(u + 1, v + 1), pt(u, v + 1)]
+            tm = 2.0 * math.pi * (u + 0.5) / major_segs
+            pm = 2.0 * math.pi * (v + 0.5) / minor_segs
+            nx = math.cos(pm) * math.cos(tm)
+            ny = math.sin(pm)
+            nz = math.cos(pm) * math.sin(tm)
+            polys3d.append([[round(x, 4), round(y, 4), round(z, 4)] for x, y, z in verts])
+            normals3d.append([round(nx, 5), round(ny, 5), round(nz, 5)])
+            face_ids.append(u % 3)
+            pts2 = [(x * 150.0, -y * 150.0) for x, y, _ in verts]
+            raw_polys.append(pts2)
+            raw_centers.append((sum(p[0] for p in pts2) / 4.0, sum(p[1] for p in pts2) / 4.0))
+            u_next = ((u + 1) % major_segs) * minor_segs + v
+            v_next = u * minor_segs + ((v + 1) % minor_segs)
+            for nb in (u_next, v_next):
+                e = (min(idx, nb), max(idx, nb))
+                edges.add(e)
+                edge_kinds_map[e] = 2
+
+    sorted_edges = tuple(sorted(edges))
+    n = len(polys3d)
+    adj_lists: list[list[int]] = [[] for _ in range(n)]
+    for a, b in sorted_edges:
+        adj_lists[a].append(b)
+        adj_lists[b].append(a)
+    return GraphBoard(
+        name=f"torus3d-{major_segs}x{minor_segs}",
+        polygons=tuple(tuple(p) for p in raw_polys),
+        centers=tuple(raw_centers),
+        edges=sorted_edges,
+        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
+        viewbox=(600.0, 600.0),
+        face_ids=tuple(face_ids),
+        edge_kinds=tuple(edge_kinds_map.get(e, 2) for e in sorted_edges),
+        mesh3d={"polys3d": polys3d, "normals3d": normals3d},
+    )
+
+
 def build_oval_board(rings: int = 2, sectors: int = 12, stretch_x: float = 1.65) -> GraphBoard:
     """Build an elliptical/oval concentric track of annular wedge cells."""
     r_base = 0.75

@@ -927,6 +927,25 @@
       "bytes": 4691
     },
     {
+      "id": "torus3d-sample",
+      "title": "3D Torus Donut (Sample)",
+      "file": "torus3d-sample.flp.gz",
+      "levels": 5,
+      "sizes": [
+        "torus3d-8x5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 1356
+    },
+    {
       "id": "tower-9x4",
       "title": "Tower (9x4)",
       "file": "tower-9x4.flp.gz",
