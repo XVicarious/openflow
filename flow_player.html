@@ -318,6 +318,9 @@
     let dupSetReady = false;
     let packSolvedCache = new Map(); // packKey -> solved count
     let staticLayerKey = '';
+    let levelsRenderKey = '';
+    let levelsCurrentIdx = -1;
+    let levelsPackHasLinks = false;
     let paletteId = 'default';
     try {
       const savedPal = localStorage.getItem(PALETTE_KEY);
@@ -957,6 +960,8 @@
     function setPack(p, packId = null) {
       pack = p;
       currentPackId = packId;
+      levelsRenderKey = '';
+      levelsCurrentIdx = -1;
       loadProgress();
       loadFlags();
       $('packTitle').textContent = p.title;
@@ -991,7 +996,7 @@
       renderBoard();
       updateStats();
       updateViewerBar();
-      renderLevelsModal();
+      updateLevelsSelection();
     }
 
     function currentLevel() {
@@ -1688,7 +1693,13 @@
         const bestStrokes = prev?.strokes != null ? Math.min(strokes, prev.strokes) : strokes;
         progress[levelIdx] = { solved: true, moves: bestMoves, strokes: bestStrokes };
         saveProgress();
-        renderLevelsModal();
+        if (levelFilter === 'all') {
+          const tile = $('levelsGrid').querySelector(`button[data-level-idx="${levelIdx}"]`);
+          if (tile) updateLevelTile(tile, levelIdx);
+          updateLevelsStats();
+        } else {
+          renderLevelsModal();
+        }
         renderPacksModal();
 
         const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
@@ -1804,6 +1815,92 @@
         : 'px-2.5 py-1 rounded-lg border cursor-pointer transition bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800';
     }
 
+    function computeLevelsRenderKey() {
+      return `${currentPackId || ''}|${pack.title}|${pack.levels.length}|${levelFilter}|${viewerMode ? 1 : 0}`;
+    }
+
+    function updateLevelTile(btn, i, linkSvg = null, checkSvg = null) {
+      const lvl = pack.levels[i];
+      const rec = progress[i];
+      const isDone = Boolean(rec?.solved);
+      const isPerfect = isPerfectSolve(lvl, rec);
+      const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
+      const isMinLine = isMinLineSolve(lvl, rec);
+      const isCurrent = i === levelIdx;
+      let stateClasses;
+      if (isDone) {
+        stateClasses = isCurrent
+          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100 ring-2 ring-indigo-400 ring-offset-1 ring-offset-zinc-900'
+          : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/30';
+      } else if (isCurrent) {
+        stateClasses = 'bg-indigo-600 border-indigo-400 text-white';
+      } else {
+        stateClasses = 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800';
+      }
+
+      btn.className = `relative h-12 rounded-xl font-mono text-xs font-semibold border transition cursor-pointer flex items-center justify-center ${stateClasses}`;
+
+      const tooltipParts = [`Level ${i + 1}`];
+      if (isDone) {
+        tooltipParts.push(`Solved in ${rec.moves} move${rec.moves === 1 ? '' : 's'}`);
+        if (isPerfect) tooltipParts.push('Perfect');
+        if (hasLinks && rec.strokes != null) {
+          tooltipParts.push(`${rec.strokes} line${rec.strokes === 1 ? '' : 's'}`);
+          if (isMinLine) tooltipParts.push(countLinkComponents(lvl) === 1 ? 'Single line!' : 'Min lines!');
+        }
+      }
+      btn.title = tooltipParts.join(' · ');
+
+      let markers = '';
+      if (viewerMode && flags[i]?.invalid) {
+        markers += `<span class="absolute bottom-1 left-1 w-2 h-2 rounded-full bg-rose-400" aria-label="Invalid"></span>`;
+      }
+      if (isDone) {
+        const cSvg = checkSvg ?? checkIcon('w-2.5 h-2.5', 3);
+        markers += `<span class="absolute top-1 left-1 text-emerald-300 leading-none" aria-label="Solved">${cSvg}</span>`;
+      }
+      if (isPerfect) {
+        markers += `<span class="absolute top-0.5 right-1 text-amber-300 text-[10px] leading-none" aria-label="Perfect">★</span>`;
+      }
+      if (isMinLine) {
+        const lSvg = linkSvg ?? linkIcon('w-2.5 h-2.5', 2.75);
+        markers += `<span class="absolute bottom-1 right-1 text-cyan-300 leading-none" aria-label="Minimal lines">${lSvg}</span>`;
+      }
+      btn.innerHTML = `${markers}<span>${i + 1}</span>`;
+    }
+
+    function updateLevelsStats() {
+      let doneCount = 0;
+      let perfectCount = 0;
+      let minLineCount = 0;
+      pack.levels.forEach((lvl, i) => {
+        const rec = progress[i];
+        if (rec?.solved) doneCount++;
+        if (isPerfectSolve(lvl, rec)) perfectCount++;
+        if (isMinLineSolve(lvl, rec)) minLineCount++;
+      });
+      const stats = [`${doneCount} / ${pack.levels.length} solved`];
+      if (perfectCount > 0) stats.push(`${perfectCount} ★`);
+      if (levelsPackHasLinks && minLineCount > 0) stats.push(`${minLineCount} min-line`);
+      $('levelsProgress').textContent = stats.join(' · ');
+    }
+
+    function updateLevelsSelection() {
+      if (!pack || levelsRenderKey !== computeLevelsRenderKey()) {
+        renderLevelsModal();
+        return;
+      }
+      const grid = $('levelsGrid');
+      const prevIdx = levelsCurrentIdx;
+      levelsCurrentIdx = levelIdx;
+      if (prevIdx >= 0 && prevIdx !== levelIdx) {
+        const prevBtn = grid.querySelector(`button[data-level-idx="${prevIdx}"]`);
+        if (prevBtn) updateLevelTile(prevBtn, prevIdx);
+      }
+      const curBtn = grid.querySelector(`button[data-level-idx="${levelIdx}"]`);
+      if (curBtn) updateLevelTile(curBtn, levelIdx);
+    }
+
     function renderLevelsModal() {
       const grid = $('levelsGrid');
       grid.innerHTML = '';
@@ -1819,6 +1916,7 @@
       pack.levels.forEach((lvl) => {
         if (lvl.linkPairs && lvl.linkPairs.length > 0) packHasLinks = true;
       });
+      levelsPackHasLinks = packHasLinks;
       if (!packHasLinks && levelFilter === 'nolink') levelFilter = 'all';
       $('filterNoLinkBtn').classList.toggle('hidden', !packHasLinks);
       for (const tab of $('levelFilterTabs').querySelectorAll('button[data-filter]')) {
@@ -1840,46 +1938,9 @@
         if (levelFilter === 'nolink' && (!hasLinks || isMinLine)) return;
         shownCount++;
 
-        const isCurrent = i === levelIdx;
-        let stateClasses;
-        if (isDone) {
-          stateClasses = isCurrent
-            ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100 ring-2 ring-indigo-400 ring-offset-1 ring-offset-zinc-900'
-            : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/30';
-        } else if (isCurrent) {
-          stateClasses = 'bg-indigo-600 border-indigo-400 text-white';
-        } else {
-          stateClasses = 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800';
-        }
-
         const btn = document.createElement('button');
-        btn.className = `relative h-12 rounded-xl font-mono text-xs font-semibold border transition cursor-pointer flex items-center justify-center ${stateClasses}`;
-
-        const tooltipParts = [`Level ${i + 1}`];
-        if (isDone) {
-          tooltipParts.push(`Solved in ${rec.moves} move${rec.moves === 1 ? '' : 's'}`);
-          if (isPerfect) tooltipParts.push('Perfect');
-          if (hasLinks && rec.strokes != null) {
-            tooltipParts.push(`${rec.strokes} line${rec.strokes === 1 ? '' : 's'}`);
-            if (isMinLine) tooltipParts.push(countLinkComponents(lvl) === 1 ? 'Single line!' : 'Min lines!');
-          }
-        }
-        btn.title = tooltipParts.join(' · ');
-
-        let markers = '';
-        if (viewerMode && flags[i]?.invalid) {
-          markers += `<span class="absolute bottom-1 left-1 w-2 h-2 rounded-full bg-rose-400" aria-label="Invalid"></span>`;
-        }
-        if (isDone) {
-          markers += `<span class="absolute top-1 left-1 text-emerald-300 leading-none" aria-label="Solved">${checkSvg}</span>`;
-        }
-        if (isPerfect) {
-          markers += `<span class="absolute top-0.5 right-1 text-amber-300 text-[10px] leading-none" aria-label="Perfect">★</span>`;
-        }
-        if (isMinLine) {
-          markers += `<span class="absolute bottom-1 right-1 text-cyan-300 leading-none" aria-label="Minimal lines">${linkSvg}</span>`;
-        }
-        btn.innerHTML = `${markers}<span>${i + 1}</span>`;
+        btn.dataset.levelIdx = String(i);
+        updateLevelTile(btn, i, linkSvg, checkSvg);
         btn.addEventListener('click', () => {
           hideOverlay($('levelsModal'));
           loadLevel(i);
@@ -1901,6 +1962,8 @@
       const leg = $('legendMinLines');
       leg.classList.toggle('hidden', !packHasLinks);
       leg.classList.toggle('inline-flex', packHasLinks);
+      levelsRenderKey = computeLevelsRenderKey();
+      levelsCurrentIdx = levelIdx;
     }
 
     // Wire events
