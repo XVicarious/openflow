@@ -72,6 +72,9 @@
 
     <div class="flex items-center gap-1.5 shrink-0">
       <button id="btnSound" title="Toggle sound effects" aria-label="Toggle sound effects" class="px-2 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center justify-center"></button>
+      <button id="btnSettings" title="Settings (S)" aria-label="Settings" class="px-2 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center justify-center">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      </button>
       <div class="flex items-center gap-1.5 shrink-0 lg:hidden">
         <input type="file" id="packInput" accept=".flp,.gz,application/octet-stream,application/gzip" class="hidden" />
         <button id="btnOpenPacks" title="Browse packs (P)" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer inline-flex items-center gap-1">
@@ -146,9 +149,10 @@
           <div class="text-2xl font-bold text-emerald-400">Solved!</div>
           <p id="solvedDetail" class="text-xs font-mono text-zinc-300">Completed in 4 moves</p>
           <div id="solvedBadges" class="hidden items-center justify-center gap-1.5 flex-wrap"></div>
-          <div class="flex items-center justify-center gap-2 pt-1">
+          <div class="flex items-center justify-center gap-2 pt-1 flex-wrap">
             <button id="btnReplay" class="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Replay</button>
             <button id="btnNextSolved" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Next Level</button>
+            <button id="btnNextPack" class="hidden px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer">Next Pack</button>
           </div>
         </div>
       </div>
@@ -169,8 +173,8 @@
       <button id="btnHaptics" title="Toggle vibration haptics (Android/supported browsers)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Vibe: On</button>
     </div>
 
-    <p class="text-[11px] text-zinc-500 text-center">
-      Drag from any dot to connect matching pairs. Crossed pipes follow your Cut setting.
+    <p class="hidden sm:block text-[10px] font-mono text-zinc-500 text-center">
+      Z Undo · R Reset · H Hint · ←/→ Level · S Settings · Double-tap dot to clear
     </p>
     </div>
   </main>
@@ -210,16 +214,84 @@
 
   </div><!-- /Workspace Shell -->
 
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-zinc-100">Settings</h2>
+        <button id="btnCloseSettings" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+      </div>
+      <div class="p-4 space-y-4 text-xs">
+        <div class="space-y-2">
+          <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Color Palette</div>
+          <div id="paletteChoices" class="grid grid-cols-2 gap-2"></div>
+        </div>
+        <div class="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800">
+          <div>
+            <div class="font-medium text-zinc-100">Lock Completed Flows</div>
+            <div class="text-[11px] text-zinc-400">Prevent single-tap breaks (double-tap to clear)</div>
+          </div>
+          <button id="btnLockDone" class="px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0">Off</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="fixed bottom-4 right-4 z-50 hidden px-3.5 py-2 rounded-xl bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 shadow-2xl"></div>
 
   <script>
-    const PALETTE = [
-      '#3b82f6', '#f97316', '#22c55e', '#eab308',
-      '#ec4899', '#06b6d4', '#ef4444', '#a855f7',
-      '#14b8a6', '#f59e0b', '#84cc16', '#6366f1',
-      '#f43f5e', '#38bdf8', '#d946ef', '#e2e8f0',
-    ];
+    const PALETTES = {
+      default: {
+        name: 'Default',
+        colors: [
+          '#3b82f6', '#f97316', '#22c55e', '#eab308',
+          '#ec4899', '#06b6d4', '#ef4444', '#a855f7',
+          '#14b8a6', '#f59e0b', '#84cc16', '#6366f1',
+          '#f43f5e', '#38bdf8', '#d946ef', '#e2e8f0',
+        ],
+      },
+      pastel: {
+        name: 'Pastel',
+        colors: [
+          '#93c5fd', '#fdba74', '#86efac', '#fde047',
+          '#f9a8d4', '#67e8f9', '#fca5a5', '#d8b4fe',
+          '#5eead4', '#fcd34d', '#bef264', '#a5b4fc',
+          '#fda4af', '#7dd3fc', '#f0abfc', '#e2e8f0',
+        ],
+      },
+      contrast: {
+        name: 'High Contrast',
+        colors: [
+          '#00a6ff', '#ff6a00', '#00e676', '#ffe600',
+          '#ff2e97', '#00f0ff', '#ff1744', '#d500f9',
+          '#1de9b6', '#ffab00', '#76ff03', '#651fff',
+          '#ff4081', '#40c4ff', '#ea80fc', '#ffffff',
+        ],
+      },
+      okabe: {
+        name: 'Okabe-Ito',
+        colors: [
+          '#0072b2', '#e69f00', '#009e73', '#f0e442',
+          '#cc79a7', '#56b4e9', '#d55e00', '#882255',
+          '#44aa99', '#ddcc77', '#117733', '#332288',
+          '#aa4499', '#88ccee', '#cc6677', '#e2e8f0',
+        ],
+      },
+    };
+    const PALETTE_KEY = 'flow_player_palette_v1';
+    const LOCK_DONE_KEY = 'flow_player_lock_done_v1';
+    let paletteId = 'default';
+    try {
+      const savedPal = localStorage.getItem(PALETTE_KEY);
+      if (savedPal && PALETTES[savedPal]) paletteId = savedPal;
+    } catch {}
+    let lockCompleted = false;
+    try {
+      const savedLock = localStorage.getItem(LOCK_DONE_KEY);
+      if (savedLock !== null) lockCompleted = savedLock === '1';
+    } catch {}
+    let PALETTE = PALETTES[paletteId].colors;
     const FLAG_FILL_ALL = 1 << 0;
     const FLAG_FORBID_SELF_TOUCH = 1 << 1;
     const FLAG_HAS_WALLS = 1 << 2;
@@ -1230,6 +1302,10 @@
         }
         lastTapCell = idx;
         lastTapTime = now;
+        if (lockCompleted && isColorComplete(lvl, color)) {
+          triggerBlockFeedback(color);
+          return;
+        }
         history.push(clonePaths(paths));
         paths[color] = [idx];
         draggingColor = color;
@@ -1244,6 +1320,10 @@
           }
         }
         if (color < 0) return;
+        if (lockCompleted && isColorComplete(lvl, color)) {
+          triggerBlockFeedback(color);
+          return;
+        }
         history.push(clonePaths(paths));
         paths[color] = paths[color].slice(0, startIdx + 1);
         draggingColor = color;
@@ -1431,9 +1511,19 @@
         const perfectNow = moves <= levelColorCount(lvl);
         const minLineNow = hasLinks && strokes <= minLines;
         playPlop('solve', perfectNow || minLineNow ? 1 : 0);
+        const isNewBest = !prev || moves < prev.moves || (hasLinks && prev.strokes != null && strokes < prev.strokes);
         const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
         if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
+        if (prev?.solved) {
+          detailParts.push(isNewBest ? 'New Best!' : `Best: ${prev.moves}`);
+        }
         $('solvedDetail').textContent = detailParts.join(' · ');
+
+        const allSolved = pack.levels.every((_, i) => progress[i]?.solved);
+        const nextPackBtn = $('btnNextPack');
+        if (nextPackBtn) {
+          nextPackBtn.classList.toggle('hidden', !(allSolved && manifestPacks.length > 1));
+        }
 
         const badgesEl = $('solvedBadges');
         const badges = [];
@@ -1874,6 +1964,7 @@
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       if (e.key === 'Escape') {
+        hideOverlay($('settingsModal'));
         if (!isDesktopLayout()) {
           hideOverlay($('levelsModal'));
           hideOverlay($('packsModal'));
@@ -1882,7 +1973,10 @@
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'p') {
+      if (k === 's') {
+        if ($('settingsModal').classList.contains('hidden')) openSettingsModal();
+        else hideOverlay($('settingsModal'));
+      } else if (k === 'p') {
         if (!isDesktopLayout()) {
           if ($('packsModal').classList.contains('hidden')) openPacksModal();
           else hideOverlay($('packsModal'));
@@ -1963,6 +2057,74 @@
       }
       setPack(SAMPLE_PACK, null);
     }
+
+    function renderSettingsModal() {
+      const box = $('paletteChoices');
+      box.innerHTML = '';
+      for (const [id, pal] of Object.entries(PALETTES)) {
+        const active = id === paletteId;
+        const btn = document.createElement('button');
+        btn.className = `px-2.5 py-2 rounded-xl border text-left transition cursor-pointer flex flex-col gap-1.5 ${
+          active
+            ? 'bg-indigo-600/20 border-indigo-400 text-zinc-100'
+            : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+        }`;
+        const label = document.createElement('span');
+        label.className = 'text-[11px] font-medium';
+        label.textContent = pal.name;
+        const swatches = document.createElement('span');
+        swatches.className = 'flex items-center gap-1';
+        for (const hex of pal.colors.slice(0, 6)) {
+          const dot = document.createElement('span');
+          dot.className = 'w-2.5 h-2.5 rounded-full';
+          dot.style.backgroundColor = hex;
+          swatches.appendChild(dot);
+        }
+        btn.appendChild(label);
+        btn.appendChild(swatches);
+        btn.addEventListener('click', () => {
+          paletteId = id;
+          PALETTE = PALETTES[id].colors;
+          try { localStorage.setItem(PALETTE_KEY, id); } catch {}
+          renderSettingsModal();
+          renderBoard();
+        });
+        box.appendChild(btn);
+      }
+      const lockBtn = $('btnLockDone');
+      lockBtn.textContent = lockCompleted ? 'On' : 'Off';
+      lockBtn.className = `px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0 ${
+        lockCompleted
+          ? 'bg-indigo-600/25 border-indigo-400 text-indigo-200'
+          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:bg-zinc-800'
+      }`;
+    }
+
+    function openSettingsModal() {
+      renderSettingsModal();
+      showOverlay($('settingsModal'));
+    }
+
+    $('btnSettings').addEventListener('click', openSettingsModal);
+    $('btnCloseSettings').addEventListener('click', () => hideOverlay($('settingsModal')));
+    $('settingsModal').addEventListener('click', (e) => {
+      if (e.target === $('settingsModal')) hideOverlay($('settingsModal'));
+    });
+    $('btnLockDone').addEventListener('click', () => {
+      lockCompleted = !lockCompleted;
+      try { localStorage.setItem(LOCK_DONE_KEY, lockCompleted ? '1' : '0'); } catch {}
+      renderSettingsModal();
+    });
+    $('btnNextPack').addEventListener('click', async () => {
+      if (!manifestPacks.length) return;
+      const curIdx = manifestPacks.findIndex((p) => (p.id || p.file) === currentPackId);
+      const nextEntry = manifestPacks[(curIdx + 1) % manifestPacks.length];
+      try {
+        await loadRemotePack(resolvePackUrl(nextEntry.file), nextEntry.id || nextEntry.file);
+      } catch (err) {
+        showToast('Failed to load next pack: ' + err.message, true);
+      }
+    });
 
     $('btnSound').addEventListener('click', () => {
       soundEnabled = !soundEnabled;
