@@ -423,6 +423,7 @@
     let lastBlockSound = 0;
     let lastTapCell = -1;
     let lastTapTime = 0;
+    let lastHandoffAt = 0;
 
     function triggerBlockFeedback(colorId = -1) {
       const now = performance.now();
@@ -778,6 +779,39 @@
       return p ? p.indexOf(cellIdx) : -1;
     }
 
+    function hasSelfTouch(lvl) {
+      const { rows, cols } = lvl;
+      for (const cKey of Object.keys(paths)) {
+        const p = paths[cKey];
+        if (!p || p.length < 4) continue;
+        const posMap = new Map();
+        for (let i = 0; i < p.length; i++) posMap.set(p[i], i);
+        for (let i = 0; i < p.length; i++) {
+          const u = p[i];
+          const r = Math.floor(u / cols), c = u % cols;
+          const adj = [];
+          if (r > 0) adj.push(u - cols);
+          if (r + 1 < rows) adj.push(u + cols);
+          if (c > 0) adj.push(u - 1);
+          if (c + 1 < cols) adj.push(u + 1);
+          for (const v of adj) {
+            if (isWallBetween(lvl, u, v)) continue;
+            const j = posMap.get(v);
+            if (j !== undefined && Math.abs(j - i) > 1) return true;
+          }
+          if (lvl.warpPairs && lvl.warpPairs.length) {
+            for (const [wu, wv] of lvl.warpPairs) {
+              const v = wu === u ? wv : (wv === u ? wu : -1);
+              if (v < 0) continue;
+              const j = posMap.get(v);
+              if (j !== undefined && Math.abs(j - i) > 1) return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
     function checkSolved() {
       const lvl = currentLevel();
       for (let c = 0; c < lvl.numColors; c++) {
@@ -791,6 +825,7 @@
         }
         if (covered.size !== lvl.rows * lvl.cols) return false;
       }
+      if (pack.forbidSelfTouch && hasSelfTouch(lvl)) return false;
       return true;
     }
 
@@ -1259,13 +1294,14 @@
 
       // Cross-junction backtrack: dragging back onto the previous linked color's handoff cell.
       const prevLink = flowLinking && lvl.linkPartner && lvl.linkPartner[p[0]];
-      if (prevLink && idx === prevLink.cell && paths[prevLink.color]) {
+      if (prevLink && idx === prevLink.cell && paths[prevLink.color] && performance.now() - lastHandoffAt > 200) {
         const pp = paths[prevLink.color];
         if (pp.length >= 2 && pp[pp.length - 1] === prevLink.cell) {
           delete paths[draggingColor];
           draggingColor = prevLink.color;
           lastColor = prevLink.color;
           pp.pop();
+          lastHandoffAt = performance.now();
           return true;
         }
       }
@@ -1313,6 +1349,7 @@
           paths[nextC] = [nextCell];
           draggingColor = nextC;
           lastColor = nextC;
+          lastHandoffAt = performance.now();
           handedOff = true;
         }
       }
@@ -1603,6 +1640,9 @@
       if (Object.keys(paths).length === 0) return;
       history.push(clonePaths(paths));
       paths = {};
+      moves = 0;
+      strokes = 0;
+      lastColor = -1;
       solved = false;
       $('solvedBanner').classList.add('hidden');
       $('solvedBanner').classList.remove('flex');

@@ -10,3 +10,6 @@
 - Python changes: run `uv run pytest -v` and `uv run ruff check`.
 - Keep runtime pure stdlib; `python-sat` stays optional (`--extra sat`).
 - HTML/JS changes (e.g. `flow_player.html`): syntax-check inline scripts with `node --check`.
+
+## Communication
+- Keep explanations brief unless the user explicitly asks for detail.
