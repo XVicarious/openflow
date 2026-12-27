@@ -1085,7 +1085,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     board_group.add_argument(
         "--warp-mode",
-        choices=("none", "horizontal", "vertical", "torus", "edges"),
+        choices=("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges"),
         type=str.lower,
         default=_UNSET,
         help="Override border warp mode: 'none', 'horizontal', 'vertical', 'torus', or 'edges' (warp_mode).",
@@ -1339,7 +1339,7 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
         raise ValueError("wall_mode must be one of: none, random, courtyard")
     if merged.get("wall_count") is not None and int(merged["wall_count"]) < 0:
         raise ValueError("wall_count must be >= 0 or null")
-    if str(merged.get("warp_mode", "none")).lower() not in ("none", "horizontal", "vertical", "torus", "edges"):
+    if str(merged.get("warp_mode", "none")).lower() not in ("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges"):
         raise ValueError("warp_mode must be one of: none, horizontal, vertical, torus, edges")
     if merged.get("warp_count") is not None and int(merged["warp_count"]) < 0:
         raise ValueError("warp_count must be >= 0 or null")

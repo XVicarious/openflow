@@ -5,6 +5,7 @@ from __future__ import annotations
 from openflow.geometry import (
     Coord,
     build_grid_neighbors,
+    normalize_blocked,
     normalize_bridges,
     normalize_walls,
     normalize_warps,
@@ -22,15 +23,19 @@ def solve_puzzle(
     flood_prune: bool = True,
     walls: object = None,
     warps: object = None,
+    blocked: object = None,
 ) -> tuple[list[list[list[int]]], int, bool]:
     total_cells = rows * cols
     wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
     warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
-    nbrs = build_grid_neighbors(rows, cols, wall_set, warp_set)
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
+    nbrs = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
 
     orig_colors = sorted(endpoints.keys())
     num_colors = len(orig_colors)
     grid: list[int] = [-1] * total_cells
+    for bi in blocked_set:
+        grid[bi] = -2
     heads: list[int] = [0] * num_colors
     goals: list[int] = [0] * num_colors
     done: list[bool] = [False] * num_colors
@@ -44,7 +49,7 @@ def solve_puzzle(
         heads[ci] = si
         goals[ci] = ei
 
-    rem = total_cells - 2 * num_colors
+    rem = total_cells - len(blocked_set) - 2 * num_colors
     active_count = num_colors
     visited: list[int] = [0] * total_cells
     stamp = 0
@@ -66,7 +71,7 @@ def solve_puzzle(
                 val = grid[ni]
                 if val == -1:
                     deg += 1
-                elif not done[val] and (ni == heads[val] or ni == goals[val]):
+                elif val >= 0 and not done[val] and (ni == heads[val] or ni == goals[val]):
                     deg += 1
             if deg < 2:
                 return True
@@ -101,7 +106,7 @@ def solve_puzzle(
                         if visited[ni] != cur_stamp:
                             visited[ni] = cur_stamp
                             stack.append(ni)
-                    elif not done[val] and (ni == heads[val] or ni == goals[val]):
+                    elif val >= 0 and not done[val] and (ni == heads[val] or ni == goals[val]):
                         touches_active = True
             if not touches_active:
                 return True
@@ -224,6 +229,7 @@ def solve_puzzle_sat(
     solver_name: str = "cadical195",
     walls: object = None,
     warps: object = None,
+    blocked: object = None,
 ) -> tuple[list[list[list[int]]], int, bool]:
     """Solve a Flow Free puzzle using python-sat with lazy cycle elimination."""
     from pysat.solvers import Solver
@@ -231,6 +237,7 @@ def solve_puzzle_sat(
     total_cells = rows * cols
     wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
     warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
     orig_colors = sorted(endpoints.keys())
     num_colors = len(orig_colors)
 
@@ -261,21 +268,25 @@ def solve_puzzle_sat(
     for r in range(rows):
         for c in range(cols):
             u = r * cols + c
+            if u in blocked_set:
+                continue
             if r + 1 < rows:
                 v = u + cols
-                if (u, v) not in wall_set:
+                if v not in blocked_set and (u, v) not in wall_set:
                     ev = new_var()
                     edge_var[(u, v)] = ev
                     inc[u].append(ev)
                     inc[v].append(ev)
             if c + 1 < cols:
                 v = u + 1
-                if (u, v) not in wall_set:
+                if v not in blocked_set and (u, v) not in wall_set:
                     ev = new_var()
                     edge_var[(u, v)] = ev
                     inc[u].append(ev)
                     inc[v].append(ev)
     for u, v in sorted(warp_set):
+        if u in blocked_set or v in blocked_set:
+            continue
         if (u, v) not in edge_var:
             ev = new_var()
             edge_var[(u, v)] = ev
@@ -290,6 +301,12 @@ def solve_puzzle_sat(
     # 1. Color assignment per cell.
     for i in range(total_cells):
         xi = x[i]
+        if i in blocked_set:
+            for c in range(num_colors):
+                clauses.append([-xi[c]])
+            if occ is not None:
+                clauses.append([-occ[i]])
+            continue
         fixed_c = ep_color.get(i)
         if fixed_c is not None:
             for c in range(num_colors):
@@ -313,6 +330,8 @@ def solve_puzzle_sat(
 
     # 2. Degree constraints on active edges.
     for i in range(total_cells):
+        if i in blocked_set:
+            continue
         ev_list = inc[i]
         if i in ep_color:
             clauses.extend(_at_least_k_clauses(ev_list, 1))

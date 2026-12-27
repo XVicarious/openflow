@@ -42,6 +42,7 @@ FLAG_HAS_WALLS = 1 << 2
 FLAG_HAS_WARPS = 1 << 3
 FLAG_HAS_LINKS = 1 << 4
 FLAG_HAS_BRIDGES = 1 << 5
+FLAG_HAS_SHAPES = 1 << 6
 EMPTY_BYTE = 0x7F
 ENDPOINT_BIT = 0x80
 HEADER_STRUCT = struct.Struct("<4sBBIHI")
@@ -207,6 +208,7 @@ def encode_pack(
     has_warps = any(bool(lvl.get("warps")) for lvl in levels)
     has_links = any(bool(lvl.get("links")) for lvl in levels)
     has_bridges = any(bool(lvl.get("bridges")) for lvl in levels)
+    has_shapes = any(bool(lvl.get("blocked")) for lvl in levels)
     flags = 0
     if fill_all:
         flags |= FLAG_FILL_ALL
@@ -220,6 +222,8 @@ def encode_pack(
         flags |= FLAG_HAS_LINKS
     if has_bridges:
         flags |= FLAG_HAS_BRIDGES
+    if has_shapes:
+        flags |= FLAG_HAS_SHAPES
 
     title_bytes = title.encode("utf-8")
     if len(title_bytes) > 65535:
@@ -281,6 +285,18 @@ def encode_pack(
                 cell_idx = br * cols + bc
                 pair = b_colors.get(f"{br},{bc}") or [sol[br][bc], sol[br][bc]]
                 out.extend(BRIDGE_STRUCT.pack(cell_idx, int(pair[0]) & 0x7F, int(pair[1]) & 0x7F))
+        if has_shapes:
+            raw_blk = lvl.get("blocked") or []
+            blk_idx: list[int] = []
+            for item in raw_blk:
+                if isinstance(item, (list, tuple)) and len(item) == 2:
+                    blk_idx.append(int(item[0]) * cols + int(item[1]))
+                else:
+                    blk_idx.append(int(item))
+            blk_sorted = sorted(set(blk_idx))
+            out.extend(struct.pack("<H", len(blk_sorted)))
+            for bi in blk_sorted:
+                out.extend(struct.pack("<H", bi))
 
     return bytes(out)
 
@@ -301,6 +317,7 @@ def decode_pack(data: bytes) -> dict:
     has_warps = bool(flags & FLAG_HAS_WARPS)
     has_links = bool(flags & FLAG_HAS_LINKS)
     has_bridges = bool(flags & FLAG_HAS_BRIDGES)
+    has_shapes = bool(flags & FLAG_HAS_SHAPES)
     levels = []
     for _ in range(count):
         if pos + 3 > len(data):
@@ -312,7 +329,7 @@ def decode_pack(data: bytes) -> dict:
             raise ValueError("Truncated level grid data")
         cells = data[pos : pos + n_cells]
         pos += n_cells
-        if not has_walls and not has_warps and not has_links and not has_bridges:
+        if not has_walls and not has_warps and not has_links and not has_bridges and not has_shapes:
             levels.append((rows, cols, num_colors, cells))
             continue
         wall_bytes = b""
@@ -340,6 +357,21 @@ def decode_pack(data: bytes) -> dict:
                 cell_idx, hc, vc = BRIDGE_STRUCT.unpack_from(data, pos)
                 pos += BRIDGE_STRUCT.size
                 bridges_list.append((cell_idx, hc, vc))
+        blocked_list: list[int] = []
+        if has_shapes:
+            if pos + 2 > len(data):
+                raise ValueError("Truncated level blocked count")
+            (blk_count,) = struct.unpack_from("<H", data, pos)
+            pos += 2
+            if pos + blk_count * 2 > len(data):
+                raise ValueError("Truncated level blocked entries")
+            for _ in range(blk_count):
+                (bi,) = struct.unpack_from("<H", data, pos)
+                pos += 2
+                blocked_list.append(bi)
+        if has_shapes:
+            levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list, links_list, bridges_list, blocked_list))
+        elif has_bridges:
             levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list, links_list, bridges_list))
         elif has_links:
             levels.append((rows, cols, num_colors, cells, wall_bytes, warps_list, links_list))
@@ -359,6 +391,7 @@ def decode_pack(data: bytes) -> dict:
         "has_warps": has_warps,
         "has_links": has_links,
         "has_bridges": has_bridges,
+        "has_shapes": has_shapes,
         "title": title,
         "levels": levels,
     }
@@ -402,6 +435,7 @@ def build_manifest(packs_dir: Path) -> dict:
                 "has_warps": decoded.get("has_warps", False),
                 "has_links": decoded.get("has_links", False),
                 "has_bridges": decoded.get("has_bridges", False),
+                "has_shapes": decoded.get("has_shapes", False),
                 "avg_fun_score": avg_score,
                 "difficulty": difficulty_label(avg_score),
                 "bytes": pf.stat().st_size,

@@ -864,6 +864,92 @@ def test_compute_fun_score_ranks_richer_levels_higher() -> None:
     assert pack_levels.compute_fun_score(curvy) > pack_levels.compute_fun_score(straight)
 
 
+def test_mobius_and_klein_warps() -> None:
+    import random
+
+    from openflow.geometry import generate_warps
+
+    mobius = generate_warps(5, 5, "mobius", None, random.Random(1))
+    assert len(mobius) == 5
+    # Row 0 left (0) wraps to row 4 right (24).
+    assert (0, 24) in mobius
+    # Middle row 2 wraps to itself (10 <-> 14).
+    assert (10, 14) in mobius
+
+    klein = generate_warps(5, 5, "klein", None, random.Random(1))
+    assert len(klein) == 10
+    assert (0, 24) in klein  # twisted horizontal
+    assert (0, 20) in klein  # straight vertical
+
+    # Simple 5x5 mobius puzzle solvable & verifiable via DFS + SAT.
+    eps = {0: ((0, 0), (4, 3))}
+    sols_dfs, _, capped = fg.solve_puzzle(5, 5, eps, False, True, 1, 50000, warps=mobius)
+    assert not capped and len(sols_dfs) == 1
+    puz = fg.endpoints_to_grid(5, 5, eps)
+    ok, err = fg.verify_solution_paths(sols_dfs[0], puz, 5, 5, False, True, warps=mobius)
+    assert ok, err
+    if fg.sat_available():
+        sols_sat, _, capped_s = fg.solve_puzzle_sat(5, 5, eps, False, True, 1, 50000, warps=mobius)
+        assert not capped_s and len(sols_sat) == 1
+        ok_s, err_s = fg.verify_solution_paths(sols_sat[0], puz, 5, 5, False, True, warps=mobius)
+        assert ok_s, err_s
+
+
+def test_shapes_mask_generator_solver_verifier_and_pack_roundtrip() -> None:
+    import random
+
+    from openflow.generators import generate_partition_shape
+    from openflow.geometry import blocked_to_json, generate_shape_mask
+
+    for shape in ("donut", "cross", "diamond", "corners", "lshape"):
+        mask = generate_shape_mask(6, 6, shape)
+        assert mask, f"expected non-empty mask for {shape}"
+        assert len(mask) < 36
+
+    blocked = generate_shape_mask(6, 6, "donut")
+    rng = random.Random(7)
+    part, _, capped = generate_partition_shape(
+        rows=6,
+        cols=6,
+        num_colors=5,
+        blocked=blocked,
+        fill_all=True,
+        forbid_self_touch=True,
+        rng=rng,
+        min_path_len=3,
+    )
+    assert part is not None and not capped
+    sol, eps = part
+    puz = fg.endpoints_to_grid(6, 6, eps)
+    ok, err = fg.verify_solution_paths(sol, puz, 6, 6, True, True, blocked=blocked)
+    assert ok, err
+
+    sols_dfs, _, capped_d = fg.solve_puzzle(6, 6, eps, True, True, 1, 100000, blocked=blocked)
+    assert not capped_d and len(sols_dfs) == 1
+    if fg.sat_available():
+        sols_sat, _, capped_s = fg.solve_puzzle_sat(6, 6, eps, True, True, 1, 100000, blocked=blocked)
+        assert not capped_s and len(sols_sat) == 1
+        ok_s, err_s = fg.verify_solution_paths(sols_sat[0], puz, 6, 6, True, True, blocked=blocked)
+        assert ok_s, err_s
+
+    # FLPK FLAG_HAS_SHAPES encode/decode roundtrip.
+    lvl = {
+        "rows": 6,
+        "cols": 6,
+        "num_colors": 5,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": puz,
+        "solutions": [sol],
+        "blocked": blocked_to_json(blocked, 6, 6),
+    }
+    raw = pack_levels.encode_pack([lvl], title="Shape Test", fill_all=True, forbid_self_touch=True)
+    decoded = pack_levels.decode_pack(raw)
+    assert decoded["has_shapes"] is True
+    assert len(decoded["levels"]) == 1
+    assert decoded["levels"][0][-1] == sorted(blocked)
+
+
 
 
 

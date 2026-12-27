@@ -95,6 +95,7 @@
           <button data-cat="warps" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Warps</button>
           <button data-cat="links" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Links</button>
           <button data-cat="bridges" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Bridges</button>
+          <button data-cat="shapes" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Shapes</button>
         </div>
       </div>
       <div id="packsList" class="flex-1 p-3 overflow-y-auto space-y-2"></div>
@@ -338,6 +339,7 @@
     const FLAG_HAS_WARPS = 1 << 3;
     const FLAG_HAS_LINKS = 1 << 4;
     const FLAG_HAS_BRIDGES = 1 << 5;
+    const FLAG_HAS_SHAPES = 1 << 6;
     const EMPTY_BYTE = 0x7F;
     const ENDPOINT_BIT = 0x80;
     const STORAGE_PREFIX = 'flow_player_progress_v1::';
@@ -643,6 +645,7 @@
       const hasWarps = Boolean(flags & FLAG_HAS_WARPS);
       const hasLinks = Boolean(flags & FLAG_HAS_LINKS);
       const hasBridges = Boolean(flags & FLAG_HAS_BRIDGES);
+      const hasShapes = Boolean(flags & FLAG_HAS_SHAPES);
       const count = view.getUint32(6, true);
       const titleLen = view.getUint16(10, true);
       let pos = 16;
@@ -757,7 +760,18 @@
             bridgeColors[cellIdx] = [hc, vc];
           }
         }
-        levels.push({ rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors });
+        const blocked = new Set();
+        if (hasShapes) {
+          if (pos + 2 > bytes.length) throw new Error(`Truncated level ${i + 1} blocked count`);
+          const blkCount = view.getUint16(pos, true);
+          pos += 2;
+          if (pos + blkCount * 2 > bytes.length) throw new Error(`Truncated level ${i + 1} blocked cells`);
+          for (let bi = 0; bi < blkCount; bi++) {
+            blocked.add(view.getUint16(pos, true));
+            pos += 2;
+          }
+        }
+        levels.push({ rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked });
       }
       return {
         title,
@@ -767,6 +781,7 @@
         hasWarps,
         hasLinks,
         hasBridges,
+        hasShapes,
         levels,
       };
     }
@@ -830,7 +845,14 @@
             bridgeColors[idx] = [Number(pair[0]), Number(pair[1])];
           }
         }
-        return { rows, cols, numColors: numColors || Object.keys(endpoints).length, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors };
+        const blocked = new Set();
+        if (Array.isArray(item.blocked)) {
+          for (const bl of item.blocked) {
+            const idx = Array.isArray(bl) ? Number(bl[0]) * cols + Number(bl[1]) : Number(bl);
+            if (idx >= 0 && idx < rows * cols) blocked.add(idx);
+          }
+        }
+        return { rows, cols, numColors: numColors || Object.keys(endpoints).length, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked };
       });
       return {
         title,
@@ -840,6 +862,7 @@
         hasWarps: levels.some((l) => l.warpPairs.length > 0),
         hasLinks: levels.some((l) => l.linkPairs.length > 0),
         hasBridges: levels.some((l) => l.bridges.size > 0),
+        hasShapes: levels.some((l) => l.blocked.size > 0),
         levels,
       };
     }
@@ -1086,7 +1109,8 @@
         for (const c of Object.keys(paths)) {
           for (const idx of paths[c]) covered.add(idx);
         }
-        if (covered.size !== lvl.rows * lvl.cols) return false;
+        const target = lvl.rows * lvl.cols - (lvl.blocked ? lvl.blocked.size : 0);
+        if (covered.size !== target) return false;
       }
       if (pack.forbidSelfTouch && hasSelfTouch(lvl)) return false;
       return true;
@@ -1103,7 +1127,8 @@
       for (const c of Object.keys(paths)) {
         for (const idx of paths[c]) covered.add(idx);
       }
-      const pct = Math.round((covered.size / (lvl.rows * lvl.cols)) * 100);
+      const activeTotal = Math.max(1, lvl.rows * lvl.cols - (lvl.blocked ? lvl.blocked.size : 0));
+      const pct = Math.round((covered.size / activeTotal) * 100);
       $('statFlows').textContent = `${doneColors}/${totalColors}`;
       $('statPipe').textContent = `${pct}%`;
       $('statMoves').textContent = moves;
@@ -1249,6 +1274,8 @@
         let baseOut = '';
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
+            const idx = r * cols + c;
+            if (lvl.blocked && lvl.blocked.has(idx)) continue;
             const x = pad + c * cell + 3;
             const y = pad + r * cell + 3;
             baseOut += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
@@ -1264,19 +1291,31 @@
 
         let overOut = '';
         if (lvl.warpPairs && lvl.warpPairs.length) {
+          const twistPalette = ['#a78bfa', '#f472b6', '#fbbf24', '#34d399', '#fb7185', '#60a5fa', '#c084fc', '#2dd4bf'];
+          let twistIdx = 0;
           for (const [u, v] of lvl.warpPairs) {
             const r1 = Math.floor(u / cols), c1 = u % cols;
             const r2 = Math.floor(v / cols), c2 = v % cols;
-            if (r1 === r2 && ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1))) {
+            const hWrap = (c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1);
+            const vWrap = (r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1);
+            if (hWrap) {
               const lx = pad, rx = pad + cols * cell;
-              const y1 = pad + r1 * cell + 14, y2 = pad + (r1 + 1) * cell - 14;
-              overOut += `<line x1="${lx}" y1="${y1}" x2="${lx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
-              overOut += `<line x1="${rx}" y1="${y1}" x2="${rx}" y2="${y2}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
-            } else if (c1 === c2 && ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1))) {
+              const lr = c1 === 0 ? r1 : r2;
+              const rr = c1 === cols - 1 ? r1 : r2;
+              const ly1 = pad + lr * cell + 14, ly2 = pad + (lr + 1) * cell - 14;
+              const ry1 = pad + rr * cell + 14, ry2 = pad + (rr + 1) * cell - 14;
+              const wCol = r1 === r2 ? '#22d3ee' : twistPalette[(twistIdx++) % twistPalette.length];
+              overOut += `<line x1="${lx}" y1="${ly1}" x2="${lx}" y2="${ly2}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
+              overOut += `<line x1="${rx}" y1="${ry1}" x2="${rx}" y2="${ry2}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
+            } else if (vWrap) {
               const ty = pad, by = pad + rows * cell;
-              const x1 = pad + c1 * cell + 14, x2 = pad + (c1 + 1) * cell - 14;
-              overOut += `<line x1="${x1}" y1="${ty}" x2="${x2}" y2="${ty}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
-              overOut += `<line x1="${x1}" y1="${by}" x2="${x2}" y2="${by}" stroke="#22d3ee" stroke-width="8" stroke-linecap="round" />`;
+              const tc = r1 === 0 ? c1 : c2;
+              const bc = r1 === rows - 1 ? c1 : c2;
+              const tx1 = pad + tc * cell + 14, tx2 = pad + (tc + 1) * cell - 14;
+              const bx1 = pad + bc * cell + 14, bx2 = pad + (bc + 1) * cell - 14;
+              const wCol = c1 === c2 ? '#22d3ee' : twistPalette[(twistIdx++) % twistPalette.length];
+              overOut += `<line x1="${tx1}" y1="${ty}" x2="${tx2}" y2="${ty}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
+              overOut += `<line x1="${bx1}" y1="${by}" x2="${bx2}" y2="${by}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
             }
           }
         }
@@ -1381,11 +1420,11 @@
             if (isWarpBetween(lvl, prev, cur)) {
               const r1 = Math.floor(prev / cols), c1 = prev % cols;
               const r2 = Math.floor(cur / cols), c2 = cur % cols;
-              if (r1 === r2) {
+              if ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1)) {
                 const ex1 = c1 === 0 ? 0 : cols * cell + pad * 2;
                 const ex2 = c2 === 0 ? 0 : cols * cell + pad * 2;
                 d += ` L ${ex1} ${cy(prev)} M ${ex2} ${cy(cur)} L ${cx(cur)} ${cy(cur)}`;
-              } else if (c1 === c2) {
+              } else if ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1)) {
                 const ey1 = r1 === 0 ? 0 : rows * cell + pad * 2;
                 const ey2 = r2 === 0 ? 0 : rows * cell + pad * 2;
                 d += ` L ${cx(prev)} ${ey1} M ${cx(cur)} ${ey2} L ${cx(cur)} ${cy(cur)}`;
@@ -1454,7 +1493,9 @@
       const c = Math.floor((x - pad) / cell);
       const r = Math.floor((y - pad) / cell);
       if (r < 0 || r >= lvl.rows || c < 0 || c >= lvl.cols) return -1;
-      return r * lvl.cols + c;
+      const idx = r * lvl.cols + c;
+      if (lvl.blocked && lvl.blocked.has(idx)) return -1;
+      return idx;
     }
 
     function moveAxis(cols, a, b) {
@@ -2019,6 +2060,7 @@
     });
 
     function packCategoryOf(entry) {
+      if (entry.has_shapes) return 'shapes';
       if (entry.has_bridges) return 'bridges';
       if (entry.has_links) return 'links';
       if (entry.has_warps) return 'warps';

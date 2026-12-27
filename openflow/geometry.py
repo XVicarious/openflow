@@ -54,25 +54,34 @@ def build_grid_neighbors(
     cols: int,
     walls: set[WallEdge] | frozenset[WallEdge] | None = None,
     warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+    blocked: set[int] | frozenset[int] | None = None,
 ) -> tuple[tuple[int, ...], ...]:
-    """Precompute flat 1D neighbor table, omitting walls and adding warp portals."""
+    """Precompute flat 1D neighbor table, omitting walls/blocked cells and adding warp portals."""
     wall_set = walls or frozenset()
     warp_set = warps or frozenset()
+    blocked_set = blocked or frozenset()
     adj: list[list[int]] = []
     for r in range(rows):
         for c in range(cols):
             u = r * cols + c
+            if u in blocked_set:
+                adj.append([])
+                continue
             ns: list[int] = []
             for dr, dc in DIRS:
                 nr, nc = r + dr, c + dc
                 if 0 <= nr < rows and 0 <= nc < cols:
                     v = nr * cols + nc
+                    if v in blocked_set:
+                        continue
                     edge = (u, v) if u < v else (v, u)
                     if edge not in wall_set:
                         ns.append(v)
             adj.append(ns)
     for u, v in warp_set:
         if u < v and 0 <= u < len(adj) and 0 <= v < len(adj):
+            if u in blocked_set or v in blocked_set:
+                continue
             if v not in adj[u]:
                 adj[u].append(v)
             if u not in adj[v]:
@@ -114,12 +123,20 @@ def generate_warps(
     warp_count: int | None,
     rng: random.Random,
 ) -> list[WallEdge]:
-    """Generate border warp portal pairs for 'horizontal', 'vertical', 'torus', or 'edges'."""
+    """Generate border warp portal pairs for 'horizontal', 'vertical', 'torus', 'mobius', 'klein', or 'edges'."""
     m = mode.lower()
     if m == "none" or (rows < 3 and cols < 3):
         return []
     h_warps: list[WallEdge] = (
         [(r * cols, r * cols + (cols - 1)) for r in range(rows)] if cols >= 3 else []
+    )
+    h_mobius: list[WallEdge] = (
+        [
+            tuple(sorted((r * cols, (rows - 1 - r) * cols + (cols - 1))))  # type: ignore[misc]
+            for r in range(rows)
+        ]
+        if cols >= 3
+        else []
     )
     v_warps: list[WallEdge] = (
         [(c, (rows - 1) * cols + c) for c in range(cols)] if rows >= 3 else []
@@ -130,6 +147,10 @@ def generate_warps(
         return sorted(v_warps)
     if m == "torus":
         return sorted(h_warps + v_warps)
+    if m == "mobius":
+        return sorted(set(h_mobius))
+    if m == "klein":
+        return sorted(set(h_mobius + v_warps))
     if m == "edges":
         pool = h_warps + v_warps
         if not pool:
@@ -138,6 +159,76 @@ def generate_warps(
         target = min(target, len(pool))
         return sorted(rng.sample(pool, target))
     return []
+
+
+SHAPE_PRESETS = ("none", "donut", "cross", "diamond", "corners", "lshape")
+
+
+def normalize_blocked(blocked: object, rows: int, cols: int) -> list[int]:
+    """Normalize blocked/void shape cells from [[r,c],...] or flat indices into sorted unique ints."""
+    if not blocked:
+        return []
+    total = rows * cols
+    out: set[int] = set()
+    for item in blocked:  # type: ignore[union-attr]
+        if isinstance(item, int):
+            if 0 <= item < total:
+                out.add(item)
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            r, c = int(item[0]), int(item[1])
+            if 0 <= r < rows and 0 <= c < cols:
+                out.add(r * cols + c)
+    return sorted(out)
+
+
+def blocked_to_json(blocked: object, rows: int, cols: int) -> list[list[int]]:
+    """Convert blocked cells to sorted [[r, c], ...] JSON coordinates."""
+    return [[u // cols, u % cols] for u in normalize_blocked(blocked, rows, cols)]
+
+
+def generate_shape_mask(rows: int, cols: int, shape: str) -> list[int]:
+    """Return sorted flat indices of void/blocked cells for a named shape preset."""
+    s = shape.lower()
+    if s == "none":
+        return []
+    out: set[int] = set()
+    if s == "corners":
+        if rows >= 4 and cols >= 4:
+            out.update({0, cols - 1, (rows - 1) * cols, rows * cols - 1})
+    elif s == "donut":
+        if rows >= 5 and cols >= 5:
+            hr = max(1, rows // 3)
+            hc = max(1, cols // 3)
+            r0 = (rows - hr) // 2
+            c0 = (cols - hc) // 2
+            for r in range(r0, r0 + hr):
+                for c in range(c0, c0 + hc):
+                    out.add(r * cols + c)
+    elif s == "cross":
+        if rows >= 5 and cols >= 5:
+            cr = max(1, rows // 4)
+            cc = max(1, cols // 4)
+            for r in range(rows):
+                for c in range(cols):
+                    if (r < cr or r >= rows - cr) and (c < cc or c >= cols - cc):
+                        out.add(r * cols + c)
+    elif s == "diamond":
+        if rows >= 5 and cols >= 5:
+            mr = (rows - 1) / 2.0
+            mc = (cols - 1) / 2.0
+            rad = (rows + cols) / 4.0 + 0.5
+            for r in range(rows):
+                for c in range(cols):
+                    if abs(r - mr) + abs(c - mc) > rad:
+                        out.add(r * cols + c)
+    elif s == "lshape":
+        if rows >= 4 and cols >= 4:
+            cut_r = max(1, rows // 2 - 1)
+            cut_c = max(1, cols // 2)
+            for r in range(cut_r):
+                for c in range(cut_c, cols):
+                    out.add(r * cols + c)
+    return sorted(out)
 
 
 def normalize_links(
@@ -772,11 +863,18 @@ def verify_solution_paths(
     walls: object = None,
     warps: object = None,
     links: object = None,
+    blocked: object = None,
 ) -> tuple[bool, str]:
     if len(sol) != rows or any(len(row) != cols for row in sol):
         return False, "dimensions_mismatch"
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
     for r in range(rows):
         for c in range(cols):
+            u = r * cols + c
+            if u in blocked_set:
+                if sol[r][c] != -1 or puzzle[r][c] != -1:
+                    return False, f"blocked_cell_used@({r},{c})"
+                continue
             pe = puzzle[r][c]
             if pe != -1 and sol[r][c] != pe:
                 return False, f"endpoint_mismatch@({r},{c})"
@@ -786,7 +884,7 @@ def verify_solution_paths(
     wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
     warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
     link_list = normalize_links(links, rows, cols) if links else []
-    nbrs_table = build_grid_neighbors(rows, cols, wall_set, warp_set)
+    nbrs_table = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
     colors = {v for row in sol for v in row if v != -1}
     for col in colors:
         cells = [r * cols + c for r in range(rows) for c in range(cols) if sol[r][c] == col]

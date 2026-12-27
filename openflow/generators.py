@@ -2033,3 +2033,141 @@ def _solve_worker(
         "solve_nodes": solve_nodes,
         "solve_capped": solve_capped,
     }
+
+
+def generate_partition_shape(
+    rows: int,
+    cols: int,
+    num_colors: int,
+    blocked: object,
+    fill_all: bool,
+    forbid_self_touch: bool,
+    rng: random.Random,
+    min_path_len: int = 3,
+    max_path_len: int | None = None,
+    walls: object = None,
+    warps: object = None,
+    max_nodes: int = 200000,
+) -> tuple[tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None, int, bool]:
+    """Generate a random Flow partition over non-blocked shape cells."""
+    from openflow.geometry import normalize_blocked, normalize_walls, normalize_warps
+
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    nbrs = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
+    active_cells = [u for u in range(rows * cols) if u not in blocked_set]
+    n_active = len(active_cells)
+    if num_colors < 1 or n_active < num_colors * min_path_len:
+        return None, 0, False
+
+    grid = [-1] * (rows * cols)
+    for bi in blocked_set:
+        grid[bi] = -2
+    paths: list[list[int]] = []
+    nodes = 0
+    capped = False
+
+    def touches_same_color(u: int, c: int, prev: int) -> bool:
+        if not forbid_self_touch:
+            return False
+        for v in nbrs[u]:
+            if v != prev and grid[v] == c:
+                return True
+        return False
+
+    def pick_start() -> int:
+        # Prefer constrained (lowest empty-neighbor degree) active cell to avoid orphans.
+        best_u = -1
+        best_deg = 9
+        cands: list[int] = []
+        for u in active_cells:
+            if grid[u] != -1:
+                continue
+            deg = sum(1 for v in nbrs[u] if grid[v] == -1)
+            if deg < best_deg:
+                best_deg = deg
+                cands = [u]
+                best_u = u
+            elif deg == best_deg:
+                cands.append(u)
+        if best_u < 0:
+            return -1
+        return cands[int(rng.random() * len(cands))]
+
+    def extend_path(c: int, path: list[int], remaining: int) -> bool:
+        nonlocal nodes, capped
+        if capped:
+            return False
+        nodes += 1
+        if nodes > max_nodes:
+            capped = True
+            return False
+        cur_len = len(path)
+        colors_left = num_colors - 1 - c
+        min_rem_needed = colors_left * min_path_len
+
+        if colors_left == 0:
+            if not fill_all or remaining == 0:
+                if cur_len >= min_path_len and (max_path_len is None or cur_len <= max_path_len):
+                    paths.append(path[:])
+                    return True
+                return False
+        else:
+            if cur_len >= min_path_len and remaining >= min_rem_needed:
+                # Allow stopping this path early if remaining cells can hold remaining colors.
+                avg_left = remaining / colors_left
+                if avg_left <= (max_path_len or n_active) and (
+                    cur_len >= max(min_path_len, (n_active // num_colors) - 1)
+                    or (max_path_len is not None and cur_len >= max_path_len)
+                    or rng.random() < 0.35
+                ):
+                    paths.append(path[:])
+                    if build_color(c + 1, remaining):
+                        return True
+                    paths.pop()
+
+        if max_path_len is not None and cur_len >= max_path_len:
+            return False
+        if remaining <= min_rem_needed:
+            return False
+
+        u = path[-1]
+        choices = [
+            v for v in nbrs[u] if grid[v] == -1 and not touches_same_color(v, c, u)
+        ]
+        if not choices:
+            return False
+        rng.shuffle(choices)
+        for v in choices:
+            grid[v] = c
+            path.append(v)
+            if extend_path(c, path, remaining - 1):
+                return True
+            path.pop()
+            grid[v] = -1
+        return False
+
+    def build_color(c: int, remaining: int) -> bool:
+        if c == num_colors:
+            return (not fill_all) or (remaining == 0)
+        start = pick_start()
+        if start < 0:
+            return False
+        grid[start] = c
+        ok = extend_path(c, [start], remaining - 1)
+        if not ok:
+            grid[start] = -1
+        return ok
+
+    if not build_color(0, n_active):
+        return None, nodes, capped
+
+    sol = [[-1] * cols for _ in range(rows)]
+    eps: dict[int, tuple[Coord, Coord]] = {}
+    for c, p in enumerate(paths):
+        for u in p:
+            r, col = divmod(u, cols)
+            sol[r][col] = c
+        eps[c] = (divmod(p[0], cols), divmod(p[-1], cols))
+    return (sol, eps), nodes, capped
