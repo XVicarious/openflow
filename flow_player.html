@@ -527,6 +527,7 @@
     let lastColor = -1;
     let draggingColor = -1;
     let isPeeking = false;
+    let activeStepHint = null; // { color, from, to }
     let solved = false;
     let progress = {};      // levelIdx -> { solved: true, moves: number, strokes?: number }
     let levelFilter = 'all';
@@ -1264,6 +1265,7 @@
       lastColor = -1;
       draggingColor = -1;
       isPeeking = false;
+      activeStepHint = null;
       solved = false;
       $('btnPeek').textContent = 'Peek';
       $('solvedBanner').classList.add('hidden');
@@ -1585,6 +1587,12 @@
           out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
         }
       }
+      if (activeStepHint && !isPeeking) {
+        const hCol = colorHex(activeStepHint.color);
+        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="${hCol}" stroke-width="${cellScale * 0.46}" stroke-linecap="round" opacity="0.28" pointer-events="none" />`;
+        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="#fef08a" stroke-width="${cellScale * 0.16}" stroke-dasharray="${cellScale * 0.14} ${cellScale * 0.14}" stroke-linecap="round" pointer-events="none" />`;
+        out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cellScale * 0.18}" fill="none" stroke="#fef08a" stroke-width="3" opacity="0.9" pointer-events="none" />`;
+      }
       layerDyn.innerHTML = out;
 
       let epsOut = '';
@@ -1836,6 +1844,12 @@
           out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
         }
       }
+      if (activeStepHint && !isPeeking) {
+        const hCol = colorHex(activeStepHint.color);
+        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="${hCol}" stroke-width="${cell * 0.46}" stroke-linecap="round" opacity="0.28" pointer-events="none" />`;
+        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="#fef08a" stroke-width="${cell * 0.16}" stroke-dasharray="${cell * 0.14} ${cell * 0.14}" stroke-linecap="round" pointer-events="none" />`;
+        out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cell * 0.18}" fill="none" stroke="#fef08a" stroke-width="5" opacity="0.9" pointer-events="none" />`;
+      }
       layerDyn.innerHTML = out;
 
       let epsOut = '';
@@ -1937,6 +1951,7 @@
 
     function onPointerDown(e) {
       if (solved || isPeeking) return;
+      activeStepHint = null;
       const idx = cellFromEvent(e);
       if (idx < 0) return;
       const lvl = currentLevel();
@@ -2252,14 +2267,55 @@
       return null;
     }
 
+    function computeNextStepHint(lvl) {
+      const unsolved = Object.keys(lvl.endpoints).map(Number).filter((c) => !isColorComplete(lvl, c));
+      if (!unsolved.length) return null;
+      const cands = [];
+      for (const c of unsolved) {
+        const solPath = reconstructSolutionPath(lvl, c);
+        if (!solPath || solPath.length < 2) continue;
+        const cur = paths[c] || [];
+        let matchLen = 0;
+        if (cur.length && cur[0] === solPath[0]) {
+          while (matchLen < cur.length && matchLen < solPath.length && cur[matchLen] === solPath[matchLen]) matchLen++;
+          if (matchLen === cur.length && matchLen < solPath.length) {
+            cands.push({ color: c, from: solPath[matchLen - 1], to: solPath[matchLen], len: solPath.length, started: true });
+            continue;
+          }
+        }
+        if (cur.length && cur[0] === solPath[solPath.length - 1]) {
+          const rev = solPath.slice().reverse();
+          while (matchLen < cur.length && matchLen < rev.length && cur[matchLen] === rev[matchLen]) matchLen++;
+          if (matchLen === cur.length && matchLen < rev.length) {
+            cands.push({ color: c, from: rev[matchLen - 1], to: rev[matchLen], len: solPath.length, started: true });
+            continue;
+          }
+        }
+        cands.push({ color: c, from: solPath[0], to: solPath[1], len: solPath.length, started: false });
+      }
+      if (!cands.length) return null;
+      // Prefer a color the player already started correctly, then shortest unsolved path.
+      cands.sort((a, b) => (b.started - a.started) || (a.len - b.len) || (a.color - b.color));
+      return cands[0];
+    }
+
     function giveHint() {
       if (solved) return;
       const lvl = currentLevel();
-      const unsolved = Object.keys(lvl.endpoints).map(Number).filter((c) => !isColorComplete(lvl, c));
-      if (!unsolved.length) return;
-      const pick = unsolved[0];
+      const step = computeNextStepHint(lvl);
+      if (!step) return;
+      // First press shows a non-destructive single-step guide; second press fills that color.
+      if (!activeStepHint || activeStepHint.color !== step.color || activeStepHint.to !== step.to) {
+        activeStepHint = { color: step.color, from: step.from, to: step.to };
+        isPeeking = false;
+        $('btnPeek').textContent = 'Peek';
+        renderBoard();
+        return;
+      }
+      const pick = step.color;
       const solPath = reconstructSolutionPath(lvl, pick);
       if (!solPath) return;
+      activeStepHint = null;
       history.push(clonePaths(paths));
       for (let si = 0; si < solPath.length; si++) {
         const ax = si > 0 ? moveAxis(lvl.cols, solPath[si - 1], solPath[si]) : null;
