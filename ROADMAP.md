@@ -17,9 +17,11 @@ Tracking completed work, near-term features, and future ideas.
 - Playable web UI (`flow_player.html`) with inlined static Tailwind CSS, layered SVG rendering, incremental level grid updates, cached pack progress, lazy `dupSet`, `?pack=&level=` deep links, **smart single-step hints**, **Daily puzzle & streaks**, **Time Trial mode**, **stats & achievements**, **touch/wheel zoom & pan**, viewer/curator mode, settings/palettes/haptics/plops, and GitHub Pages deployment.
 - **`FLPK v2`** binary format (`openflow/pack.py` + `flow_player.html`) with deduplicated `topologies[]`, quantized `uint16` vertices, inline `VOID_BYTE` (`0x7E`) masks, pack/level TLV extensions, and `TLV_TOPO_MESH3D`.
 - **3D Cubes & Solids**: isometric `cube-3`, `triple-cube-2`, `cube-stacks`, `cubic-amoeba` (`packs/cubes-sample.flp.gz`), plus **rotatable 3D solids** `cube6-2` (`packs/cube3d-sample.flp.gz`), `cube6-3`, `tetra-s1`, `octa-s1`, and `dodecahedron` (`packs/solids3d-sample.flp.gz`) with 360° rotation-matrix orbit, perspective culling, ghosted back-face dots, unified drag glow, exact 3D-projected joint caps, and true 3D projected ribbon pipes.
-- **Additional Shapes & Classic Packs**: `oval-2x12`, `star-6`, `rhombic-4x4` (`packs/shapes-extra-sample.flp.gz`), **Hexes `radius=3`** with D6 symmetry dedupe (`packs/shapes-hex-r3.flp.gz`), **Inkblot Amoeba** (`packs/shapes-amoeba-7x7.flp.gz`), **Kids** (`packs/kids-4x4.flp.gz`), **Interval** (`packs/interval-5x8.flp.gz`), and **Tower** (`packs/tower-9x4.flp.gz`).
+- **Additional Shapes & Classic Packs**: `oval-2x12`, `star-6`, `rhombic-4x4` (`packs/shapes-extra-sample.flp.gz`), **Hexes `radius=3` & `radius=4`** with D6 symmetry dedupe (`packs/shapes-hex-r3.flp.gz`, `packs/shapes-hex-r4.flp.gz`), **Inkblot Amoeba** (`packs/shapes-amoeba-7x7.flp.gz`), **Kids** (`packs/kids-4x4.flp.gz`), **Interval** (`packs/interval-5x8.flp.gz`), **Tower** (`packs/tower-9x4.flp.gz`), **Combined Courtyard + Warps** (`packs/combined-walls-warps-6x6.flp.gz`), and **Rainbow Progression** (`packs/rainbow-progression.flp.gz`).
+- **In-browser custom level & shape editor** (`#editorModal` inside Settings) with void cutouts and `?custom=` URL-encoded puzzle sharing.
+- **Graph bridge expansion** (`expand_graph_bridges()` in `openflow/graph_shapes.py`) for Celtic/Knot crossing nodes.
 - `flow-pack --audit` supporting `.json` / `.jsonl` / `.flp` / `.gz` with duplicate breakdown, feature counts, color histogram, and solution/difficulty metrics.
-- Automated `pytest` suite (35 tests, including inline JS `node --check`) and `ruff` linting.
+- Automated `pytest` suite (36 tests, including inline JS `node --check`) and `ruff` linting.
 
 ## Near-Term
 - [x] **Bridges pack (`FLAG_HAS_BRIDGES`)**
@@ -40,8 +42,8 @@ Tracking completed work, near-term features, and future ideas.
 - [x] **Player polish**
   - Done: undo/reset/hint shortcuts (`Z`/`R`/`H`), smart single-step hints, touch/wheel zoom & pan, active row/col crosshair highlight, Daily & Weekly puzzles, and "Next Pack" button.
 - [x] **Pack variety**
-  - Generated rectangular (`interval-5x8`, `tower-9x4`), `kids-4x4`, `shapes-amoeba-7x7`, and `shapes-hex-r3` packs with FLPK v2 difficulty metrics.
-  - Remaining: `fill_all=False` partial-fill (needs stricter generator/uniqueness recipe) and combined packs (e.g., Courtyard + Warps).
+  - Generated rectangular (`interval-5x8`, `tower-9x4`), `kids-4x4`, `shapes-amoeba-7x7`, `shapes-hex-r3`, `shapes-hex-r4`, `combined-walls-warps-6x6`, and `rainbow-progression` packs with FLPK v2 difficulty metrics (**64 packs** total).
+  - Remaining: `fill_all=False` partial-fill (needs a stricter uniqueness recipe).
 - [x] **Difficulty grading**
   - Pack-level `avg_fun_score` & `difficulty` tiers in `manifest.json`; per-level `TLV_METRICS` in FLPK v2.
 - [x] **CI hygiene**
@@ -50,8 +52,7 @@ Tracking completed work, near-term features, and future ideas.
 
 ## Future / Big Ideas
 - [ ] **Remaining Long-Term Ideas**
-  - **Celtic** & **Knot** boards (crossing loops with graph-level bridge renderer & SAT expansion).
-  - **Party** & **Animal** themed silhouettes (custom mask/SVG import).
-  - **Extreme** & **Mega Mania** (`14×14–16×16` high-node packs) & **Rainbow** progression pack.
-  - **In-browser custom shape & level editor** with URL-encoded puzzle sharing.
-  - **Larger rotatable 3D cubes** (`4×4`) and Hexes (`radius=4..5`).
+  - **Celtic & Knot** player over/under bridge rendering (backend `expand_graph_bridges()` ready).
+  - **Party & Animal** themed silhouettes (custom mask/SVG import).
+  - **Constructive large-board generators** for `cube6-4` (96 cells), `hex-r5` (91 cells), and `Extreme 14×14–16×16` packs.
+  - **Rainbow** extension (`8×8`–`9×9` levels via `generate_partition_rem0_scramble`).
