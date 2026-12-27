@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -57,6 +58,9 @@ class SettingsReq(BaseModel):
 def create_app(store: Any | None = None, static_dir: Path | None = None) -> FastAPI:
     allow_reg = os.environ.get("ALLOW_REGISTRATION", "true").lower() not in ("0", "false", "no")
     cookie_secure = os.environ.get("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+    cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+    raw_samesite = os.environ.get("COOKIE_SAMESITE", "").strip().lower()
+    cookie_samesite = raw_samesite or ("none" if (cors_origins and cookie_secure) else "lax")
     session_days = max(1, int(os.environ.get("SESSION_DAYS", "30")))
     static_root = static_dir or Path(os.environ.get("OPENFLOW_STATIC_DIR", "."))
 
@@ -76,6 +80,14 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
             yield
 
     app = FastAPI(title="OpenFlow Server", version="0.1.0", lifespan=lifespan)
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     def get_store() -> Any:
         return state["store"]
@@ -93,7 +105,7 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
             SESSION_COOKIE,
             token,
             httponly=True,
-            samesite="lax",
+            samesite=cookie_samesite,  # type: ignore[arg-type]
             secure=cookie_secure,
             max_age=session_days * 86400,
         )

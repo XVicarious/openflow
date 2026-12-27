@@ -3976,7 +3976,18 @@
     updateHapticsButton();
     updateSoundButton();
 
-    // --- Optional Backend Cloud Sync (auto-detected via /api/health) ---
+    // --- Optional Backend Cloud Sync (auto-detected via /api/health or ?api=<url>) ---
+    const API_BASE_KEY = 'openflow:api_base_v1';
+    let apiBase = '';
+    try {
+      const apiParam = new URLSearchParams(location.search).get('api');
+      if (apiParam !== null) {
+        const cleaned = (apiParam === 'none' || apiParam === '') ? '' : apiParam.replace(/\/+$/, '');
+        if (cleaned) localStorage.setItem(API_BASE_KEY, cleaned);
+        else localStorage.removeItem(API_BASE_KEY);
+      }
+      apiBase = localStorage.getItem(API_BASE_KEY) || '';
+    } catch {}
     let apiAvailable = false;
     let apiUser = null;
 
@@ -4042,7 +4053,7 @@
     }
 
     async function apiFetch(url, opts = {}) {
-      const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', ...opts });
+      const res = await fetch(`${apiBase}${url}`, { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...opts });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       return data;
@@ -4077,11 +4088,11 @@
     }
 
     async function probeServer() {
-      if (location.protocol === 'file:') return;
+      if (location.protocol === 'file:' && !apiBase) return;
       try {
         const ctl = new AbortController();
         const tid = setTimeout(() => ctl.abort(), 1500);
-        const res = await fetch('/api/health', { signal: ctl.signal });
+        const res = await fetch(`${apiBase}/api/health`, { signal: ctl.signal, credentials: 'include' });
         clearTimeout(tid);
         if (!res.ok) return;
         apiAvailable = true;
