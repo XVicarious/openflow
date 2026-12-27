@@ -124,11 +124,12 @@
         <span>Pipe <strong id="statPipe" class="text-white">0%</strong></span>
         <span>Moves <strong id="statMoves" class="text-white">0</strong></span>
         <span id="statLinesWrap" class="hidden">Lines <strong id="statLines" class="text-cyan-300">0</strong></span>
+        <span id="statTimerWrap" class="hidden text-amber-300">⏱ <strong id="statTimer">90s</strong> (<strong id="statTrialScore">0</strong>)</span>
       </div>
     </div>
 
     <!-- Game Board -->
-    <div class="w-full max-w-[460px] aspect-square relative flex items-center justify-center">
+    <div id="boardWrap" class="w-full max-w-[460px] aspect-square relative flex items-center justify-center overflow-hidden rounded-2xl">
       <svg id="boardSvg" class="w-full h-full rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl" viewBox="0 0 100 100"></svg>
 
       <!-- Solved Overlay -->
@@ -159,6 +160,9 @@
       <button id="btnLinkMode" title="Toggle Flow Linking (auto handoff on linked dots)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 transition cursor-pointer">Link: On</button>
       <button id="btnLabels" title="Toggle color-blind letter labels on dots" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 transition cursor-pointer">Labels: Off</button>
       <button id="btnHaptics" title="Toggle vibration haptics (Android/supported browsers)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Vibe: On</button>
+      <button id="btnDaily" title="Play today's Daily puzzle" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 transition cursor-pointer">Daily</button>
+      <button id="btnTimeTrial" title="90-second Time Trial sprint" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Trial: 90s</button>
+      <button id="btnResetZoom" title="Reset board zoom" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-200 transition cursor-pointer">1.0×</button>
     </div>
 
     <div id="viewerBar" class="hidden w-full max-w-[460px] rounded-xl bg-zinc-900/80 border border-rose-500/30 p-2.5 space-y-2 text-[11px]">
@@ -248,6 +252,11 @@
             <div class="text-[11px] text-zinc-400">Flag invalid levels, check dups, export JSONL</div>
           </div>
           <button id="btnViewerMode" class="px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0">Off</button>
+        </div>
+        <div class="pt-2 border-t border-zinc-800 space-y-2">
+          <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Stats &amp; Achievements</div>
+          <div id="settingsStatsSummary" class="text-[11px] font-mono text-zinc-300"></div>
+          <div id="settingsBadges" class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono"></div>
         </div>
         <div class="pt-2 border-t border-zinc-800 space-y-2">
           <div class="flex items-center justify-between">
@@ -1267,6 +1276,7 @@
       isPeeking = false;
       activeStepHint = null;
       solved = false;
+      resetBoardZoom();
       $('btnPeek').textContent = 'Peek';
       $('solvedBanner').classList.add('hidden');
       $('solvedBanner').classList.remove('flex');
@@ -2196,6 +2206,14 @@
           detailParts.push(isNewBest ? 'New Best!' : `Best: ${prev.moves}`);
         }
         $('solvedDetail').textContent = detailParts.join(' · ');
+        recordDailySolveIfMatch();
+        if (timeTrialActive) {
+          timeTrialScore++;
+          $('statTrialScore').textContent = String(timeTrialScore);
+          const best = Math.max(timeTrialScore, Number(localStorage.getItem(TRIAL_KEY) || 0));
+          localStorage.setItem(TRIAL_KEY, String(best));
+          setTimeout(() => { if (timeTrialActive) loadLevel(levelIdx + 1); }, 300);
+        }
 
         const allSolved = pack.levels.every((_, i) => progress[i]?.solved);
         const nextPackBtn = $('btnNextPack');
@@ -3032,6 +3050,194 @@
         showToast('Failed to load next pack: ' + err.message, true);
       }
     });
+
+    // --- Step 6: Daily Puzzle, Time Trial, Stats/Achievements, Zoom/Pan ---
+    const DAILY_KEY = 'openflow:daily_v1';
+    const TRIAL_KEY = 'openflow:timetrial_v1';
+    let dailyTarget = null; // { date, packId, levelIdx }
+    let timeTrialActive = false;
+    let timeTrialEndsAt = 0;
+    let timeTrialScore = 0;
+    let timeTrialTimer = null;
+    let boardZoom = 1, boardPanX = 0, boardPanY = 0;
+    const activeTouches = new Map();
+    let pinchStartDist = 0, pinchStartZoom = 1, pinchMid = null;
+
+    function utcDateKey() {
+      return new Date().toISOString().slice(0, 10);
+    }
+    function loadDailyState() {
+      try { return JSON.parse(localStorage.getItem(DAILY_KEY) || '{}'); } catch { return {}; }
+    }
+    function saveDailyState(st) {
+      try { localStorage.setItem(DAILY_KEY, JSON.stringify(st)); } catch {}
+    }
+    function dailyHash(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+    function recordDailySolveIfMatch() {
+      if (!dailyTarget || currentPackId !== dailyTarget.packId || levelIdx !== dailyTarget.levelIdx) return;
+      const st = loadDailyState();
+      if (st.lastDate === dailyTarget.date) return;
+      const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      st.streak = st.lastDate === yest ? (Number(st.streak || 0) + 1) : 1;
+      st.bestStreak = Math.max(Number(st.bestStreak || 0), st.streak);
+      st.lastDate = dailyTarget.date;
+      saveDailyState(st);
+      updateDailyButton();
+    }
+    function updateDailyButton() {
+      const st = loadDailyState();
+      const s = Number(st.streak || 0);
+      $('btnDaily').textContent = s > 0 ? `Daily 🔥${s}` : 'Daily';
+    }
+    async function startDailyPuzzle() {
+      if (!manifestPacks.length) return;
+      const date = utcDateKey();
+      const h = dailyHash(`openflow:${date}`);
+      const chosen = manifestPacks[h % manifestPacks.length];
+      const lvl = Math.floor(h / 997) % Math.max(1, chosen.levels || 1);
+      const pid = chosen.id || chosen.file;
+      dailyTarget = { date, packId: pid, levelIdx: lvl };
+      if (currentPackId !== pid) {
+        try {
+          await loadRemotePack(resolvePackUrl(chosen.file), pid);
+        } catch (err) {
+          showToast('Failed to load daily pack: ' + err.message, true);
+          return;
+        }
+      }
+      loadLevel(lvl);
+    }
+
+    function stopTimeTrial(finished = false) {
+      if (timeTrialTimer) { clearInterval(timeTrialTimer); timeTrialTimer = null; }
+      timeTrialActive = false;
+      $('btnTimeTrial').textContent = 'Trial: 90s';
+      $('statTimerWrap').classList.add('hidden');
+      if (finished) {
+        const best = Number(localStorage.getItem(TRIAL_KEY) || 0);
+        $('btnTimeTrial').textContent = `Trial Best: ${best}`;
+      }
+    }
+    function toggleTimeTrial() {
+      if (timeTrialActive) { stopTimeTrial(false); return; }
+      timeTrialActive = true;
+      timeTrialScore = 0;
+      timeTrialEndsAt = Date.now() + 90000;
+      $('statTrialScore').textContent = '0';
+      $('statTimerWrap').classList.remove('hidden');
+      $('btnTimeTrial').textContent = 'Stop Trial';
+      const tick = () => {
+        const rem = Math.max(0, Math.ceil((timeTrialEndsAt - Date.now()) / 1000));
+        $('statTimer').textContent = `${rem}s`;
+        if (rem <= 0) stopTimeTrial(true);
+      };
+      tick();
+      timeTrialTimer = setInterval(tick, 250);
+    }
+
+    function renderStatsPanel() {
+      let totalSolved = 0, packsTouched = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith('openflow:progress:')) continue;
+        try {
+          const obj = JSON.parse(localStorage.getItem(k) || '{}');
+          let cnt = 0;
+          for (const rec of Object.values(obj)) {
+            if (rec && rec.solved) cnt++;
+          }
+          if (cnt > 0) { packsTouched++; totalSolved += cnt; }
+        } catch {}
+      }
+      const daily = loadDailyState();
+      const streak = Number(daily.streak || 0);
+      const trialBest = Number(localStorage.getItem(TRIAL_KEY) || 0);
+      $('settingsStatsSummary').textContent = `Solved: ${totalSolved} · Packs: ${packsTouched} · Streak: ${streak} · Trial Best: ${trialBest}`;
+      const badges = [
+        ['First Flow', totalSolved >= 1],
+        ['10 Solved', totalSolved >= 10],
+        ['50 Solved', totalSolved >= 50],
+        ['100 Solved', totalSolved >= 100],
+        ['Explorer (5+)', packsTouched >= 5],
+        ['Streak 3+', Number(daily.bestStreak || 0) >= 3],
+        ['Sprinter (5+)', trialBest >= 5],
+      ];
+      $('settingsBadges').innerHTML = badges.map(([label, ok]) =>
+        `<span class="px-2 py-0.5 rounded-lg border ${ok ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200' : 'bg-zinc-950 border-zinc-800 text-zinc-500'}">${ok ? '★ ' : ''}${label}</span>`
+      ).join('');
+    }
+
+    function applyBoardTransform() {
+      const svg = $('boardSvg');
+      svg.style.transformOrigin = 'center center';
+      svg.style.transform = boardZoom <= 1.01
+        ? ''
+        : `translate(${boardPanX.toFixed(1)}px, ${boardPanY.toFixed(1)}px) scale(${boardZoom.toFixed(3)})`;
+      const btn = $('btnResetZoom');
+      if (boardZoom > 1.01) {
+        btn.classList.remove('hidden');
+        btn.textContent = `${boardZoom.toFixed(1)}×`;
+      } else {
+        btn.classList.add('hidden');
+      }
+    }
+    function resetBoardZoom() {
+      boardZoom = 1; boardPanX = 0; boardPanY = 0;
+      applyBoardTransform();
+    }
+    const boardWrap = $('boardWrap');
+    boardWrap.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey && !e.shiftKey) return;
+      e.preventDefault();
+      const next = Math.max(1, Math.min(3.5, boardZoom * (e.deltaY < 0 ? 1.15 : 0.87)));
+      boardZoom = next < 1.05 ? 1 : next;
+      if (boardZoom === 1) { boardPanX = 0; boardPanY = 0; }
+      applyBoardTransform();
+    }, { passive: false });
+    boardWrap.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouches.size === 2) {
+        const [a, b] = Array.from(activeTouches.values());
+        pinchStartDist = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+        pinchStartZoom = boardZoom;
+        pinchMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, px: boardPanX, py: boardPanY };
+      }
+    });
+    boardWrap.addEventListener('pointermove', (e) => {
+      if (!activeTouches.has(e.pointerId)) return;
+      activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouches.size === 2 && pinchMid) {
+        const [a, b] = Array.from(activeTouches.values());
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        boardZoom = Math.max(1, Math.min(3.5, pinchStartZoom * (dist / pinchStartDist)));
+        if (boardZoom <= 1.05) { boardZoom = 1; boardPanX = 0; boardPanY = 0; }
+        else {
+          boardPanX = pinchMid.px + ((a.x + b.x) / 2 - pinchMid.x);
+          boardPanY = pinchMid.py + ((a.y + b.y) / 2 - pinchMid.y);
+        }
+        applyBoardTransform();
+      }
+    });
+    const endTouch = (e) => {
+      activeTouches.delete(e.pointerId);
+      if (activeTouches.size < 2) pinchMid = null;
+    };
+    boardWrap.addEventListener('pointerup', endTouch);
+    boardWrap.addEventListener('pointercancel', endTouch);
+
+    $('btnDaily').addEventListener('click', startDailyPuzzle);
+    $('btnTimeTrial').addEventListener('click', toggleTimeTrial);
+    $('btnResetZoom').addEventListener('click', resetBoardZoom);
+    $('btnSettings').addEventListener('click', renderStatsPanel);
+    updateDailyButton();
 
     $('btnSound').addEventListener('click', () => {
       soundEnabled = !soundEnabled;
