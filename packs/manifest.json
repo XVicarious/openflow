@@ -40,6 +40,25 @@
       "bytes": 5297
     },
     {
+      "id": "combined-walls-warps-6x6",
+      "title": "Courtyard + Warps (6x6)",
+      "file": "combined-walls-warps-6x6.flp.gz",
+      "levels": 10,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": true,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 43.24,
+      "difficulty": "Medium",
+      "bytes": 535
+    },
+    {
       "id": "courtyard-10x10",
       "title": "Courtyard 10x10",
       "file": "courtyard-10x10.flp.gz",
