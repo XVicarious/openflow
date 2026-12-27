@@ -73,6 +73,7 @@ TLV_AUTHOR_NOTES = 0x03
 TLV_PALETTE_HINT = 0x04
 
 TLV_TOPO_MESH3D = 0x10
+TLV_TOPO_LAYER_Z = 0x11
 
 TLV_GRID_WALLS = 0x80
 TLV_EDGE_WALLS = 0x81
@@ -759,10 +760,15 @@ def encode_pack_v2(
                     "face_ids": lvl.get("face_ids"),
                     "edge_kinds": lvl.get("edge_kinds"),
                 }
+                topo_tlvs: list[tuple[int, bytes]] = []
                 if lvl.get("mesh3d") is not None:
-                    topo["tlvs"] = [
+                    topo_tlvs.append(
                         (TLV_TOPO_MESH3D, json.dumps(lvl["mesh3d"], separators=(",", ":")).encode("utf-8"))
-                    ]
+                    )
+                if lvl.get("layer_z") is not None:
+                    topo_tlvs.append((TLV_TOPO_LAYER_Z, bytes(int(z) & 0xFF for z in lvl["layer_z"])))
+                if topo_tlvs:
+                    topo["tlvs"] = topo_tlvs
                 t_idx = register_topo(topo)
             n_cells = len(topo["polygons"])
             raw_sol = lvl.get("sol")

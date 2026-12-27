@@ -1248,6 +1248,25 @@
       "avg_fun_score": 52.23,
       "difficulty": "Hard",
       "bytes": 5362
+    },
+    {
+      "id": "weave-overpass-sample",
+      "title": "Overpass Weave (Sample)",
+      "file": "weave-overpass-sample.flp.gz",
+      "levels": 5,
+      "sizes": [
+        "weave-overpass"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 0.0,
+      "difficulty": "Easy",
+      "bytes": 505
     }
   ]
 }

@@ -893,6 +893,7 @@
           pos += nEdges;
         }
         let mesh3d = null;
+        let layerZ = null;
         if (tFlags & 4) {
           const tlvCnt = view.getUint16(pos, true);
           pos += 2;
@@ -901,11 +902,13 @@
             const len = view.getUint32(pos + 2, true);
             if (tag === 0x10) {
               try { mesh3d = JSON.parse(td.decode(bytes.subarray(pos + 6, pos + 6 + len))); } catch {}
+            } else if (tag === 0x11) {
+              layerZ = Array.from(bytes.subarray(pos + 6, pos + 6 + len));
             }
             pos += 6 + len;
           }
         }
-        topologies.push({ shape: name, viewbox: [Math.round(vbW * 100) / 100, Math.round(vbH * 100) / 100], centers, polygons, edges, adj, faceIds, edgeKinds, mesh3d });
+        topologies.push({ shape: name, viewbox: [Math.round(vbW * 100) / 100, Math.round(vbH * 100) / 100], centers, polygons, edges, adj, faceIds, edgeKinds, mesh3d, layerZ });
       }
 
       let hasWalls = false, hasWarps = false, hasLinks = false, hasBridges = false, hasShapes = topoCount > 0;
@@ -1733,8 +1736,28 @@
         if (g.mesh3d) {
           baseOut += `<text x="${vbW * 0.5}" y="${vbH - 14}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="13" fill="#71717a" pointer-events="none">Drag around cube or right-drag to rotate</text>`;
         }
-        layerBase.innerHTML = baseOut;
-        layerOver.innerHTML = '';
+        if (g.layerZ) {
+          let baseLow = '';
+          let overTop = '';
+          for (let i = 0; i < n; i++) {
+            const z = g.layerZ[i] || 0;
+            const fill = z > 0 ? '#27272a' : '#18181b';
+            const polyStr = ptsStr(g.polygons[i]);
+            if (z > 0) {
+              // Drop shadow behind elevated overpass tile
+              overTop += `<polygon points="${polyStr}" transform="translate(0, 7)" fill="#000000" fill-opacity="0.58" pointer-events="none" />`;
+              overTop += `<polygon points="${polyStr}" fill="${fill}" stroke="#71717a" stroke-width="3" stroke-linejoin="round" />`;
+            } else {
+              baseLow += `<polygon points="${polyStr}" fill="${fill}" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
+            }
+          }
+          baseOut = baseLow;
+          layerBase.innerHTML = baseOut;
+          layerOver.innerHTML = overTop;
+        } else {
+          layerBase.innerHTML = baseOut;
+          layerOver.innerHTML = '';
+        }
       }
 
       if (g.edgeKinds && !g._seamMids) {
@@ -1879,14 +1902,17 @@
         return '';
       };
 
+      const hasOverpass = Boolean(g.layerZ && g.layerZ.some((z) => z > 0));
       let out = '';
+      let overDyn = '';
       if (isPeeking) {
         for (let i = 0; i < n; i++) {
           if (!isVis(i)) continue;
           const v = lvl.sol[i];
           if (v < 0) continue;
           const col = colorHex(v);
-          out += `<polygon points="${ptsStr(g.polygons[i])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+          const snippet = `<polygon points="${ptsStr(g.polygons[i])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+          if (hasOverpass && (g.layerZ[i] || 0) > 0) overDyn += snippet; else out += snippet;
         }
         for (const [u, v] of g.edges) {
           const cu = lvl.sol[u];
@@ -1898,7 +1924,8 @@
             } else {
               const d = segPath(u, v);
               if (d) {
-                out += `<path d="${d}" fill="none" stroke="${colorHex(cu)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" stroke-linejoin="round" opacity="0.7" />`;
+                const snippet = `<path d="${d}" fill="none" stroke="${colorHex(cu)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" stroke-linejoin="round" opacity="0.7" />`;
+                if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) overDyn += snippet; else out += snippet;
               }
             }
           }
@@ -1909,7 +1936,8 @@
           const col = colorHex(c);
           for (const idx of paths[c]) {
             if (!isVis(idx)) continue;
-            out += `<polygon points="${ptsStr(g.polygons[idx])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+            const snippet = `<polygon points="${ptsStr(g.polygons[idx])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+            if (hasOverpass && (g.layerZ[idx] || 0) > 0) overDyn += snippet; else out += snippet;
           }
         }
         for (const cKey of Object.keys(paths)) {
@@ -1918,11 +1946,17 @@
           if (!p || p.length < 2) continue;
           const col = colorHex(c);
           let d = '';
+          let dOver = '';
           for (let i = 1; i < p.length; i++) {
             const sp = segPath(p[i - 1], p[i]);
-            if (sp) d += (d ? ' ' : '') + sp;
+            if (!sp) continue;
+            if (hasOverpass && ((g.layerZ[p[i - 1]] || 0) > 0 || (g.layerZ[p[i]] || 0) > 0)) {
+              dOver += (dOver ? ' ' : '') + sp;
+            } else {
+              d += (d ? ' ' : '') + sp;
+            }
           }
-          if (!d) continue;
+          if (!d && !dOver) continue;
           const strokeCol = blockedColor === c ? '#fda4af' : col;
           if (g.mesh3d) {
             // Unified glow silhouette group: ribbon + rounded head + endpoint halos blend seamlessly with zero overlap seams.
@@ -1954,10 +1988,18 @@
               out += flushDot3D(p[i], 0.32, strokeCol, 1);
             }
           } else {
-            if (draggingColor === c) {
-              out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+            if (d) {
+              if (draggingColor === c) {
+                out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+              }
+              out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
             }
-            out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
+            if (dOver) {
+              if (draggingColor === c) {
+                overDyn += `<path d="${dOver}" fill="none" stroke="${col}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+              }
+              overDyn += `<path d="${dOver}" fill="none" stroke="${strokeCol}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
+            }
           }
         }
       }
@@ -1972,6 +2014,16 @@
         out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cellScale * 0.18}" fill="none" stroke="#fef08a" stroke-width="3" opacity="0.9" pointer-events="none" />`;
       }
       layerDyn.innerHTML = out;
+      if (hasOverpass) {
+        let baseOver = layerOver.querySelector('#overTiles');
+        if (!baseOver) {
+          layerOver.innerHTML = `<g id="overTiles">${layerOver.innerHTML}</g><g id="overDyn"></g>`;
+          baseOver = layerOver.querySelector('#overDyn');
+        } else {
+          baseOver = layerOver.querySelector('#overDyn');
+        }
+        baseOver.innerHTML = overDyn;
+      }
 
       let epsOut = '';
       const nowMs = performance.now();
@@ -2290,7 +2342,9 @@
         for (let i = 0; i < polys.length; i++) {
           if (lvl.graph._visMask && !lvl.graph._visMask[i]) continue;
           if (pointInPolygon(x, y, polys[i])) {
-            const d = lvl.graph._faceDepth ? lvl.graph._faceDepth[i] : 0;
+            const d = lvl.graph._faceDepth
+              ? lvl.graph._faceDepth[i]
+              : (lvl.graph.layerZ ? (lvl.graph.layerZ[i] || 0) : 0);
             if (d >= bestDepth) { bestDepth = d; hit = i; }
           }
         }

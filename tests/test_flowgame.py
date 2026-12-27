@@ -1305,6 +1305,28 @@ def test_graph_board_registry() -> None:
         assert len(seen) == b.num_cells, f"{name}: disconnected"
 
 
+def test_overpass_layer_z_pack_roundtrip() -> None:
+    from openflow.graph_shapes import (
+        build_overpass_weave_board,
+        export_graph_pack,
+        generate_graph_puzzle,
+        verify_graph_solution,
+    )
+
+    b = build_overpass_weave_board()
+    assert b.layer_z is not None and max(b.layer_z) == 1
+    rng = random.Random(101)
+    part = generate_graph_puzzle(b, 4, True, rng, min_path_len=3, max_nodes=40000)
+    assert part is not None
+    sol, eps = part
+    ok, err = verify_graph_solution(b, sol, eps, True, True)
+    assert ok, err
+    exported = export_graph_pack("Overpass", [(b, sol, eps)])
+    raw = pack_levels.encode_pack_v2(exported["levels"], title="Overpass")
+    decoded = pack_levels.decode_pack(raw)
+    assert any(tag == pack_levels.TLV_TOPO_LAYER_Z for tag, _, _ in decoded["topologies"][0]["tlvs"])
+
+
 
 
 

@@ -26,6 +26,7 @@ class GraphBoard:
     face_ids: tuple[int, ...] | None = None
     edge_kinds: tuple[int, ...] | None = None
     mesh3d: dict[str, Any] | None = None
+    layer_z: tuple[int, ...] | None = None
 
     @property
     def num_cells(self) -> int:
@@ -834,6 +835,84 @@ def build_celtic_knot_board() -> tuple[GraphBoard, list[tuple[int, int, int, int
     return b, bridges
 
 
+def build_overpass_weave_board() -> GraphBoard:
+    """Build an original 2-layer woven cross/knot board using separate `layer_z` nodes.
+
+    A horizontal strip (`layer_z=0` underpass in the center) and a vertical strip
+    (`layer_z=1` overpass in the center) cross over each other without sharing a node.
+    An outer ring links all four arms so flows can weave both over and under.
+    """
+    raw_polys: list[list[Point]] = []
+    raw_centers: list[Point] = []
+    layer_z: list[int] = []
+    edges: set[tuple[int, int]] = set()
+    edge_kinds_map: dict[tuple[int, int], int] = {}
+
+    def add_rect(x: float, y: float, w: float, h: float, z: int) -> int:
+        idx = len(raw_polys)
+        raw_polys.append([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+        raw_centers.append((x + w * 0.5, y + h * 0.5))
+        layer_z.append(z)
+        return idx
+
+    # Two overlapping 5-cell ribbons centered at (2.5, 2.5):
+    # Horizontal ribbon (y=2..3, x=0..4) — center cell (x=2) is underpass (layerZ=0).
+    h_ids = [add_rect(float(x), 2.0, 1.0, 1.0, 0) for x in range(5)]
+    for i in range(4):
+        edges.add((h_ids[i], h_ids[i + 1]))
+    # Vertical ribbon (x=2..3, y=0..4) — center cell (y=2) is overpass (layerZ=1).
+    v_ids = [add_rect(2.0, float(y), 1.0, 1.0, 1 if y == 2 else 0) for y in range(5)]
+    for i in range(4):
+        edges.add((v_ids[i], v_ids[i + 1]))
+
+    # Four L-shaped corner bridges connecting the arms into a woven loop.
+    corners = [
+        (0.0, 0.0, h_ids[0], v_ids[0]),  # top-left
+        (4.0, 0.0, h_ids[4], v_ids[0]),  # top-right
+        (0.0, 4.0, h_ids[0], v_ids[4]),  # bottom-left
+        (4.0, 4.0, h_ids[4], v_ids[4]),  # bottom-right
+    ]
+    for cx0, cy0, h_end, v_end in corners:
+        # Two cells per corner quadrant to form smooth square tracks.
+        if cx0 == 0.0 and cy0 == 0.0:
+            a = add_rect(0.0, 1.0, 1.0, 1.0, 0)
+            b = add_rect(1.0, 0.0, 1.0, 1.0, 0)
+            c = add_rect(0.0, 0.0, 1.0, 1.0, 0)
+        elif cx0 == 4.0 and cy0 == 0.0:
+            a = add_rect(4.0, 1.0, 1.0, 1.0, 0)
+            b = add_rect(3.0, 0.0, 1.0, 1.0, 0)
+            c = add_rect(4.0, 0.0, 1.0, 1.0, 0)
+        elif cx0 == 0.0 and cy0 == 4.0:
+            a = add_rect(0.0, 3.0, 1.0, 1.0, 0)
+            b = add_rect(1.0, 4.0, 1.0, 1.0, 0)
+            c = add_rect(0.0, 4.0, 1.0, 1.0, 0)
+        else:
+            a = add_rect(4.0, 3.0, 1.0, 1.0, 0)
+            b = add_rect(3.0, 4.0, 1.0, 1.0, 0)
+            c = add_rect(4.0, 4.0, 1.0, 1.0, 0)
+        for u, v in ((h_end, a), (a, c), (c, b), (b, v_end)):
+            edges.add((min(u, v), max(u, v)))
+
+    # Mark edges entering/leaving the elevated overpass cell.
+    for u, v in edges:
+        if layer_z[u] != layer_z[v]:
+            edge_kinds_map[(u, v)] = 2
+
+    base = _finalize_board("weave-overpass", raw_polys, raw_centers, edges, edge_kinds_map=edge_kinds_map)
+    return GraphBoard(
+        name=base.name,
+        polygons=base.polygons,
+        centers=base.centers,
+        edges=base.edges,
+        adj=base.adj,
+        viewbox=base.viewbox,
+        face_ids=base.face_ids,
+        edge_kinds=base.edge_kinds,
+        mesh3d=base.mesh3d,
+        layer_z=tuple(layer_z),
+    )
+
+
 def expand_graph_bridges(
     board: GraphBoard,
     bridges: list[tuple[int, int, int, int, int]],
@@ -1207,6 +1286,8 @@ def export_graph_pack(
             entry["edge_kinds"] = list(board.edge_kinds)
         if board.mesh3d is not None:
             entry["mesh3d"] = board.mesh3d
+        if board.layer_z is not None:
+            entry["layer_z"] = list(board.layer_z)
         out_levels.append(entry)
     return {
         "format": "openflow-graph-v1",
@@ -1238,4 +1319,5 @@ GRAPH_BOARD_BUILDERS: dict[str, Any] = {
     "octa-s1": lambda: build_octahedron_board(1),
     "dodecahedron": build_dodecahedron_board,
     "torus3d-8x5": lambda: build_torus3d_board(8, 5),
+    "weave-overpass": build_overpass_weave_board,
 }
