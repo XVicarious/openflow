@@ -763,6 +763,44 @@ def build_celtic_knot_board() -> tuple[GraphBoard, list[tuple[int, int, int, int
     return b, bridges
 
 
+def expand_graph_bridges(
+    board: GraphBoard,
+    bridges: list[tuple[int, int, int, int, int]],
+) -> GraphBoard:
+    """Expand crossing nodes `(u, a1, a2, b1, b2)` into two independent virtual nodes for solving."""
+    polys = list(board.polygons)
+    centers = list(board.centers)
+    edge_set = set(board.edges)
+
+    for u, _a1, _a2, b1, b2 in bridges:
+        vb = len(polys)
+        polys.append(board.polygons[u])
+        centers.append(board.centers[u])
+        for nb in (b1, b2):
+            e_old = (min(u, nb), max(u, nb))
+            edge_set.discard(e_old)
+            edge_set.add((min(vb, nb), max(vb, nb)))
+
+    total = len(polys)
+    edges = tuple(sorted(edge_set))
+    adj_lists: list[list[int]] = [[] for _ in range(total)]
+    for u, v in edges:
+        if 0 <= u < total and 0 <= v < total:
+            adj_lists[u].append(v)
+            adj_lists[v].append(u)
+    return GraphBoard(
+        name=f"{board.name}-expanded",
+        polygons=tuple(polys),
+        centers=tuple(centers),
+        edges=edges,
+        adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
+        viewbox=board.viewbox,
+        face_ids=board.face_ids,
+        edge_kinds=None,
+        mesh3d=None,
+    )
+
+
 def verify_graph_solution(
     board: GraphBoard,
     sol: list[int],

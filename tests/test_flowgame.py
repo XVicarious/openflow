@@ -1237,6 +1237,30 @@ def test_platonic_solids_extra_shapes_amoeba_and_hex_d6() -> None:
     assert len(canon_hex_d6(sol, 2)) == hb.num_cells
 
 
+def test_expand_graph_bridges() -> None:
+    from openflow.graph_shapes import (
+        build_celtic_knot_board,
+        expand_graph_bridges,
+        generate_graph_puzzle,
+        verify_graph_solution,
+    )
+
+    board, bridges = build_celtic_knot_board()
+    assert len(bridges) == 2
+    expanded = expand_graph_bridges(board, bridges)
+    assert expanded.num_cells == board.num_cells + len(bridges)
+    rng = random.Random(42)
+    part = None
+    for _ in range(40):
+        part = generate_graph_puzzle(expanded, 5, True, rng, min_path_len=3, max_nodes=40000)
+        if part is not None:
+            break
+    assert part is not None
+    sol, eps = part
+    ok, err = verify_graph_solution(expanded, sol, eps, True, True)
+    assert ok, err
+
+
 
 
 
