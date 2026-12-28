@@ -166,7 +166,7 @@ def test_e2e_player_daily_and_weekly_buttons(browser: Any, static_server_url: st
     page, errors = _new_page(browser, static_server_url)
     try:
         page.goto(f"{static_server_url}/flow_player.html", wait_until="domcontentloaded")
-        page.wait_for_function("() => manifestPacks.length >= 67", timeout=10000)
+        page.wait_for_function("() => manifestPacks.length >= 81", timeout=10000)
         page.click("#btnDaily")
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 2", timeout=10000)
         page.click("#btnWeekly")
@@ -301,6 +301,195 @@ def test_e2e_player_indexeddb_persistence_and_migration(browser: Any, static_ser
         page.click("#btnSettings")
         stats_text = page.locator("#settingsStatsSummary").text_content() or ""
         assert "Solved: 2" in stats_text
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+def _hint_solve(page: Any, max_clicks: int = 40) -> None:
+    for _ in range(max_clicks):
+        if page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')"):
+            break
+        page.click("#btnHint")
+        page.wait_for_timeout(35)
+    assert page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')")
+
+
+@pytest.mark.e2e
+def test_e2e_player_mobius3d_orbit_and_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=mobius3d-sample.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg polygon').length >= 30", timeout=10000)
+        assert page.evaluate("() => Boolean(currentLevel()?.graph?.mesh3d?.doubleSided)")
+        before = page.inner_html("#boardSvg")
+        box = page.locator("#boardSvg").bounding_box()
+        assert box is not None
+        cx, cy = box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5
+        page.mouse.move(box["x"] + 20, box["y"] + 20)
+        page.mouse.down()
+        page.mouse.move(cx + 160, cy + 80, steps=10)
+        page.mouse.up()
+        page.wait_for_timeout(60)
+        assert page.inner_html("#boardSvg") != before
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_celtic_knots_bridges_and_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=celtic-knots.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg polygon').length >= 32", timeout=10000)
+        assert page.evaluate("() => Object.keys(currentLevel()?.graphBridges || {}).length >= 4")
+        assert page.locator("#boardSvg polygon[stroke-dasharray='7 4']").count() >= 4
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_partial_fill_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=partial-6x6.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+        assert page.evaluate("() => levelFillAll(currentLevel()) === false")
+        assert "partial" in (page.locator("#packMeta").text_content() or "")
+        assert "(partial)" in (page.locator("#statPipe").text_content() or "")
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_directed_arrows_and_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=directed-6x6.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+        assert page.evaluate("() => (currentLevel()?.directedPairs || []).length >= 1")
+        assert page.locator("#boardSvg path[d='M -6 -9 L 7 0 L -6 9']").count() >= 2
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_numbered_endpoints_and_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=numbered-6x6.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg text').length >= 4", timeout=10000)
+        hints = page.evaluate("() => Object.values(currentLevel()?.lengthHints || {}).map(String)")
+        assert len(hints) >= 2
+        rendered_texts = page.locator("#boardSvg text").all_text_contents()
+        for h in hints:
+            assert h in rendered_texts
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_mirror_symmetry_and_twin_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=mirror-6x6.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+        assert page.evaluate("() => [1, 2, 3].includes(currentLevel()?.mirrorAxis)")
+        assert page.locator("#boardSvg line[stroke='#a78bfa']").count() >= 1
+        # Two Hint clicks complete one color AND its mirror twin simultaneously.
+        page.click("#btnHint")
+        page.wait_for_timeout(35)
+        page.click("#btnHint")
+        page.wait_for_timeout(35)
+        filled_colors = page.evaluate("() => Object.keys(paths).filter((k) => paths[k] && paths[k].length >= 2).length")
+        assert filled_colors >= 2
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_prism_crystal_and_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=prism-6x6.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg polygon').length >= 3", timeout=10000)
+        assert page.evaluate("() => Object.keys(currentLevel()?.prismNodes || {}).length >= 1")
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_voxel3d_layers_and_hint_solve(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=voxel3d-sample.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg text').length >= 3", timeout=10000)
+        assert page.evaluate("() => isVoxelGrid(currentLevel())")
+        headers = page.locator("#boardSvg text").all_text_contents()
+        assert "Layer 1" in headers
+        assert "Layer 2" in headers
+        assert "Layer 3" in headers
+        _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_one_stroke_and_editor_silhouette_mask(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=one-stroke-6x6.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+        assert page.evaluate("() => isOneStrokeActive(currentLevel())")
+        assert "one_stroke" in (page.locator("#packMeta").text_content() or "")
+        _hint_solve(page, max_clicks=30)
+        assert page.evaluate("() => strokes <= 1")
+
+        # Open Custom Level Editor modal and apply ASCII + SVG silhouette masks.
+        page.click("#btnSettings")
+        page.click("#btnOpenEditor")
+        page.wait_for_function("() => !document.getElementById('editorModal').classList.contains('hidden')", timeout=5000)
+
+        ascii_mask = "\n".join([
+            ".####.",
+            "######",
+            "##..##",
+            "##..##",
+            "######",
+            ".####.",
+        ])
+        page.fill("#editorMaskInput", ascii_mask)
+        page.click("#btnEditorApplyMask")
+        ascii_stats = page.evaluate(
+            "() => ({ size: editorSize, active: editorCells.filter((v) => v === -1).length, voids: editorCells.filter((v) => v === -2).length })"
+        )
+        assert ascii_stats == {"size": 6, "active": 28, "voids": 8}
+
+        svg_mask = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="38"/></svg>'
+        page.fill("#editorMaskInput", svg_mask)
+        page.click("#btnEditorApplyMask")
+        svg_stats = page.evaluate(
+            "() => ({ size: editorSize, active: editorCells.filter((v) => v === -1).length, voids: editorCells.filter((v) => v === -2).length })"
+        )
+        assert svg_stats["size"] == 6
+        assert svg_stats["active"] > 0
+        assert svg_stats["voids"] > 0
+        assert svg_stats["active"] + svg_stats["voids"] == 36
         assert errors == []
     finally:
         page.context.close()

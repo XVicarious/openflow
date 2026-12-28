@@ -1503,16 +1503,37 @@ def export_graph_pack(
     }
 
 
+def _build_celtic_knot_graph() -> GraphBoard:
+    from openflow.knots import build_celtic_knot_board
+
+    return build_celtic_knot_board()[0]
+
+
+def _build_figure8_crossing_8_graph() -> GraphBoard:
+    from openflow.knots import build_figure8_crossing_board
+
+    return build_figure8_crossing_board(8)[0]
+
+
+def _build_mobius3d_10x3_graph() -> GraphBoard:
+    from openflow.mobius3d import build_mobius3d_board
+
+    return build_mobius3d_board(10, 3)
+
+
 GRAPH_BOARD_BUILDERS: dict[str, Any] = {
     "hex-r2": lambda: build_hex_board(2),
     "hex-r3": lambda: build_hex_board(3),
     "hex-r4": lambda: build_hex_board(4),
+    "hex-r5": lambda: build_hex_board(5),
     "ring-3x8": lambda: build_ring_board(3, 8),
     "oval-2x12": lambda: build_oval_board(2, 12),
     "tri-s5": lambda: build_triangle_board(5),
     "star-6": lambda: build_star_board(6),
     "rhombic-4x4": lambda: build_diamond_tiling_board(4, 4),
     "figure8-8": lambda: build_figure8_board(8),
+    "celtic-knot": _build_celtic_knot_graph,
+    "figure8-crossing-8": _build_figure8_crossing_8_graph,
     "cube-3": lambda: build_cube_board(3),
     "triple-cube-2": lambda: build_triple_cube(2),
     "cube-stacks": build_cube_stacks,
@@ -1524,6 +1545,7 @@ GRAPH_BOARD_BUILDERS: dict[str, Any] = {
     "octa-s1": lambda: build_octahedron_board(1),
     "dodecahedron": build_dodecahedron_board,
     "torus3d-8x5": lambda: build_torus3d_board(8, 5),
+    "mobius3d-10x3": _build_mobius3d_10x3_graph,
     "weave-overpass": build_overpass_weave_board,
     "capsule-3-12": lambda: build_capsule_board(12, 3),
     "trihex-13": build_trihex_board,

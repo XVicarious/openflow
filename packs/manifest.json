@@ -40,6 +40,26 @@
       "bytes": 5297
     },
     {
+      "id": "celtic-knots",
+      "title": "Celtic & Infinity Knots",
+      "file": "celtic-knots.flp.gz",
+      "levels": 16,
+      "sizes": [
+        "celtic-knot",
+        "figure8-crossing-8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": true,
+      "has_shapes": true,
+      "avg_fun_score": 41.93,
+      "difficulty": "Medium",
+      "bytes": 3028
+    },
+    {
       "id": "combined-walls-warps-6x6",
       "title": "Courtyard + Warps (6x6)",
       "file": "combined-walls-warps-6x6.flp.gz",
@@ -192,6 +212,25 @@
       "bytes": 5884
     },
     {
+      "id": "cube3d-4x4",
+      "title": "3D Cube 4x4",
+      "file": "cube3d-4x4.flp.gz",
+      "levels": 12,
+      "sizes": [
+        "cube6-4"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 31.9,
+      "difficulty": "Easy",
+      "bytes": 2470
+    },
+    {
       "id": "cube3d-sample",
       "title": "3D Cube (Rotatable)",
       "file": "cube3d-sample.flp.gz",
@@ -231,6 +270,46 @@
       "avg_fun_score": 31.89,
       "difficulty": "Easy",
       "bytes": 1713
+    },
+    {
+      "id": "directed-6x6",
+      "title": "One-Way Arrows",
+      "file": "directed-6x6.flp.gz",
+      "levels": 20,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 42.91,
+      "difficulty": "Medium",
+      "bytes": 922
+    },
+    {
+      "id": "extreme-14x16",
+      "title": "Extreme 14x14-16x16",
+      "file": "extreme-14x16.flp.gz",
+      "levels": 15,
+      "sizes": [
+        "14x14",
+        "15x15",
+        "16x16"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 47.43,
+      "difficulty": "Hard",
+      "bytes": 1916
     },
     {
       "id": "interval-5x8",
@@ -556,14 +635,12 @@
       "bytes": 248662
     },
     {
-      "id": "rainbow-progression",
-      "title": "Rainbow Progression (5x5-9x9)",
-      "file": "rainbow-progression.flp.gz",
-      "levels": 6,
+      "id": "mirror-6x6",
+      "title": "Mirror Symmetry",
+      "file": "mirror-6x6.flp.gz",
+      "levels": 18,
       "sizes": [
-        "5x5",
-        "6x6",
-        "7x7"
+        "6x6"
       ],
       "fill_all": true,
       "forbid_self_touch": true,
@@ -572,9 +649,146 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 30.61,
-      "difficulty": "Easy",
-      "bytes": 341
+      "avg_fun_score": 47.44,
+      "difficulty": "Hard",
+      "bytes": 465
+    },
+    {
+      "id": "mobius3d-sample",
+      "title": "3D M\u00f6bius Strip",
+      "file": "mobius3d-sample.flp.gz",
+      "levels": 15,
+      "sizes": [
+        "mobius3d-10x3"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 43.3,
+      "difficulty": "Medium",
+      "bytes": 2014
+    },
+    {
+      "id": "numbered-6x6",
+      "title": "Numbered Endpoints",
+      "file": "numbered-6x6.flp.gz",
+      "levels": 20,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 39.8,
+      "difficulty": "Medium",
+      "bytes": 911
+    },
+    {
+      "id": "one-stroke-6x6",
+      "title": "One-Stroke Challenge",
+      "file": "one-stroke-6x6.flp.gz",
+      "levels": 15,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": true,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 39.32,
+      "difficulty": "Medium",
+      "bytes": 633
+    },
+    {
+      "id": "partial-6x6",
+      "title": "Partial Fill 6x6",
+      "file": "partial-6x6.flp.gz",
+      "levels": 15,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": false,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 35.25,
+      "difficulty": "Medium",
+      "bytes": 623
+    },
+    {
+      "id": "partial-8x8",
+      "title": "Partial Fill 8x8",
+      "file": "partial-8x8.flp.gz",
+      "levels": 15,
+      "sizes": [
+        "8x8"
+      ],
+      "fill_all": false,
+      "forbid_self_touch": true,
+      "has_walls": true,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 40.25,
+      "difficulty": "Medium",
+      "bytes": 911
+    },
+    {
+      "id": "prism-6x6",
+      "title": "Color Prisms",
+      "file": "prism-6x6.flp.gz",
+      "levels": 15,
+      "sizes": [
+        "6x6"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 45.05,
+      "difficulty": "Hard",
+      "bytes": 475
+    },
+    {
+      "id": "rainbow-progression",
+      "title": "Rainbow Progression (5x5-9x9)",
+      "file": "rainbow-progression.flp.gz",
+      "levels": 10,
+      "sizes": [
+        "5x5",
+        "6x6",
+        "7x7",
+        "8x8",
+        "9x9"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 38.21,
+      "difficulty": "Medium",
+      "bytes": 554
     },
     {
       "id": "shapes-amoeba-7x7",
@@ -753,6 +967,25 @@
       "bytes": 1643
     },
     {
+      "id": "shapes-hex-r5",
+      "title": "Hexes r=5",
+      "file": "shapes-hex-r5.flp.gz",
+      "levels": 12,
+      "sizes": [
+        "hex-r5"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 58.88,
+      "difficulty": "Expert",
+      "bytes": 2733
+    },
+    {
       "id": "shapes-lshape-6x6",
       "title": "Shape Lshape 6x6 (Sample)",
       "file": "shapes-lshape-6x6.flp.gz",
@@ -791,6 +1024,26 @@
       "avg_fun_score": 35.56,
       "difficulty": "Medium",
       "bytes": 2082
+    },
+    {
+      "id": "shapes-party-animals",
+      "title": "Party & Animal Shapes",
+      "file": "shapes-party-animals.flp.gz",
+      "levels": 21,
+      "sizes": [
+        "7x7",
+        "8x8"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": true,
+      "avg_fun_score": 38.23,
+      "difficulty": "Medium",
+      "bytes": 1064
     },
     {
       "id": "solids3d-sample",
@@ -984,6 +1237,26 @@
       "avg_fun_score": 30.38,
       "difficulty": "Easy",
       "bytes": 419
+    },
+    {
+      "id": "voxel3d-sample",
+      "title": "3D Voxel Layers",
+      "file": "voxel3d-sample.flp.gz",
+      "levels": 12,
+      "sizes": [
+        "16x4",
+        "9x3"
+      ],
+      "fill_all": true,
+      "forbid_self_touch": true,
+      "has_walls": false,
+      "has_warps": false,
+      "has_links": false,
+      "has_bridges": false,
+      "has_shapes": false,
+      "avg_fun_score": 25.39,
+      "difficulty": "Easy",
+      "bytes": 470
     },
     {
       "id": "warps-h-10x10",

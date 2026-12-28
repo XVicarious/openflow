@@ -4329,7 +4329,8 @@
           paths[twin] = twinPath;
         }
       }
-      strokes++;
+      if (isOneStrokeActive(lvl)) strokes = 1;
+      else strokes++;
       moves++;
       lastColor = pick;
       isPeeking = false;
