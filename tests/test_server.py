@@ -261,3 +261,15 @@ def test_db_leaderboard_me_rank_fallback_outside_limit() -> None:
     store.pool = _FakePool([([(1, "Top", 25, "kids-4x4", 90, None)], None), ([], (55,))])  # type: ignore[assignment]
     res = store.leaderboard_timetrial("kids-4x4", signed_in=True, limit=1, me_id=99)
     assert res["me_rank"] == 55
+
+
+def test_server_uses_orjson_response_when_installed() -> None:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("orjson")
+
+    from openflow_server.app import _default_json_response_class, _OrjsonResponse, create_app
+
+    assert _default_json_response_class() is _OrjsonResponse
+    app = create_app(store=_FakeStore())
+    assert app.router.default_response_class is _OrjsonResponse
+    assert _OrjsonResponse(content={"a": 1, 2: "b"}).body == b'{"a":1,"2":"b"}'

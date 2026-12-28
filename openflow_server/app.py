@@ -19,7 +19,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -172,6 +172,24 @@ class _SlidingWindowRateLimiter:
             return True
 
 
+class _OrjsonResponse(JSONResponse):
+    """Fast orjson-backed JSONResponse without FastAPI's deprecated ORJSONResponse wrapper."""
+
+    def render(self, content: Any) -> bytes:
+        import orjson
+
+        return orjson.dumps(content, option=orjson.OPT_NON_STR_KEYS)
+
+
+def _default_json_response_class() -> type[JSONResponse]:
+    try:
+        import orjson  # noqa: F401
+
+        return _OrjsonResponse
+    except Exception:
+        return JSONResponse
+
+
 def create_app(store: Any | None = None, static_dir: Path | None = None) -> FastAPI:
     allow_reg = os.environ.get("ALLOW_REGISTRATION", "true").lower() not in ("0", "false", "no")
     cookie_secure = os.environ.get("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
@@ -196,7 +214,12 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         else:
             yield
 
-    app = FastAPI(title="OpenFlow Server", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="OpenFlow Server",
+        version="0.1.0",
+        lifespan=lifespan,
+        default_response_class=_default_json_response_class(),
+    )
     if cors_origins:
         app.add_middleware(
             CORSMiddleware,
