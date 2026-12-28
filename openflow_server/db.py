@@ -413,31 +413,70 @@ class PostgresStore:
 
     def leaderboard_timetrial(self, pack_id: str | None, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
         cap = min(max(1, limit), 50 if signed_in else 10)
-        where = "WHERE t.pack_id = %s" if pack_id else ""
-        params: tuple[Any, ...] = (pack_id, cap) if pack_id else (cap,)
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    f"""
-                    SELECT p.id, p.display_name, t.score, t.pack_id, t.duration_s, t.played_at
-                    FROM time_trial_runs t
-                    JOIN players p ON p.id = t.player_id
-                    {where}
-                    ORDER BY t.score DESC, t.played_at ASC
-                    LIMIT %s
-                    """,
-                    params,
-                )
+                if pack_id:
+                    cur.execute(
+                        """
+                        SELECT p.id, p.display_name, t.score, t.pack_id, t.duration_s, t.played_at
+                        FROM time_trial_runs t
+                        JOIN players p ON p.id = t.player_id
+                        WHERE t.pack_id = %s
+                        ORDER BY t.score DESC, t.played_at ASC
+                        LIMIT %s
+                        """,
+                        (pack_id, cap),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT p.id, p.display_name, t.score, t.pack_id, t.duration_s, t.played_at
+                        FROM time_trial_runs t
+                        JOIN players p ON p.id = t.player_id
+                        ORDER BY t.score DESC, t.played_at ASC
+                        LIMIT %s
+                        """,
+                        (cap,),
+                    )
                 rows = cur.fetchall()
-        entries = []
-        me_rank = None
-        for rank, (pid, dname, score, p_id, dur, played_at) in enumerate(rows, 1):
-            item: dict[str, Any] = {"rank": rank, "display_name": dname, "score": score}
-            if signed_in:
-                item.update({"pack_id": p_id, "duration_s": dur, "played_at": _iso(played_at)})
-            if me_id is not None and pid == me_id and me_rank is None:
-                me_rank = rank
-            entries.append(item)
+                entries = []
+                me_rank = None
+                for rank, (pid, dname, score, p_id, dur, played_at) in enumerate(rows, 1):
+                    item: dict[str, Any] = {"rank": rank, "display_name": dname, "score": score}
+                    if signed_in:
+                        item.update({"pack_id": p_id, "duration_s": dur, "played_at": _iso(played_at)})
+                    if me_id is not None and pid == me_id and me_rank is None:
+                        me_rank = rank
+                    entries.append(item)
+                if signed_in and me_id is not None and me_rank is None:
+                    if pack_id:
+                        cur.execute(
+                            """
+                            WITH ranked AS (
+                                SELECT t.player_id,
+                                       ROW_NUMBER() OVER (ORDER BY t.score DESC, t.played_at ASC) AS rn
+                                FROM time_trial_runs t
+                                WHERE t.pack_id = %s
+                            )
+                            SELECT MIN(rn) FROM ranked WHERE player_id = %s
+                            """,
+                            (pack_id, me_id),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            WITH ranked AS (
+                                SELECT t.player_id,
+                                       ROW_NUMBER() OVER (ORDER BY t.score DESC, t.played_at ASC) AS rn
+                                FROM time_trial_runs t
+                            )
+                            SELECT MIN(rn) FROM ranked WHERE player_id = %s
+                            """,
+                            (me_id,),
+                        )
+                    rrow = cur.fetchone()
+                    if rrow and rrow[0] is not None:
+                        me_rank = int(rrow[0])
         return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
 
     def leaderboard_solved(self, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
@@ -459,15 +498,37 @@ class PostgresStore:
                     (cap,),
                 )
                 rows = cur.fetchall()
-        entries = []
-        me_rank = None
-        for rank, (pid, dname, total, packs, perf, ach_cnt) in enumerate(rows, 1):
-            item: dict[str, Any] = {"rank": rank, "display_name": dname, "total_solved": total}
-            if signed_in:
-                item.update({"packs_touched": packs, "perfect_count": perf, "achievements_count": ach_cnt})
-            if me_id is not None and pid == me_id and me_rank is None:
-                me_rank = rank
-            entries.append(item)
+                entries = []
+                me_rank = None
+                for rank, (pid, dname, total, packs, perf, ach_cnt) in enumerate(rows, 1):
+                    item: dict[str, Any] = {"rank": rank, "display_name": dname, "total_solved": total}
+                    if signed_in:
+                        item.update({"packs_touched": packs, "perfect_count": perf, "achievements_count": ach_cnt})
+                    if me_id is not None and pid == me_id and me_rank is None:
+                        me_rank = rank
+                    entries.append(item)
+                if signed_in and me_id is not None and me_rank is None:
+                    cur.execute(
+                        """
+                        WITH totals AS (
+                            SELECT lp.player_id,
+                                   COUNT(lp.level_idx) AS total_solved,
+                                   COUNT(*) FILTER (WHERE lp.is_perfect) AS perfect_count
+                            FROM level_progress lp
+                            GROUP BY lp.player_id
+                        ),
+                        ranked AS (
+                            SELECT player_id,
+                                   ROW_NUMBER() OVER (ORDER BY total_solved DESC, perfect_count DESC, player_id ASC) AS rn
+                            FROM totals
+                        )
+                        SELECT rn FROM ranked WHERE player_id = %s
+                        """,
+                        (me_id,),
+                    )
+                    rrow = cur.fetchone()
+                    if rrow and rrow[0] is not None:
+                        me_rank = int(rrow[0])
         return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
 
     def leaderboard_streaks(self, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
@@ -486,15 +547,31 @@ class PostgresStore:
                     (cap,),
                 )
                 rows = cur.fetchall()
-        entries = []
-        me_rank = None
-        for rank, (pid, dname, best_streak, streak, last_date) in enumerate(rows, 1):
-            item: dict[str, Any] = {"rank": rank, "display_name": dname, "best_streak": best_streak}
-            if signed_in:
-                item.update({"streak": streak, "last_date": last_date})
-            if me_id is not None and pid == me_id and me_rank is None:
-                me_rank = rank
-            entries.append(item)
+                entries = []
+                me_rank = None
+                for rank, (pid, dname, best_streak, streak, last_date) in enumerate(rows, 1):
+                    item: dict[str, Any] = {"rank": rank, "display_name": dname, "best_streak": best_streak}
+                    if signed_in:
+                        item.update({"streak": streak, "last_date": last_date})
+                    if me_id is not None and pid == me_id and me_rank is None:
+                        me_rank = rank
+                    entries.append(item)
+                if signed_in and me_id is not None and me_rank is None:
+                    cur.execute(
+                        """
+                        WITH ranked AS (
+                            SELECT d.player_id,
+                                   ROW_NUMBER() OVER (ORDER BY d.best_streak DESC, d.streak DESC, d.player_id ASC) AS rn
+                            FROM daily_state d
+                            WHERE d.best_streak > 0
+                        )
+                        SELECT rn FROM ranked WHERE player_id = %s
+                        """,
+                        (me_id,),
+                    )
+                    rrow = cur.fetchone()
+                    if rrow and rrow[0] is not None:
+                        me_rank = int(rrow[0])
         return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
 
     def list_players(self, limit: int = 100) -> list[dict[str, Any]]:

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -105,6 +106,72 @@ class GenJobReq(BaseModel):
     pack_after: bool = True
 
 
+_PACK_EXT_RE = re.compile(r"\.flp(\.gz)?$", re.IGNORECASE)
+_PROGRESS_BAR_RE = re.compile(r"\[[█░]+\]\s*(\d+)\s*/\s*(\d+)")
+_GENERATED_RE = re.compile(r"\bGenerated\s+(\d+)\s*/\s*(\d+)\s+level\(s\)")
+_MAX_JOBS_HISTORY = 100
+
+
+def _pack_id_from_filename(name: str) -> str:
+    return _PACK_EXT_RE.sub("", name)
+
+
+def _parse_job_progress(chunk: str, target: int) -> int | None:
+    best: int | None = None
+    for pat in (_PROGRESS_BAR_RE, _GENERATED_RE):
+        for m in pat.finditer(chunk):
+            found, total = int(m.group(1)), int(m.group(2))
+            if total == target and 0 <= found <= target:
+                best = found if best is None else max(best, found)
+    return best
+
+
+def _prune_jobs(jobs: list[dict[str, Any]], max_history: int = _MAX_JOBS_HISTORY) -> None:
+    if len(jobs) <= max_history:
+        return
+    excess = len(jobs) - max_history
+    pruned: list[dict[str, Any]] = []
+    for j in jobs:
+        if excess > 0 and j.get("status") != "running":
+            excess -= 1
+            continue
+        pruned.append(j)
+    jobs[:] = pruned
+
+
+class _SlidingWindowRateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter keyed by client IP."""
+
+    def __init__(self, max_requests: int, window_s: float = 60.0, max_keys: int = 2048) -> None:
+        self.max_requests = max(1, max_requests)
+        self.window_s = max(1.0, window_s)
+        self.max_keys = max(64, max_keys)
+        self._buckets: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else now
+        cutoff = t - self.window_s
+        with self._lock:
+            if len(self._buckets) >= self.max_keys and key not in self._buckets:
+                stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
+                for k in stale:
+                    del self._buckets[k]
+                if len(self._buckets) >= self.max_keys:
+                    oldest = min(self._buckets, key=lambda k: self._buckets[k][-1] if self._buckets[k] else 0.0)
+                    del self._buckets[oldest]
+            dq = self._buckets.get(key)
+            if dq is None:
+                dq = deque()
+                self._buckets[key] = dq
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= self.max_requests:
+                return False
+            dq.append(t)
+            return True
+
+
 def create_app(store: Any | None = None, static_dir: Path | None = None) -> FastAPI:
     allow_reg = os.environ.get("ALLOW_REGISTRATION", "true").lower() not in ("0", "false", "no")
     cookie_secure = os.environ.get("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
@@ -156,7 +223,10 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         return player
 
     jobs: list[dict[str, Any]] = []
+    job_seq = 0
     jobs_lock = threading.Lock()
+    metrics_rpm = max(1, int(os.environ.get("METRICS_RATE_LIMIT", "60")))
+    metrics_limiter = _SlidingWindowRateLimiter(max_requests=metrics_rpm, window_s=60.0)
 
     def _scan_pack_dir(folder: Path, channel: str) -> list[dict[str, Any]]:
         if not folder.is_dir():
@@ -177,7 +247,7 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
                 title, cnt, ver = pf.name, 0, 0
             out.append(
                 {
-                    "id": pf.name.removesuffix(".gz").removesuffix(".flp"),
+                    "id": _pack_id_from_filename(pf.name),
                     "file": pf.name,
                     "title": title,
                     "levels": cnt,
@@ -251,9 +321,17 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     @app.post("/api/metrics/event")
     def post_metric_event(
         req: MetricEventReq,
+        request: Request,
         player: dict[str, Any] | None = Depends(current_player),
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
+        client_ip = request.client.host if request.client else "unknown"
+        if not metrics_limiter.allow(client_ip):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many metric events; try again shortly",
+                headers={"Retry-After": "60"},
+            )
         db.bump_metric(req.event, is_guest=player is None)
         return {"ok": True}
 
@@ -506,15 +584,16 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         req: GenJobReq,
         _admin: dict[str, Any] = Depends(require_admin),
     ) -> dict[str, Any]:
-        import re
-
+        nonlocal job_seq
         if req.output_name in (".", ".."):
             raise HTTPException(status_code=400, detail="Invalid output_name")
         staging_dir = static_root / "packs" / "staging"
         staging_dir.mkdir(parents=True, exist_ok=True)
         out_jsonl = staging_dir / f"{req.output_name}.jsonl"
         out_flp = staging_dir / f"{req.output_name}.flp.gz"
-        job_id = f"job-{int(time.time())}-{len(jobs) + 1}"
+        with jobs_lock:
+            job_seq += 1
+            job_id = f"job-{int(time.time())}-{job_seq}"
         tags = [f"{req.rows}x{req.cols}", f"c={req.colors}", f"n={req.num_levels}"]
         if req.wall_mode != "none":
             tags.append(f"walls={req.wall_mode}")
@@ -536,13 +615,14 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         }
         with jobs_lock:
             jobs.append(job)
+            _prune_jobs(jobs)
 
         def append_log(chunk: str) -> None:
             with jobs_lock:
                 job["log"] = (job["log"] + chunk)[-4000:]
-                m = re.search(r"(\d+)\s*/\s*(\d+)", chunk)
-                if m:
-                    job["found"] = int(m.group(1))
+                parsed = _parse_job_progress(chunk, job["target"])
+                if parsed is not None:
+                    job["found"] = parsed
 
         def runner() -> None:
             cache_path = Path(os.environ.get("OPENFLOW_CACHE_FILE", str(staging_dir / "cache.db")))

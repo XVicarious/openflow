@@ -148,3 +148,116 @@ def test_server_api_auth_sync_and_leaderboard_visibility() -> None:
     pr = client.post("/api/progress", json={"pack_id": "kids-4x4", "level_idx": 0, "moves": 3, "is_perfect": True})
     assert pr.status_code == 200
     assert "first_flow" in pr.json()["achievements"]
+
+
+def test_server_hardening_helpers_and_metrics_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from openflow_server.app import (
+        _pack_id_from_filename,
+        _parse_job_progress,
+        _prune_jobs,
+        _SlidingWindowRateLimiter,
+        create_app,
+    )
+
+    # Case-insensitive pack filename suffix stripping
+    assert _pack_id_from_filename("Standard-6x6.FLP.GZ") == "Standard-6x6"
+    assert _pack_id_from_filename("custom.Flp") == "custom"
+    assert _pack_id_from_filename("standard-6x6.flp.gz") == "standard-6x6"
+
+    # Tight progress regex ignores unrelated fractions and wrong totals
+    assert _parse_job_progress("2026-12-27 ratio 3/10 in log path /a/1/10", 10) is None
+    assert _parse_job_progress("[████░░░░]    4/10 ( 40%) | 2.0/s", 10) == 4
+    assert _parse_job_progress("[████░░░░]    4/20 ( 20%) | 2.0/s", 10) is None
+    assert _parse_job_progress("Generated 10/10 level(s) in 1.2s", 10) == 10
+
+    # Job history cap preserves running jobs while pruning oldest finished jobs
+    jobs = [{"id": f"j{i}", "status": "running" if i == 0 else "done"} for i in range(10)]
+    _prune_jobs(jobs, max_history=4)
+    assert len(jobs) == 4
+    assert jobs[0]["id"] == "j0" and jobs[0]["status"] == "running"
+    assert [j["id"] for j in jobs[1:]] == ["j7", "j8", "j9"]
+
+    # Rate limiter window expiry
+    rl = _SlidingWindowRateLimiter(max_requests=2, window_s=10.0)
+    assert rl.allow("1.2.3.4", now=100.0) is True
+    assert rl.allow("1.2.3.4", now=101.0) is True
+    assert rl.allow("1.2.3.4", now=102.0) is False
+    assert rl.allow("1.2.3.4", now=110.5) is True
+
+    # Endpoint enforces METRICS_RATE_LIMIT with HTTP 429
+    monkeypatch.setenv("METRICS_RATE_LIMIT", "3")
+    store = _FakeStore()
+    bumps: list[tuple[str, bool]] = []
+    store.bump_metric = lambda event, is_guest: bumps.append((event, is_guest))  # type: ignore[attr-defined]
+    client = TestClient(create_app(store=store))
+    for _ in range(3):
+        assert client.post("/api/metrics/event", json={"event": "visit"}).status_code == 200
+    r429 = client.post("/api/metrics/event", json={"event": "visit"})
+    assert r429.status_code == 429
+    assert r429.headers.get("retry-after") == "60"
+    assert len(bumps) == 3
+
+
+def test_db_leaderboard_me_rank_fallback_outside_limit() -> None:
+    from contextlib import contextmanager
+
+    from openflow_server.db import PostgresStore
+
+    queries: list[tuple[str, tuple]] = []
+
+    class _FakeCursor:
+        def __init__(self, responses: list[tuple[list, tuple | None]]) -> None:
+            self._responses = list(responses)
+            self._cur: tuple[list, tuple | None] = ([], None)
+
+        def __enter__(self) -> _FakeCursor:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def execute(self, sql: str, params: tuple = ()) -> None:
+            queries.append((sql, params))
+            self._cur = self._responses.pop(0)
+
+        def fetchall(self) -> list:
+            return self._cur[0]
+
+        def fetchone(self) -> tuple | None:
+            return self._cur[1]
+
+    class _FakePool:
+        def __init__(self, responses: list[tuple[list, tuple | None]]) -> None:
+            self._responses = responses
+
+        @contextmanager
+        def connection(self):
+            class _Conn:
+                def __init__(self, resps: list) -> None:
+                    self._resps = resps
+
+                def cursor(self) -> _FakeCursor:
+                    return _FakeCursor(self._resps)
+
+            yield _Conn(self._responses)
+
+    store = PostgresStore.__new__(PostgresStore)
+    # Solved leaderboard: top 1 doesn't contain player 99 -> fallback CTE returns rank 77
+    store.pool = _FakePool([([(1, "Top", 100, 5, 50, 4)], None), ([], (77,))])  # type: ignore[assignment]
+    res = store.leaderboard_solved(signed_in=True, limit=1, me_id=99)
+    assert res["me_rank"] == 77
+    assert "ROW_NUMBER()" in queries[-1][0]
+
+    # Streaks leaderboard: top 1 doesn't contain player 99 -> fallback CTE returns rank 62
+    store.pool = _FakePool([([(1, "Top", 30, 30, "2026-12-27")], None), ([], (62,))])  # type: ignore[assignment]
+    res = store.leaderboard_streaks(signed_in=True, limit=1, me_id=99)
+    assert res["me_rank"] == 62
+
+    # Time trial leaderboard with pack_id: fallback CTE returns rank 55
+    store.pool = _FakePool([([(1, "Top", 25, "kids-4x4", 90, None)], None), ([], (55,))])  # type: ignore[assignment]
+    res = store.leaderboard_timetrial("kids-4x4", signed_in=True, limit=1, me_id=99)
+    assert res["me_rank"] == 55
