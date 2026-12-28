@@ -79,10 +79,10 @@ class PostgresStore:
         self.pool.close()
 
     def init_schema(self) -> None:
-        sql = SCHEMA_PATH.read_text(encoding="utf-8")
+        sql_bytes = SCHEMA_PATH.read_bytes()
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(sql)
+                cur.execute(sql_bytes)
             conn.commit()
 
     def register_player(self, username: str, password: str, display_name: str | None = None) -> dict[str, Any]:
@@ -268,7 +268,8 @@ class PostgresStore:
                     (player_id, pack_id, score, duration_s),
                 )
                 cur.execute("SELECT COALESCE(MAX(score), 0) FROM time_trial_runs WHERE player_id = %s", (player_id,))
-                best = cur.fetchone()[0]
+                row = cur.fetchone()
+                best = row[0] if row else 0
                 achs = self._recompute_achievements(cur, player_id)
             conn.commit()
         return {"trial_best": best, "achievements": achs}
@@ -313,7 +314,8 @@ class PostgresStore:
                 cur.execute("SELECT week_key FROM weekly_completions WHERE player_id = %s ORDER BY week_key", (player_id,))
                 weekly = [r[0] for r in cur.fetchall()]
                 cur.execute("SELECT COALESCE(MAX(score), 0) FROM time_trial_runs WHERE player_id = %s", (player_id,))
-                trial_best = cur.fetchone()[0]
+                trow = cur.fetchone()
+                trial_best = trow[0] if trow else 0
                 cur.execute("SELECT settings_json FROM player_settings WHERE player_id = %s", (player_id,))
                 sr = cur.fetchone()
                 settings = sr[0] if sr and isinstance(sr[0], dict) else {}
@@ -582,17 +584,19 @@ class PostgresStore:
         col = col_map.get((event, is_guest))
         if col is None:
             return
+        from psycopg import sql
+
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        stmt = sql.SQL(
+            """
+            INSERT INTO site_metrics_daily (day, {col})
+            VALUES (%s, 1)
+            ON CONFLICT (day) DO UPDATE SET {col} = site_metrics_daily.{col} + 1
+            """
+        ).format(col=sql.Identifier(col))
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    f"""
-                    INSERT INTO site_metrics_daily (day, {col})
-                    VALUES (%s, 1)
-                    ON CONFLICT (day) DO UPDATE SET {col} = site_metrics_daily.{col} + 1
-                    """,
-                    (day,),
-                )
+                cur.execute(stmt, (day,))
             conn.commit()
 
     def get_metrics_summary(self, days: int = 14) -> dict[str, Any]:
@@ -606,7 +610,7 @@ class PostgresStore:
                     FROM site_metrics_daily
                     """
                 )
-                totals_row = cur.fetchone()
+                totals_row = cur.fetchone() or (0, 0, 0, 0, 0, 0)
                 cur.execute(
                     """
                     SELECT day, guest_visits, user_visits, guest_solves, user_solves, guest_trials, user_trials

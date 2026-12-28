@@ -2738,77 +2738,79 @@
       }
     }
 
+    function handleLevelSolved() {
+      solved = true;
+      const lvl = currentLevel();
+      const prev = progress[levelIdx];
+      const bestMoves = Math.min(moves, prev?.moves ?? moves);
+      const bestStrokes = prev?.strokes != null ? Math.min(strokes, prev.strokes) : strokes;
+      progress[levelIdx] = { solved: true, moves: bestMoves, strokes: bestStrokes };
+      saveProgress();
+      if (levelFilter === 'all') {
+        const tile = $('levelsGrid').querySelector(`button[data-level-idx="${levelIdx}"]`);
+        if (tile) updateLevelTile(tile, levelIdx);
+        updateLevelsStats();
+      } else {
+        renderLevelsModal();
+      }
+      renderPacksModal();
+
+      const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
+      const minLines = hasLinks ? countLinkComponents(lvl) : 0;
+      const perfectNow = moves <= levelColorCount(lvl);
+      const minLineNow = hasLinks && strokes <= minLines;
+      playPlop('solve', perfectNow || minLineNow ? 1 : 0);
+      const isNewBest = !prev || moves < prev.moves || (hasLinks && prev.strokes != null && strokes < prev.strokes);
+      const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
+      if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
+      if (prev?.solved) {
+        detailParts.push(isNewBest ? 'New Best!' : `Best: ${prev.moves}`);
+      }
+      $('solvedDetail').textContent = detailParts.join(' · ');
+      recordDailySolveIfMatch();
+      if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, moves, hasLinks ? strokes : null, perfectNow);
+      if (timeTrialActive) {
+        timeTrialScore++;
+        $('statTrialScore').textContent = String(timeTrialScore);
+        const best = Math.max(timeTrialScore, Number(localStorage.getItem(TRIAL_KEY) || 0));
+        localStorage.setItem(TRIAL_KEY, String(best));
+        setTimeout(() => { if (timeTrialActive) loadLevel(levelIdx + 1); }, 300);
+      }
+
+      const allSolved = pack.levels.every((_, i) => progress[i]?.solved);
+      const nextPackBtn = $('btnNextPack');
+      if (nextPackBtn) {
+        nextPackBtn.classList.toggle('hidden', !(allSolved && manifestPacks.length > 1));
+      }
+
+      const badgesEl = $('solvedBadges');
+      const badges = [];
+      if (perfectNow) {
+        badges.push('<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-400/40 text-amber-300">★ Perfect</span>');
+      }
+      if (minLineNow) {
+        const label = minLines === 1 ? 'Single Line' : `${minLines} Lines Min`;
+        badges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/15 border border-cyan-400/40 text-cyan-300">${linkIcon('w-3 h-3', 2.5)}${label}</span>`);
+      }
+      if (badges.length) {
+        badgesEl.innerHTML = badges.join('');
+        badgesEl.classList.remove('hidden');
+        badgesEl.classList.add('flex');
+      } else {
+        badgesEl.innerHTML = '';
+        badgesEl.classList.add('hidden');
+        badgesEl.classList.remove('flex');
+      }
+      $('solvedBanner').classList.remove('hidden');
+      $('solvedBanner').classList.add('flex');
+    }
+
     function onPointerUp() {
       if (orbitState) { orbitState = null; return; }
       if (draggingColor < 0) return;
       draggingColor = -1;
       renderBoard();
-      if (checkSolved()) {
-        solved = true;
-        const lvl = currentLevel();
-        const prev = progress[levelIdx];
-        const bestMoves = Math.min(moves, prev?.moves ?? moves);
-        const bestStrokes = prev?.strokes != null ? Math.min(strokes, prev.strokes) : strokes;
-        progress[levelIdx] = { solved: true, moves: bestMoves, strokes: bestStrokes };
-        saveProgress();
-        if (levelFilter === 'all') {
-          const tile = $('levelsGrid').querySelector(`button[data-level-idx="${levelIdx}"]`);
-          if (tile) updateLevelTile(tile, levelIdx);
-          updateLevelsStats();
-        } else {
-          renderLevelsModal();
-        }
-        renderPacksModal();
-
-        const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
-        const minLines = hasLinks ? countLinkComponents(lvl) : 0;
-        const perfectNow = moves <= levelColorCount(lvl);
-        const minLineNow = hasLinks && strokes <= minLines;
-        playPlop('solve', perfectNow || minLineNow ? 1 : 0);
-        const isNewBest = !prev || moves < prev.moves || (hasLinks && prev.strokes != null && strokes < prev.strokes);
-        const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
-        if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
-        if (prev?.solved) {
-          detailParts.push(isNewBest ? 'New Best!' : `Best: ${prev.moves}`);
-        }
-        $('solvedDetail').textContent = detailParts.join(' · ');
-        recordDailySolveIfMatch();
-        if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, moves, hasLinks ? strokes : null, perfectNow);
-        if (timeTrialActive) {
-          timeTrialScore++;
-          $('statTrialScore').textContent = String(timeTrialScore);
-          const best = Math.max(timeTrialScore, Number(localStorage.getItem(TRIAL_KEY) || 0));
-          localStorage.setItem(TRIAL_KEY, String(best));
-          setTimeout(() => { if (timeTrialActive) loadLevel(levelIdx + 1); }, 300);
-        }
-
-        const allSolved = pack.levels.every((_, i) => progress[i]?.solved);
-        const nextPackBtn = $('btnNextPack');
-        if (nextPackBtn) {
-          nextPackBtn.classList.toggle('hidden', !(allSolved && manifestPacks.length > 1));
-        }
-
-        const badgesEl = $('solvedBadges');
-        const badges = [];
-        if (perfectNow) {
-          badges.push('<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-400/40 text-amber-300">★ Perfect</span>');
-        }
-        if (minLineNow) {
-          const label = minLines === 1 ? 'Single Line' : `${minLines} Lines Min`;
-          badges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/15 border border-cyan-400/40 text-cyan-300">${linkIcon('w-3 h-3', 2.5)}${label}</span>`);
-        }
-        if (badges.length) {
-          badgesEl.innerHTML = badges.join('');
-          badgesEl.classList.remove('hidden');
-          badgesEl.classList.add('flex');
-        } else {
-          badgesEl.innerHTML = '';
-          badgesEl.classList.add('hidden');
-          badgesEl.classList.remove('flex');
-        }
-        $('solvedBanner').classList.remove('hidden');
-        $('solvedBanner').classList.add('flex');
-      }
+      if (checkSolved()) handleLevelSolved();
     }
 
     function reconstructSolutionPath(lvl, colorId) {
@@ -2933,7 +2935,7 @@
       $('btnPeek').textContent = 'Peek';
       renderBoard();
       updateStats();
-      if (checkSolved()) onPointerUp();
+      if (checkSolved()) handleLevelSolved();
     }
 
     function setFilterTabStyle(btn, active) {
