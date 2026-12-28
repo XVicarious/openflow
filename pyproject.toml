@@ -30,6 +30,7 @@ dev = [
     "ruff>=0.8",
     "pyright>=1.1.390",
     "hypothesis>=6.100",
+    "pytest-benchmark>=4.0",
 ]
 
 [tool.pyright]
@@ -48,6 +49,8 @@ openflow_server = ["schema.sql", "static/*.html"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["bench: reproducible performance benchmarks (run with: uv run pytest -m bench --benchmark-only)"]
+addopts = "-m 'not bench'"
 
 [tool.ruff]
 target-version = "py310"
