@@ -27,6 +27,7 @@ from openflow.cache import (
     save_levels_file,
     should_skip_cached,
 )
+from openflow.cli_ui import RichProgressReporter, rich_available
 from openflow.generators import (
     _canonical_hamiltonian_cycle,
     _check_self_touch_cell,
@@ -703,6 +704,11 @@ def generate_levels(
 
     show_live_progress = not logger.isEnabledFor(logging.DEBUG)
     is_tty = sys.stderr.isatty()
+    rich_reporter: RichProgressReporter | None = (
+        RichProgressReporter(num_levels, description=f"Gen {rows}x{cols}")
+        if (show_live_progress and is_tty and rich_available())
+        else None
+    )
     last_progress_at = 0.0
     progress_drawn = False
 
@@ -715,10 +721,25 @@ def generate_levels(
         if not force and (now - last_progress_at) < interval:
             return
         last_progress_at = now
+        elapsed_now = now - t_start
+        if rich_reporter is not None:
+            rate = len(results) / elapsed_now if elapsed_now > 0 else 0.0
+            rich_reporter.update(
+                accepted=len(results),
+                rate=rate,
+                total_rolls=total_rolls,
+                cache_hits=stats["cache_hit"],
+                cache_streak=cache_streak,
+                part_fail=stats["partition_fail"],
+                rejected=stats["unsolvable"] + stats["uniqueness_reject"],
+                orbit_dup=stats["orbit_dup"],
+            )
+            progress_drawn = True
+            return
         line = _format_progress_bar(
             accepted=len(results),
             target=num_levels,
-            elapsed=now - t_start,
+            elapsed=elapsed_now,
             total_rolls=total_rolls,
             cache_hits=stats["cache_hit"],
             cache_streak=cache_streak,
@@ -950,7 +971,11 @@ def generate_levels(
                 submit_gen()
             maybe_render_progress()
     finally:
-        if progress_drawn:
+        if rich_reporter is not None:
+            if progress_drawn:
+                maybe_render_progress(force=True)
+            rich_reporter.close()
+        elif progress_drawn:
             maybe_render_progress(force=True)
             sys.stderr.write("\n")
             sys.stderr.flush()

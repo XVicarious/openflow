@@ -1031,3 +1031,62 @@ def test_solver_cpsat_parity_if_installed() -> None:
     parser = fg.build_parser()
     merged = fg.apply_cli_overrides({"rows": 5, "cols": 5}, parser.parse_args(["--solver", "cpsat"]))
     assert merged["solver"] == "cpsat"
+
+
+def test_rich_cli_ui_progress_and_audit_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("rich")
+    from rich.console import Console
+
+    from openflow.cli_ui import RichProgressReporter, render_audit_report, rich_available
+
+    monkeypatch.delenv("OPENFLOW_PLAIN_CLI", raising=False)
+    assert rich_available() is True
+
+    con = Console(record=True, width=100)
+    rep = RichProgressReporter(target=5, description="Gen 5x5", console=con)
+    rep.update(
+        accepted=3,
+        rate=1.5,
+        total_rolls=10,
+        cache_hits=2,
+        cache_streak=1,
+        part_fail=1,
+        rejected=4,
+        orbit_dup=0,
+    )
+    rep.close()
+    assert "Gen 5x5" in con.export_text()
+
+    audit_res = {
+        "total": 10,
+        "by_size": {"5x5": 10},
+        "by_colors": {4: 10},
+        "unique_exact": 10,
+        "dup_exact": 0,
+        "unique_color": 10,
+        "dup_color": 0,
+        "unique_d4": 9,
+        "dup_d4": 1,
+        "fill_all_count": 10,
+        "forbid_self_touch_count": 10,
+        "wall_levels": 0,
+        "warp_levels": 0,
+        "link_levels": 0,
+        "bridge_levels": 0,
+        "sol_present": True,
+        "unique_sol": 10,
+        "multi_sol": 0,
+        "avg_empty": 0.0,
+        "avg_turns": 12.5,
+        "avg_solver_nodes": 42.0,
+        "avg_fun_score": 68.5,
+    }
+    con2 = Console(record=True, width=100)
+    assert render_audit_report(audit_res, console=con2) is True
+    out = con2.export_text()
+    assert "OpenFlow Pack Audit" in out
+    assert "68.50" in out
+
+    monkeypatch.setenv("OPENFLOW_PLAIN_CLI", "1")
+    assert rich_available() is False
+    assert render_audit_report(audit_res, console=con2) is False

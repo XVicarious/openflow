@@ -1715,39 +1715,42 @@ def main() -> None:
         print(f"Wrote manifest with {len(manifest['packs'])} pack(s) -> {written}")
         return
     if args.audit:
+        from openflow.cli_ui import render_audit_report
+
         levels = _load_levels_for_audit(in_path)
         res = audit_levels(levels, size=args.size)
-        print(f"Total audited: {res['total']} | By size: {res['by_size']}")
-        if res["by_colors"]:
-            print(f"By color count:              {res['by_colors']}")
-        print(f"Unique exact puzzles:        {res['unique_exact']} (dups: {res['dup_exact']})")
-        print(f"Unique color-relabeled:      {res['unique_color']} (extra dups: {res['dup_color']})")
-        print(f"Unique D4 + color orbits:    {res['unique_d4']} (extra dups: {res['dup_d4']})")
-        print(f"Rules: fill_all={res['fill_all_count']}/{res['total']} | no_self_touch={res['forbid_self_touch_count']}/{res['total']}")
-        feats = []
-        if res["wall_levels"]:
-            feats.append(f"walls={res['wall_levels']} (avg {res['wall_avg']:.1f})")
-        if res["warp_levels"]:
-            feats.append(f"warps={res['warp_levels']} (avg {res['warp_avg']:.1f})")
-        if res["link_levels"]:
-            feats.append(f"links={res['link_levels']} (avg {res['link_avg']:.1f})")
-        if res["bridge_levels"]:
-            feats.append(f"bridges={res['bridge_levels']} (avg {res['bridge_avg']:.1f})")
-        if feats:
-            print(f"Features:                    {' | '.join(feats)}")
-        if res["sol_present"]:
-            print(
-                f"Solutions:                   unique={res['unique_sol']} multi={res['multi_sol']} | avg_empty={res['avg_empty']:.2f}"
-            )
-        if res["avg_turns"] is not None or res["avg_solver_nodes"] is not None:
-            m_parts = []
-            if res["avg_turns"] is not None:
-                m_parts.append(f"avg_turns={res['avg_turns']:.1f}")
-            if res["avg_solver_nodes"] is not None:
-                m_parts.append(f"avg_solver_nodes={res['avg_solver_nodes']:.0f}")
-            print(f"Metrics:                     {' | '.join(m_parts)}")
-        if res["total"]:
-            print(f"Avg fun score:               {res['avg_fun_score']:.2f}")
+        if not render_audit_report(res):
+            print(f"Total audited: {res['total']} | By size: {res['by_size']}")
+            if res["by_colors"]:
+                print(f"By color count:              {res['by_colors']}")
+            print(f"Unique exact puzzles:        {res['unique_exact']} (dups: {res['dup_exact']})")
+            print(f"Unique color-relabeled:      {res['unique_color']} (extra dups: {res['dup_color']})")
+            print(f"Unique D4 + color orbits:    {res['unique_d4']} (extra dups: {res['dup_d4']})")
+            print(f"Rules: fill_all={res['fill_all_count']}/{res['total']} | no_self_touch={res['forbid_self_touch_count']}/{res['total']}")
+            feats = []
+            if res["wall_levels"]:
+                feats.append(f"walls={res['wall_levels']} (avg {res['wall_avg']:.1f})")
+            if res["warp_levels"]:
+                feats.append(f"warps={res['warp_levels']} (avg {res['warp_avg']:.1f})")
+            if res["link_levels"]:
+                feats.append(f"links={res['link_levels']} (avg {res['link_avg']:.1f})")
+            if res["bridge_levels"]:
+                feats.append(f"bridges={res['bridge_levels']} (avg {res['bridge_avg']:.1f})")
+            if feats:
+                print(f"Features:                    {' | '.join(feats)}")
+            if res["sol_present"]:
+                print(
+                    f"Solutions:                   unique={res['unique_sol']} multi={res['multi_sol']} | avg_empty={res['avg_empty']:.2f}"
+                )
+            if res["avg_turns"] is not None or res["avg_solver_nodes"] is not None:
+                m_parts = []
+                if res["avg_turns"] is not None:
+                    m_parts.append(f"avg_turns={res['avg_turns']:.1f}")
+                if res["avg_solver_nodes"] is not None:
+                    m_parts.append(f"avg_solver_nodes={res['avg_solver_nodes']:.0f}")
+                print(f"Metrics:                     {' | '.join(m_parts)}")
+            if res["total"]:
+                print(f"Avg fun score:               {res['avg_fun_score']:.2f}")
         if args.write_canon_jsonl:
             out_p = Path(args.write_canon_jsonl)
             out_p.parent.mkdir(parents=True, exist_ok=True)

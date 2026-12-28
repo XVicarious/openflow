@@ -13,6 +13,7 @@ dependencies = []
 [project.optional-dependencies]
 sat = ["python-sat>=1.8"]
 ortools = ["ortools>=9.11"]
+cli = ["rich>=13.9"]
 server = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
