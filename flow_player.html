@@ -980,6 +980,7 @@
         const cols = bytes[pos + 1];
         const numColors = bytes[pos + 2];
         pos += 3;
+        if (rows < 1 || cols < 1) throw new Error(`Invalid level ${i + 1} dimensions ${rows}x${cols}`);
         const n = rows * cols;
         if (pos + n > bytes.length) throw new Error(`Truncated level ${i + 1} grid`);
 
@@ -991,6 +992,7 @@
             sol[idx] = -1;
           } else {
             const c = b & 0x7F;
+            if (c === EMPTY_BYTE) throw new Error(`Invalid level ${i + 1} color ID ${c}`);
             sol[idx] = c;
             if (b & ENDPOINT_BIT) {
               if (!endpoints[c]) endpoints[c] = [];
@@ -1489,11 +1491,20 @@
       if (!Array.isArray(rawLevels) || !rawLevels.length) {
         throw new Error('No levels found in JSON/JSONL file');
       }
-      const levels = rawLevels.map((item) => {
+      const levels = rawLevels.map((item, idx) => {
+        if (!item || typeof item !== 'object') {
+          throw new Error('No levels found in JSON/JSONL file');
+        }
         const rows = Number(item.rows);
         const cols = Number(item.cols);
+        if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 255 || cols > 255) {
+          throw new Error(`Invalid JSON level ${idx + 1} dimensions`);
+        }
+        if (!Array.isArray(item.puzzle) || item.puzzle.length !== rows) {
+          throw new Error(`Invalid JSON level ${idx + 1} puzzle grid`);
+        }
         const numColors = Number(item.num_colors || 0);
-        const sol2d = (item.solutions && item.solutions[0]) || item.puzzle;
+        const sol2d = (Array.isArray(item.solutions) && Array.isArray(item.solutions[0])) ? item.solutions[0] : item.puzzle;
         const sol = new Array(rows * cols).fill(-1);
         const endpoints = {};
         for (let r = 0; r < rows; r++) {
@@ -5605,8 +5616,11 @@
     }
 
     function loadCustomLevelObj(obj) {
-      if (!obj || !obj.r || !obj.c || !Array.isArray(obj.p)) return false;
-      const rows = Number(obj.r), cols = Number(obj.c), n = rows * cols;
+      if (!obj || typeof obj !== 'object' || !Array.isArray(obj.p)) return false;
+      const rows = Number(obj.r), cols = Number(obj.c);
+      if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 1 || cols < 1 || rows > 64 || cols > 64) return false;
+      const n = rows * cols;
+      if (obj.p.length !== n) return false;
       const sol = new Array(n).fill(-1);
       const blocked = new Set();
       const endpoints = {};

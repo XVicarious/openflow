@@ -1387,3 +1387,50 @@ def test_rich_cli_ui_progress_and_audit_table(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("OPENFLOW_PLAIN_CLI", "1")
     assert rich_available() is False
     assert render_audit_report(audit_res, console=con2) is False
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_js_player_fuzz_validation_guards() -> None:
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+const stub = () => ({ textContent:'', innerHTML:'', value:'', style:{}, dataset:{}, classList:{add(){},remove(){},toggle(){},contains(){return false;}}, addEventListener(){}, setAttribute(){}, appendChild(){}, querySelector(){return stub();}, querySelectorAll(){return [];}, getBoundingClientRect(){return {left:0,top:0,width:600,height:600};} });
+const ctx = { console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error, RangeError, TypeError, Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite, localStorage:{getItem(){return null;},setItem(){},removeItem(){}}, location:{search:'',href:'http://localhost/'}, document:{getElementById:stub,querySelector:stub,querySelectorAll:()=>[],addEventListener(){},createElement:stub,body:stub}, window:{addEventListener(){},devicePixelRatio:1,matchMedia:()=>({matches:false,addEventListener(){}})}, navigator:{}, URLSearchParams, fetch:async()=>({ok:false}), requestAnimationFrame(){}, setTimeout, clearTimeout, setInterval, clearInterval };
+ctx.window.document = ctx.document; ctx.window.location = ctx.location;
+vm.createContext(ctx);
+vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+
+const expectThrow = (fn, re, label) => {
+  try { fn(); } catch (e) {
+    if (e instanceof RangeError || e instanceof TypeError) throw new Error(`${label}: unexpected ${e.name}: ${e.message}`);
+    if (!re.test(e.message)) throw new Error(`${label}: wrong message: ${e.message}`);
+    return;
+  }
+  throw new Error(`${label}: did not throw`);
+};
+
+// 1. FLPK v1 rejects 0x0 dims
+const b0 = new Uint8Array(19);
+b0.set([0x46, 0x4C, 0x50, 0x4B, 1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+expectThrow(() => ctx.decodeFlpk(b0.buffer), /Invalid level 1 dimensions/, 'v1_0x0');
+
+// 2. FLPK v1 rejects endpoint byte 0xFF (color ID 127 == EMPTY_BYTE)
+const b127 = new Uint8Array(23);
+b127.set([0x46, 0x4C, 0x50, 0x4B, 1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 1, 0xFF, 0x7F, 0x7F, 0xFF]);
+expectThrow(() => ctx.decodeFlpk(b127.buffer), /Invalid level 1 color ID 127/, 'v1_color_127');
+
+// 3. loadCustomLevelObj rejects negative, oversized, and length-mismatched inputs without throwing RangeError
+if (ctx.loadCustomLevelObj({ r: -1, c: 5, p: [0, 0] }) !== false) throw new Error('custom negative accepted');
+if (ctx.loadCustomLevelObj({ r: 1000, c: 1000, p: [0, 0] }) !== false) throw new Error('custom huge accepted');
+if (ctx.loadCustomLevelObj({ r: 2, c: 2, p: [0, -1] }) !== false) throw new Error('custom short p accepted');
+
+// 4. decodeJsonLevels rejects non-array JSON primitives/objects cleanly (no RangeError)
+const td = new TextEncoder();
+for (const bad of ['{}', '123', '[{"rows":0,"cols":0,"puzzle":[]}]', '[{"rows":2,"cols":2,"puzzle":"bad"}]']) {
+  expectThrow(() => ctx.decodeJsonLevels(td.encode(bad).buffer, 'fuzz'), /No levels|Invalid JSON level/, `json_${bad}`);
+}
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr + res.stdout

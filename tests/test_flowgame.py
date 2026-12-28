@@ -611,7 +611,8 @@ def test_html_inline_js_syntax() -> None:
     manifest = json.loads((root / "manifest.webmanifest").read_text(encoding="utf-8"))
     assert manifest["name"] == "OpenFlow"
     assert manifest["start_url"] == "./flow_player.html"
-    assert re.search(r"<title>(.*?)</title>", html).group(1) == "OpenFlow"
+    title_match = re.search(r"<title>(.*?)</title>", html)
+    assert title_match is not None and title_match.group(1) == "OpenFlow"
     assert all((root / icon["src"].removeprefix("./")).is_file() for icon in manifest["icons"])
 
     # Ensure flow_player.html has no Tailwind hidden + flex/inline-flex conflicts on the same element.
