@@ -28,6 +28,8 @@ def _partition_state_viable_flat(
     colors_left_after: int,
     min_path_len: int,
     fill_all: bool,
+    visit_buf: list[int] | None = None,
+    stamp: int = 1,
 ) -> bool:
     if not fill_all:
         return True
@@ -47,25 +49,32 @@ def _partition_state_viable_flat(
     if occ_or_edge < 2:
         return True
 
-    visited = bytearray(len(grid))
-    for i, val in enumerate(grid):
-        if val != -1 or visited[i]:
-            continue
-        touches_head = False
-        stack = [i]
-        visited[i] = 1
-        while stack:
-            cur = stack.pop()
-            for ni in nbrs[cur]:
-                if ni == head:
-                    touches_head = True
-                elif grid[ni] == -1 and not visited[ni]:
-                    visited[ni] = 1
-                    stack.append(ni)
-        if not touches_head:
-            return False
-
-    return True
+    if visit_buf is None:
+        visited = [0] * len(grid)
+        mark = 1
+    else:
+        visited = visit_buf
+        mark = stamp
+    # Single BFS from `head`'s empty neighbors; early-exit once all `rem` cells are reached.
+    stack: list[int] = []
+    reached = 0
+    for ni in nbrs[head]:
+        if grid[ni] == -1 and visited[ni] != mark:
+            visited[ni] = mark
+            reached += 1
+            if reached == rem:
+                return True
+            stack.append(ni)
+    while stack:
+        cur = stack.pop()
+        for ni in nbrs[cur]:
+            if grid[ni] == -1 and visited[ni] != mark:
+                visited[ni] = mark
+                reached += 1
+                if reached == rem:
+                    return True
+                stack.append(ni)
+    return False
 
 
 def generate_partition(
@@ -91,6 +100,8 @@ def generate_partition(
     nbrs = build_grid_neighbors(rows, cols, walls, warps)
 
     grid: list[int] = [-1] * total_cells
+    visit_buf: list[int] = [0] * total_cells
+    visit_stamp = 0
     paths: list[list[int]] = []
     nodes = 0
     hit_limit = False
@@ -151,6 +162,7 @@ def generate_partition(
             _shuffle(cands)
 
         if colors_left_after == 0 and fill_all:
+            nonlocal visit_stamp
             if rem == 0 and can_finish:
                 paths.append(path.copy())
                 return True
@@ -158,8 +170,9 @@ def generate_partition(
             for ni in cands:
                 grid[ni] = color
                 path.append(ni)
+                visit_stamp += 1
                 if _partition_state_viable_flat(
-                    grid, nbrs, ni, ni, next_rem, colors_left_after, min_path_len, fill_all
+                    grid, nbrs, ni, ni, next_rem, colors_left_after, min_path_len, fill_all, visit_buf, visit_stamp
                 ) and extend_path(color, path, colors_left_after, next_rem):
                     return True
                 path.pop()

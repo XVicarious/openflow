@@ -1193,14 +1193,8 @@ def generate_graph_puzzle(
     paths: list[list[int]] = []
     nodes = 0
     capped = False
-
-    def touches_same_color(u: int, c: int, prev: int) -> bool:
-        if not forbid_self_touch:
-            return False
-        for v in adj[u]:
-            if v != prev and grid[v] == c:
-                return True
-        return False
+    _rand = rng.random
+    min_cut_len = max(min_path_len, (n // num_colors) - 1)
 
     def pick_start() -> int:
         best_deg = 99
@@ -1208,13 +1202,16 @@ def generate_graph_puzzle(
         for u in range(n):
             if grid[u] != -1:
                 continue
-            deg = sum(1 for v in adj[u] if grid[v] == -1)
+            deg = 0
+            for v in adj[u]:
+                if grid[v] == -1:
+                    deg += 1
             if deg < best_deg:
                 best_deg = deg
                 cands = [u]
             elif deg == best_deg:
                 cands.append(u)
-        return cands[int(rng.random() * len(cands))] if cands else -1
+        return cands[int(_rand() * len(cands))] if cands else -1
 
     def extend_path(c: int, path: list[int], remaining: int) -> bool:
         nonlocal nodes, capped
@@ -1234,27 +1231,54 @@ def generate_graph_puzzle(
             if remaining == 0:
                 return False
         if cur_len >= min_path_len and remaining >= min_rem_needed:
-            if cur_len >= max(min_path_len, (n // num_colors) - 1) or rng.random() < 0.35:
+            if cur_len >= min_cut_len or _rand() < 0.35:
                 paths.append(path[:])
                 if build_color(c + 1, remaining):
                     return True
                 paths.pop()
         if remaining <= min_rem_needed:
             return False
+        u = path[-1]
+        adj_u = adj[u]
         # Quick dead-end check: reject if any empty cell has 0 empty neighbors
         # and is not adjacent to current path head (except the last cell we're filling).
         if remaining > 1:
-            head_nbrs = set(adj[path[-1]])
             for w in range(n):
-                if grid[w] == -1 and w not in head_nbrs:
-                    if not any(grid[z] == -1 for z in adj[w]):
-                        return False
-        u = path[-1]
-        choices = [v for v in adj[u] if grid[v] == -1 and not touches_same_color(v, c, u)]
+                if grid[w] != -1 or w in adj_u:
+                    continue
+                has_empty = False
+                for z in adj[w]:
+                    if grid[z] == -1:
+                        has_empty = True
+                        break
+                if not has_empty:
+                    return False
+        choices: list[int] = []
+        for v in adj_u:
+            if grid[v] != -1:
+                continue
+            if forbid_self_touch:
+                bad = False
+                for w in adj[v]:
+                    if w != u and grid[w] == c:
+                        bad = True
+                        break
+                if bad:
+                    continue
+            choices.append(v)
         if not choices:
             return False
         # Warnsdorff ordering (with random tie-break): visit constrained cells first.
-        choices.sort(key=lambda v: (sum(1 for w in adj[v] if grid[w] == -1), rng.random()))
+        if len(choices) > 1:
+            scored: list[tuple[int, float, int]] = []
+            for v in choices:
+                deg = 0
+                for w in adj[v]:
+                    if grid[w] == -1:
+                        deg += 1
+                scored.append((deg, _rand(), v))
+            scored.sort()
+            choices = [item[2] for item in scored]
         for v in choices:
             grid[v] = c
             path.append(v)

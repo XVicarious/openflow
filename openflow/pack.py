@@ -1247,38 +1247,71 @@ def write_manifest(packs_dir: Path, output_path: Path | None = None) -> tuple[di
     return manifest, out_p
 
 
+_D4_PERMS_CACHE: dict[tuple[int, int], tuple[tuple[int, ...], ...]] = {}
+
+
+def _d4_perms(rows: int, cols: int) -> tuple[tuple[int, ...], ...]:
+    key = (rows, cols)
+    cached = _D4_PERMS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    transforms = range(8) if rows == cols else (0, 2, 4, 5)
+    perms = tuple(
+        tuple(
+            _transform_coord(r, c, rows, cols, t)[0] * cols + _transform_coord(r, c, rows, cols, t)[1]
+            for r in range(rows)
+            for c in range(cols)
+        )
+        for t in transforms
+    )
+    _D4_PERMS_CACHE[key] = perms
+    return perms
+
+
 def _relabel_first_seen(grid: list[list[int]]) -> tuple[tuple[int, ...], ...]:
     remap: dict[int, int] = {}
     nxt = 0
     rows_out: list[tuple[int, ...]] = []
     for row in grid:
         out_row: list[int] = []
+        append = out_row.append
         for v in row:
             if v < 0:
-                out_row.append(-1)
+                append(-1)
             else:
-                if v not in remap:
+                rv = remap.get(v)
+                if rv is None:
+                    rv = nxt
                     remap[v] = nxt
                     nxt += 1
-                out_row.append(remap[v])
+                append(rv)
         rows_out.append(tuple(out_row))
     return tuple(rows_out)
 
 
 def _canon_d4_color(grid: list[list[int]], rows: int, cols: int) -> tuple[tuple[int, ...], ...]:
-    transforms = range(8) if rows == cols else (0, 2, 4, 5)
-    best: tuple[tuple[int, ...], ...] | None = None
-    for t in transforms:
-        mapped = [[0] * cols for _ in range(rows)]
-        for r in range(rows):
-            for c in range(cols):
-                sr, sc = _transform_coord(r, c, rows, cols, t)
-                mapped[r][c] = grid[sr][sc]
-        cand = _relabel_first_seen(mapped)
+    flat = [v for row in grid for v in row]
+    best: list[int] | None = None
+    for perm in _d4_perms(rows, cols):
+        remap: dict[int, int] = {}
+        nxt = 0
+        cand: list[int] = []
+        append = cand.append
+        for idx in perm:
+            v = flat[idx]
+            if v < 0:
+                append(-1)
+            else:
+                rv = remap.get(v)
+                if rv is None:
+                    rv = nxt
+                    remap[v] = nxt
+                    nxt += 1
+                append(rv)
         if best is None or cand < best:
             best = cand
     assert best is not None
-    return best
+    return tuple(tuple(best[r * cols : (r + 1) * cols]) for r in range(rows))
 
 
 def _decode_pack_to_dicts(pack: dict) -> list[dict]:
@@ -1336,38 +1369,51 @@ def _decode_pack_to_dicts(pack: dict) -> list[dict]:
             out.append(lvl)
         return out
 
+    has_walls = bool(pack.get("has_walls"))
+    has_warps = bool(pack.get("has_warps"))
+    has_links = bool(pack.get("has_links"))
+    has_bridges = bool(pack.get("has_bridges"))
+    has_shapes = bool(pack.get("has_shapes"))
+    p_fill = pack["fill_all"]
+    p_notouch = pack["forbid_self_touch"]
+    append_out = out.append
     for rec in pack["levels"]:
         rows, cols, num_colors, cells = rec[0], rec[1], rec[2], rec[3]
         puzzle = [[-1] * cols for _ in range(rows)]
         sol = [[-1] * cols for _ in range(rows)]
-        for idx, b in enumerate(cells):
-            r, c = divmod(idx, cols)
-            color = b & 0x7F
-            if color != EMPTY_BYTE:
-                sol[r][c] = color
-                if b & ENDPOINT_BIT:
-                    puzzle[r][c] = color
+        base = 0
+        for r in range(rows):
+            p_row = puzzle[r]
+            s_row = sol[r]
+            for c in range(cols):
+                b = cells[base + c]
+                color = b & 0x7F
+                if color != EMPTY_BYTE:
+                    s_row[c] = color
+                    if b & ENDPOINT_BIT:
+                        p_row[c] = color
+            base += cols
         lvl = {
             "rows": rows,
             "cols": cols,
             "num_colors": num_colors,
-            "fill_all": pack["fill_all"],
-            "forbid_self_touch": pack["forbid_self_touch"],
+            "fill_all": p_fill,
+            "forbid_self_touch": p_notouch,
             "puzzle": puzzle,
             "solutions": [sol],
         }
-        if pack.get("has_walls") and len(rec) > 4 and rec[4]:
+        if has_walls and len(rec) > 4 and rec[4]:
             lvl["walls"] = decode_walls_bitmask(rows, cols, rec[4])
-        if pack.get("has_warps") and len(rec) > 5 and rec[5]:
+        if has_warps and len(rec) > 5 and rec[5]:
             lvl["warps"] = rec[5]
-        if pack.get("has_links") and len(rec) > 6 and rec[6]:
+        if has_links and len(rec) > 6 and rec[6]:
             lvl["links"] = rec[6]
-        if pack.get("has_bridges") and len(rec) > 7 and rec[7]:
+        if has_bridges and len(rec) > 7 and rec[7]:
             lvl["bridges"] = [[idx // cols, idx % cols] for idx, _, _ in rec[7]]
             lvl["bridge_colors"] = {f"{idx // cols},{idx % cols}": [hc, vc] for idx, hc, vc in rec[7]}
-        if pack.get("has_shapes") and len(rec) > 8 and rec[8]:
+        if has_shapes and len(rec) > 8 and rec[8]:
             lvl["blocked"] = [[bi // cols, bi % cols] for bi in rec[8]]
-        out.append(lvl)
+        append_out(lvl)
     return out
 
 
@@ -1600,11 +1646,15 @@ def compute_fun_score(lvl: dict) -> float:
     area = max(1, rows * cols)
     ep_cells = 0
     interior_eps = 0
+    rows_m1 = rows - 1
+    cols_m1 = cols - 1
     for r in range(rows):
+        puz_r = puzzle[r]
+        is_int_r = 0 < r < rows_m1
         for c in range(cols):
-            if puzzle[r][c] >= 0:
+            if puz_r[c] >= 0:
                 ep_cells += 1
-                if 0 < r < rows - 1 and 0 < c < cols - 1:
+                if is_int_r and 0 < c < cols_m1:
                     interior_eps += 1
     interior_ratio = (interior_eps / ep_cells) if ep_cells else 0.0
     turns = 0
@@ -1613,13 +1663,16 @@ def compute_fun_score(lvl: dict) -> float:
         sol = sols[0]
         # Count direction changes around each color cell (corner proxy).
         for r in range(rows):
+            sol_r = sol[r]
+            sol_up = sol[r - 1] if r > 0 else None
+            sol_dn = sol[r + 1] if r < rows_m1 else None
             for c in range(cols):
-                v = sol[r][c]
+                v = sol_r[c]
                 if v < 0:
                     continue
-                h = (c > 0 and sol[r][c - 1] == v) or (c + 1 < cols and sol[r][c + 1] == v)
-                vert = (r > 0 and sol[r - 1][c] == v) or (r + 1 < rows and sol[r + 1][c] == v)
-                if h and vert:
+                if ((c > 0 and sol_r[c - 1] == v) or (c < cols_m1 and sol_r[c + 1] == v)) and (
+                    (sol_up is not None and sol_up[c] == v) or (sol_dn is not None and sol_dn[c] == v)
+                ):
                     turns += 1
     feat_bonus = (
         len(lvl.get("walls") or []) * 0.4
