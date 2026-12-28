@@ -122,7 +122,7 @@
       <div class="flex items-center gap-3 text-zinc-300">
         <span>Flows <strong id="statFlows" class="text-white">0/0</strong></span>
         <span>Pipe <strong id="statPipe" class="text-white">0%</strong></span>
-        <span>Moves <strong id="statMoves" class="text-white">0</strong></span>
+        <span id="statMovesWrap">Moves <strong id="statMoves" class="text-white">0</strong></span>
         <span id="statLinesWrap" class="hidden">Lines <strong id="statLines" class="text-cyan-300">0</strong></span>
         <span id="statTimerWrap" class="hidden text-amber-300">⏱ <strong id="statTimer">90s</strong> (<strong id="statTrialScore">0</strong>)</span>
       </div>
@@ -235,12 +235,12 @@
 
   <!-- Settings Modal -->
   <div id="settingsModal" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
-    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
-      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between shrink-0">
         <h2 class="text-sm font-semibold text-zinc-100">Settings</h2>
         <button id="btnCloseSettings" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
       </div>
-      <div class="p-4 space-y-4 text-xs">
+      <div class="p-4 space-y-4 text-xs overflow-y-auto">
         <div class="space-y-2">
           <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Color Palette</div>
           <div id="paletteChoices" class="grid grid-cols-2 gap-2"></div>
@@ -251,6 +251,20 @@
             <div class="text-[11px] text-zinc-400">Prevent single-tap breaks (double-tap to clear)</div>
           </div>
           <button id="btnLockDone" class="px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0">Off</button>
+        </div>
+        <div class="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800">
+          <div>
+            <div class="font-medium text-zinc-100">Blind Mode</div>
+            <div class="text-[11px] text-zinc-400">Fade completed pipes to stealth opacity until solved</div>
+          </div>
+          <button id="btnBlindMode" class="px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0">Off</button>
+        </div>
+        <div class="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800">
+          <div>
+            <div class="font-medium text-zinc-100">Zen Mode</div>
+            <div class="text-[11px] text-zinc-400">Hide move counter and timer pressure</div>
+          </div>
+          <button id="btnZenMode" class="px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0">Off</button>
         </div>
         <div class="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800">
           <div>
@@ -310,24 +324,45 @@
 
   <!-- Custom Level / Shape Editor Modal -->
   <div id="editorModal" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
-    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
-      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between shrink-0">
         <h2 class="text-sm font-semibold text-zinc-100">Custom Level Editor</h2>
         <button id="btnCloseEditor" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
       </div>
-      <div class="p-4 space-y-3 text-xs">
+      <div class="p-4 space-y-3 text-xs overflow-y-auto">
         <div class="flex items-center justify-between gap-2">
-          <span class="font-mono text-zinc-400">Size</span>
-          <select id="editorSize" class="bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-200">
-            <option value="4">4×4</option>
-            <option value="5" selected>5×5</option>
-            <option value="6">6×6</option>
-            <option value="7">7×7</option>
-            <option value="8">8×8</option>
-          </select>
+          <div class="flex items-center gap-2">
+            <span class="font-mono text-zinc-400">Size</span>
+            <select id="editorSize" class="bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-200">
+              <option value="4">4×4</option>
+              <option value="5" selected>5×5</option>
+              <option value="6">6×6</option>
+              <option value="7">7×7</option>
+              <option value="8">8×8</option>
+              <option value="9">9×9</option>
+              <option value="10">10×10</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="font-mono text-zinc-400">Preset</span>
+            <select id="editorPreset" class="bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-200">
+              <option value="">Full Grid</option>
+              <option value="heart">Heart</option>
+              <option value="crown">Crown</option>
+              <option value="star">Star</option>
+              <option value="cat">Cat</option>
+            </select>
+          </div>
         </div>
         <div id="editorBrushBar" class="flex items-center gap-1.5 flex-wrap"></div>
         <div id="editorGrid" class="grid gap-1 mx-auto max-w-[260px]"></div>
+        <div class="pt-2 border-t border-zinc-800 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Import SVG / ASCII</span>
+            <button id="btnEditorApplyMask" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Apply</button>
+          </div>
+          <textarea id="editorMaskInput" rows="3" placeholder="Paste #/. ASCII mask or SVG (&lt;path&gt;, &lt;polygon&gt;, &lt;circle&gt;, &lt;rect&gt;)..." class="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-[10px] font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"></textarea>
+        </div>
         <div class="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
           <button id="btnEditorClear" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Clear</button>
           <button id="btnEditorShare" class="px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Copy Link</button>
@@ -382,6 +417,8 @@
     const PALETTE_KEY = 'flow_player_palette_v1';
     const LOCK_DONE_KEY = 'flow_player_lock_done_v1';
     const VIEWER_MODE_KEY = 'flow_player_viewer_v1';
+    const BLIND_MODE_KEY = 'flow_player_blind_v1';
+    const ZEN_MODE_KEY = 'flow_player_zen_v1';
     const FLAGS_PREFIX = 'flow_player_flags_v1::';
 
     // --- IndexedDB Key-Value Store (with automatic localStorage migration & fallback) ---
@@ -590,6 +627,20 @@
     {
       const savedLock = storeGet(LOCK_DONE_KEY);
       if (savedLock !== null) lockCompleted = savedLock === '1';
+      const savedBlind = storeGet(BLIND_MODE_KEY);
+      if (savedBlind !== null) blindModeSetting = savedBlind === '1';
+      const savedZen = storeGet(ZEN_MODE_KEY);
+      if (savedZen !== null) zenModeSetting = savedZen === '1';
+    }
+    let blindModeSetting = false;
+    {
+      const savedBlind = storeGet(BLIND_MODE_KEY);
+      if (savedBlind !== null) blindModeSetting = savedBlind === '1';
+    }
+    let zenModeSetting = false;
+    {
+      const savedZen = storeGet(ZEN_MODE_KEY);
+      if (savedZen !== null) zenModeSetting = savedZen === '1';
     }
     let PALETTE = PALETTES[paletteId].colors;
     const FLAG_FILL_ALL = 1 << 0;
@@ -1701,6 +1752,138 @@
       $('viewerStats').textContent = `Invalid: ${invCnt} · Dups: ${dupSet.size}`;
     }
 
+    function levelFillAll(lvl) {
+      return Boolean(lvl && lvl.fillAll !== undefined ? lvl.fillAll : pack?.fillAll);
+    }
+
+    function levelForbidSelfTouch(lvl) {
+      return Boolean(lvl && lvl.forbidSelfTouch !== undefined ? lvl.forbidSelfTouch : pack?.forbidSelfTouch);
+    }
+
+    function isBlindActive(lvl) {
+      return Boolean(blindModeSetting || (lvl && lvl.mode === 'blind'));
+    }
+
+    function isZenActive(lvl) {
+      return Boolean(zenModeSetting || (lvl && lvl.mode === 'zen'));
+    }
+
+    function isOneStrokeActive(lvl) {
+      return Boolean(lvl && lvl.mode === 'one_stroke');
+    }
+
+    function isVoxelGrid(lvl) {
+      return Boolean(lvl && !lvl.graph && lvl.layerCount > 1 && lvl.rows % lvl.layerCount === 0);
+    }
+
+    function voxelCoords(lvl, idx) {
+      const W = lvl.cols;
+      const H = lvl.rows / lvl.layerCount;
+      const flatR = Math.floor(idx / W);
+      return [Math.floor(flatR / H), flatR % H, idx % W];
+    }
+
+    function getVoxelLayout(lvl) {
+      const L = lvl.layerCount;
+      const H = lvl.rows / L;
+      const W = lvl.cols;
+      const cell = 100;
+      const pad = 12;
+      const headerH = 44;
+      const gap = 36;
+      const layerW = W * cell;
+      const layerH = H * cell;
+      const vbW = pad * 2 + L * layerW + (L - 1) * gap;
+      const vbH = pad * 2 + headerH + layerH;
+      return { L, H, W, cell, pad, headerH, gap, layerW, layerH, vbW, vbH };
+    }
+
+    function graphBridgeTrack(lvl, bridgeCell, neighborCell) {
+      const gb = lvl && lvl.graphBridges && lvl.graphBridges[bridgeCell];
+      if (!gb) return null;
+      if (gb.a[0] === neighborCell || gb.a[1] === neighborCell) return 'a';
+      if (gb.b[0] === neighborCell || gb.b[1] === neighborCell) return 'b';
+      return null;
+    }
+
+    function cellTrackForPath(lvl, p, pos) {
+      if (!p || pos < 0 || pos >= p.length) return null;
+      const cellIdx = p[pos];
+      if (lvl.graphBridges && lvl.graphBridges[cellIdx]) {
+        if (pos > 0) return graphBridgeTrack(lvl, cellIdx, p[pos - 1]);
+        if (pos + 1 < p.length) return graphBridgeTrack(lvl, cellIdx, p[pos + 1]);
+        return null;
+      }
+      if (lvl.bridges && lvl.bridges.has(cellIdx)) {
+        if (pos > 0) return moveAxis(lvl.cols, p[pos - 1], cellIdx);
+        if (pos + 1 < p.length) return moveAxis(lvl.cols, cellIdx, p[pos + 1]);
+        return null;
+      }
+      return null;
+    }
+
+    function mirrorCellIdx(lvl, idx) {
+      if (!lvl || !lvl.mirrorAxis || lvl.graph) return -1;
+      const { rows, cols } = lvl;
+      if (idx < 0 || idx >= rows * cols) return -1;
+      const r = Math.floor(idx / cols), c = idx % cols;
+      if (lvl.mirrorAxis === 1) return r * cols + (cols - 1 - c);
+      if (lvl.mirrorAxis === 2) return (rows - 1 - r) * cols + c;
+      if (lvl.mirrorAxis === 3) return (rows - 1 - r) * cols + (cols - 1 - c);
+      return -1;
+    }
+
+    function getMirrorPartners(lvl) {
+      if (!lvl || !lvl.mirrorAxis || lvl.graph) return null;
+      if (lvl._mirrorPartners) return lvl._mirrorPartners;
+      const pairMap = new Map();
+      for (const [ck, pair] of Object.entries(lvl.endpoints || {})) {
+        if (!pair || pair.length !== 2) continue;
+        const a = pair[0], b = pair[1];
+        pairMap.set(a < b ? `${a}-${b}` : `${b}-${a}`, Number(ck));
+      }
+      const partners = {};
+      for (const [ck, pair] of Object.entries(lvl.endpoints || {})) {
+        const c = Number(ck);
+        if (!pair || pair.length !== 2) continue;
+        const ma = mirrorCellIdx(lvl, pair[0]);
+        const mb = mirrorCellIdx(lvl, pair[1]);
+        if (ma < 0 || mb < 0) continue;
+        const twin = pairMap.get(ma < mb ? `${ma}-${mb}` : `${mb}-${ma}`);
+        if (twin !== undefined && twin !== c) partners[c] = twin;
+      }
+      lvl._mirrorPartners = partners;
+      return partners;
+    }
+
+    function getColorPrismInfo(lvl, c) {
+      if (!lvl || !lvl.prismNodes) return null;
+      for (const [cellKey, pair] of Object.entries(lvl.prismNodes)) {
+        if (pair[0] === c) {
+          const eps = lvl.endpoints[c];
+          const ep0 = eps ? Math.min(eps[0], eps[1]) : -1;
+          const ep1 = eps ? Math.max(eps[0], eps[1]) : -1;
+          return { cell: Number(cellKey), ca: pair[0], cb: pair[1], ep0, ep1 };
+        }
+      }
+      return null;
+    }
+
+    function updatePackMeta(lvl) {
+      if (!pack) return;
+      const fillAll = levelFillAll(lvl);
+      const noTouch = levelForbidSelfTouch(lvl);
+      const parts = currentPackId === 'custom' && lvl
+        ? [`${lvl.rows}×${lvl.cols}`, `${lvl.numColors} colors`]
+        : [`${pack.levels.length} levels`];
+      parts.push(fillAll ? 'fill_all' : 'partial');
+      parts.push(noTouch ? 'no_self_touch' : 'touch_ok');
+      if (isVoxelGrid(lvl)) parts.push(`${lvl.layerCount} layers`);
+      if (lvl && lvl.mirrorAxis) parts.push(lvl.mirrorAxis === 1 ? 'mirror-V' : (lvl.mirrorAxis === 2 ? 'mirror-H' : 'mirror-180°'));
+      if (lvl && lvl.mode && lvl.mode !== 'standard') parts.push(lvl.mode);
+      $('packMeta').textContent = parts.join(' · ');
+    }
+
     function setPack(p, packId = null, initialLevel = null) {
       pack = p;
       currentPackId = packId;
@@ -1709,8 +1892,7 @@
       loadProgress();
       loadFlags();
       $('packTitle').textContent = p.title;
-      const rules = [p.fillAll ? 'fill_all' : 'partial', p.forbidSelfTouch ? 'no_self_touch' : 'touch_ok'].join(' · ');
-      $('packMeta').textContent = `${p.levels.length} levels · ${rules}`;
+      updatePackMeta(p.levels[0] || null);
       const hasValidReq = Number.isInteger(initialLevel) && initialLevel >= 0 && initialLevel < p.levels.length;
       const firstUnsolved = p.levels.findIndex((_, i) => !progress[i]?.solved);
       loadLevel(hasValidReq ? initialLevel : (firstUnsolved >= 0 ? firstUnsolved : 0));
@@ -1761,7 +1943,7 @@
       return -1;
     }
 
-    function isColorComplete(lvl, c) {
+    function isEndpointsConnected(lvl, c) {
       const p = paths[c];
       const pair = lvl.endpoints[c];
       if (!p || !pair || p.length < 2) return false;
@@ -1769,9 +1951,26 @@
       return (first === pair[0] && last === pair[1]) || (first === pair[1] && last === pair[0]);
     }
 
+    function isColorComplete(lvl, c) {
+      if (!isEndpointsConnected(lvl, c)) return false;
+      const targetLen = lvl.lengthHints && lvl.lengthHints[c];
+      if (targetLen && paths[c].length !== targetLen) return false;
+      if (lvl.prismNodes) {
+        for (const [cellKey, pair] of Object.entries(lvl.prismNodes)) {
+          if (pair[0] === c && !paths[c].includes(Number(cellKey))) return false;
+        }
+      }
+      return true;
+    }
+
     function isAdjacent(lvlOrCols, a, b) {
       if (typeof lvlOrCols === 'object' && lvlOrCols !== null) {
         if (lvlOrCols.graph) return Boolean(lvlOrCols.graph.adj[a] && lvlOrCols.graph.adj[a].includes(b));
+        if (isVoxelGrid(lvlOrCols)) {
+          const [z1, r1, c1] = voxelCoords(lvlOrCols, a);
+          const [z2, r2, c2] = voxelCoords(lvlOrCols, b);
+          return Math.abs(z1 - z2) + Math.abs(r1 - r2) + Math.abs(c1 - c2) === 1;
+        }
         const cols = lvlOrCols.cols;
         const r1 = Math.floor(a / cols), c1 = a % cols;
         const r2 = Math.floor(b / cols), c2 = b % cols;
@@ -1790,6 +1989,9 @@
 
     function hasSelfTouch(lvl) {
       const { rows, cols } = lvl;
+      const voxel = isVoxelGrid(lvl);
+      const L = voxel ? lvl.layerCount : 1;
+      const H = voxel ? (rows / L) : rows;
       for (const cKey of Object.keys(paths)) {
         const p = paths[cKey];
         if (!p || p.length < 4) continue;
@@ -1798,20 +2000,54 @@
         for (let i = 0; i < p.length; i++) {
           const u = p[i];
           let adj;
-          if (lvl.graph) {
+          const uGb = lvl.graphBridges && lvl.graphBridges[u];
+          if (uGb) {
+            const tr = cellTrackForPath(lvl, p, i);
+            adj = tr ? uGb[tr] : [];
+          } else if (lvl.graph) {
             adj = lvl.graph.adj[u] || [];
+          } else if (voxel) {
+            const [z, r, c] = voxelCoords(lvl, u);
+            adj = [];
+            if (z > 0) adj.push(((z - 1) * H + r) * cols + c);
+            if (z + 1 < L) adj.push(((z + 1) * H + r) * cols + c);
+            if (r > 0) adj.push((z * H + (r - 1)) * cols + c);
+            if (r + 1 < H) adj.push((z * H + (r + 1)) * cols + c);
+            if (c > 0) adj.push((z * H + r) * cols + (c - 1));
+            if (c + 1 < cols) adj.push((z * H + r) * cols + (c + 1));
           } else {
             const r = Math.floor(u / cols), c = u % cols;
             adj = [];
-            if (r > 0) adj.push(u - cols);
-            if (r + 1 < rows) adj.push(u + cols);
-            if (c > 0) adj.push(u - 1);
-            if (c + 1 < cols) adj.push(u + 1);
+            if (lvl.bridges && lvl.bridges.has(u)) {
+              const ax = cellTrackForPath(lvl, p, i);
+              if (ax !== 'h') {
+                if (r > 0) adj.push(u - cols);
+                if (r + 1 < rows) adj.push(u + cols);
+              }
+              if (ax !== 'v') {
+                if (c > 0) adj.push(u - 1);
+                if (c + 1 < cols) adj.push(u + 1);
+              }
+            } else {
+              if (r > 0) adj.push(u - cols);
+              if (r + 1 < rows) adj.push(u + cols);
+              if (c > 0) adj.push(u - 1);
+              if (c + 1 < cols) adj.push(u + 1);
+            }
           }
           for (const v of adj) {
             if (isWallBetween(lvl, u, v)) continue;
             const j = posMap.get(v);
-            if (j !== undefined && Math.abs(j - i) > 1) return true;
+            if (j === undefined || Math.abs(j - i) <= 1) continue;
+            // Ignore orthogonal bridge crossings on v
+            if (lvl.graphBridges && lvl.graphBridges[v]) {
+              const vTr = cellTrackForPath(lvl, p, j);
+              if (vTr && graphBridgeTrack(lvl, v, u) !== vTr) continue;
+            } else if (lvl.bridges && lvl.bridges.has(v)) {
+              const vAx = cellTrackForPath(lvl, p, j);
+              if (vAx && moveAxis(cols, u, v) !== vAx) continue;
+            }
+            return true;
           }
           if (lvl.warpPairs && lvl.warpPairs.length) {
             for (const [wu, wv] of lvl.warpPairs) {
@@ -1828,11 +2064,51 @@
 
     function checkSolved() {
       const lvl = currentLevel();
-      for (let c = 0; c < lvl.numColors; c++) {
-        if (!lvl.endpoints[c]) continue;
-        if (!isColorComplete(lvl, c)) return false;
+      const fillAll = levelFillAll(lvl);
+      const forbidSelfTouch = levelForbidSelfTouch(lvl);
+      for (const ck of Object.keys(lvl.endpoints)) {
+        if (!isColorComplete(lvl, Number(ck))) return false;
       }
-      if (pack.fillAll) {
+      if (isOneStrokeActive(lvl) && strokes > 1) return false;
+      if (lvl.prismNodes) {
+        for (const [cellKey, pair] of Object.entries(lvl.prismNodes)) {
+          const p = paths[pair[0]];
+          if (!p || !p.includes(Number(cellKey))) return false;
+        }
+      }
+      if (lvl.directedSet && lvl.directedSet.size > 0) {
+        const fwdTraversed = new Set();
+        for (const cKey of Object.keys(paths)) {
+          const p = paths[cKey];
+          if (!p || p.length < 2) continue;
+          for (let i = 0; i < p.length - 1; i++) {
+            const a = p[i], b = p[i + 1];
+            if (lvl.directedSet.has(`${b}->${a}`)) return false;
+            if (lvl.directedSet.has(`${a}->${b}`)) fwdTraversed.add(`${a}->${b}`);
+          }
+        }
+        if (fillAll && lvl.directedPairs && lvl.directedPairs.length) {
+          for (const [u, v] of lvl.directedPairs) {
+            if (!fwdTraversed.has(`${u}->${v}`)) return false;
+          }
+        }
+      }
+      if (lvl.mirrorAxis) {
+        const partners = getMirrorPartners(lvl);
+        if (partners) {
+          for (const [ck, twin] of Object.entries(partners)) {
+            const c = Number(ck);
+            const pc = paths[c], pt = paths[twin];
+            if (!pc || !pt || pc.length !== pt.length) return false;
+            const tSet = new Set(pt);
+            for (const u of pc) {
+              const mu = mirrorCellIdx(lvl, u);
+              if (mu < 0 || mu === u || !tSet.has(mu)) return false;
+            }
+          }
+        }
+      }
+      if (fillAll) {
         const covered = new Set();
         for (const c of Object.keys(paths)) {
           for (const idx of paths[c]) covered.add(idx);
@@ -1840,12 +2116,14 @@
         const target = lvl.rows * lvl.cols - (lvl.blocked ? lvl.blocked.size : 0);
         if (covered.size !== target) return false;
       }
-      if (pack.forbidSelfTouch && hasSelfTouch(lvl)) return false;
+      if (forbidSelfTouch && hasSelfTouch(lvl)) return false;
       return true;
     }
 
     function updateStats() {
       const lvl = currentLevel();
+      const fillAll = levelFillAll(lvl);
+      const zenOn = isZenActive(lvl);
       let doneColors = 0;
       const totalColors = Object.keys(lvl.endpoints).length;
       const covered = new Set();
@@ -1858,11 +2136,15 @@
       const activeTotal = Math.max(1, lvl.rows * lvl.cols - (lvl.blocked ? lvl.blocked.size : 0));
       const pct = Math.round((covered.size / activeTotal) * 100);
       $('statFlows').textContent = `${doneColors}/${totalColors}`;
-      $('statPipe').textContent = `${pct}%`;
+      $('statPipe').textContent = fillAll ? `${pct}%` : `${pct}% (partial)`;
       $('statMoves').textContent = moves;
+      $('statMovesWrap')?.classList.toggle('hidden', zenOn);
+      $('statTimerWrap')?.classList.toggle('hidden', zenOn || !timeTrialActive);
+      $('btnTimeTrial')?.classList.toggle('hidden', zenOn);
       const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
-      $('statLinesWrap').classList.toggle('hidden', !hasLinks);
+      $('statLinesWrap').classList.toggle('hidden', !hasLinks || zenOn);
       if (hasLinks) $('statLines').textContent = strokes;
+      updatePackMeta(lvl);
       updateModeButtons(hasLinks);
       updateHeaderCounters();
     }
@@ -2026,15 +2308,18 @@
       };
       g._rot = rot;
       g._proj = proj;
+      const doubleSided = Boolean(m.doubleSided);
       const n = m.polys3d.length;
       const visMask = new Array(n);
       const depth = new Array(n);
       const shades = new Array(n);
+      const effNormals3d = new Array(n);
       const polys2 = new Array(n);
       const centers2 = new Array(n);
       const lx = 0.35, ly = 0.65, lz = 0.68;
       for (let i = 0; i < n; i++) {
-        const rn = rot(m.normals3d[i]);
+        const n3 = m.normals3d[i];
+        let rn = rot(n3);
         const p3 = m.polys3d[i];
         let sx = 0, sy2 = 0, sz = 0, rxSum = 0, rySum = 0;
         const p2 = new Array(p3.length);
@@ -2047,7 +2332,19 @@
         const inv = 1 / p3.length;
         const cx3 = rxSum * inv, cy3 = rySum * inv, cz3 = sz * inv;
         // Exact perspective back-face test against camera at (0, 0, camD).
-        visMask[i] = (rn[0] * -cx3 + rn[1] * -cy3 + rn[2] * (camD - cz3)) > 0;
+        const dotCam = rn[0] * -cx3 + rn[1] * -cy3 + rn[2] * (camD - cz3);
+        if (doubleSided) {
+          visMask[i] = true;
+          if (dotCam < 0) {
+            rn = [-rn[0], -rn[1], -rn[2]];
+            effNormals3d[i] = [-n3[0], -n3[1], -n3[2]];
+          } else {
+            effNormals3d[i] = n3;
+          }
+        } else {
+          visMask[i] = dotCam > 0;
+          effNormals3d[i] = n3;
+        }
         polys2[i] = p2;
         centers2[i] = proj([cx3, cy3, cz3]);
         depth[i] = cz3;
@@ -2060,6 +2357,7 @@
       g._visMask = visMask;
       g._faceDepth = depth;
       g._faceShade = shades;
+      g._effNormals3d = effNormals3d;
       // Recompute seam midpoints in 3D space so pipes wrap cleanly over visible edges AND horizon.
       const seamMids = {};
       const qk = (v) => `${Math.round(v[0] * 100)},${Math.round(v[1] * 100)},${Math.round(v[2] * 100)}`;
@@ -2083,8 +2381,14 @@
 
     function renderGraphBoard(lvl) {
       const svg = $('boardSvg');
+      const wrap = $('boardWrap');
+      if (wrap && wrap.style) {
+        wrap.style.aspectRatio = '';
+        wrap.style.maxWidth = '';
+      }
       const g = lvl.graph;
       if (g.mesh3d) projectMesh3D(g);
+      const isDoubleSided = Boolean(g.mesh3d && g.mesh3d.doubleSided);
       const [vbW, vbH] = g.viewbox;
       const n = g.polygons.length;
       const isVis = (i) => !g._visMask || g._visMask[i];
@@ -2106,6 +2410,8 @@
       const cx = (i) => g.centers[i][0];
       const cy = (i) => g.centers[i][1];
       const cellScale = Math.max(22, Math.min(82, Math.sqrt((vbW * vbH) / Math.max(1, n)) * 0.72));
+      const hasGraphBridges = Boolean(lvl.graphBridges && Object.keys(lvl.graphBridges).length > 0);
+      const blindOn = !isPeeking && !solved && isBlindActive(lvl);
 
       if (curKey !== staticLayerKey) {
         staticLayerKey = curKey;
@@ -2114,71 +2420,81 @@
         const faceFills = ['#2b2b30', '#1d1d22', '#131317'];
         const drawOrder = Array.from({ length: n }, (_, i) => i);
         if (g.mesh3d && g._faceDepth) drawOrder.sort((a, b) => g._faceDepth[a] - g._faceDepth[b]);
-        // Ghosted back-face endpoint dots peek through translucent cube faces.
-        if (g.mesh3d) {
-          for (const cKey of Object.keys(lvl.endpoints)) {
-            const c = Number(cKey);
-            const col = colorHex(c);
-            for (const idx of lvl.endpoints[c]) {
-              if (isVis(idx)) continue;
-              const poly = g.polygons[idx];
-              if (!poly || poly.length < 3) continue;
-              if (poly.length === 4) {
-                const p0 = poly[0], p1 = poly[1], p3 = poly[3];
-                const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
-                const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
-                const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
-                baseOut += `<g opacity="0.26" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})" pointer-events="none"><circle cx="0" cy="0" r="0.54" fill="${col}" stroke="#e4e4e7" stroke-width="${(2 / edgeScale).toFixed(4)}" stroke-dasharray="${(4 / edgeScale).toFixed(4)} ${(3 / edgeScale).toFixed(4)}" /></g>`;
-              } else {
-                baseOut += `<circle opacity="0.26" cx="${cx(idx)}" cy="${cy(idx)}" r="${(cellScale * 0.24).toFixed(1)}" fill="${col}" stroke="#e4e4e7" stroke-width="2" stroke-dasharray="4 3" pointer-events="none" />`;
+        if (isDoubleSided) {
+          baseOut += `<text x="${vbW * 0.5}" y="${vbH - 14}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="13" fill="#71717a" pointer-events="none">Drag around strip or right-drag to rotate</text>`;
+          layerBase.innerHTML = baseOut;
+          layerOver.innerHTML = '';
+        } else {
+          // Ghosted back-face endpoint dots peek through translucent cube faces.
+          if (g.mesh3d) {
+            for (const cKey of Object.keys(lvl.endpoints)) {
+              const c = Number(cKey);
+              const prism = getColorPrismInfo(lvl, c);
+              for (const idx of lvl.endpoints[c]) {
+                if (isVis(idx)) continue;
+                const col = colorHex(prism && idx === prism.ep1 ? prism.cb : c);
+                const poly = g.polygons[idx];
+                if (!poly || poly.length < 3) continue;
+                if (poly.length === 4) {
+                  const p0 = poly[0], p1 = poly[1], p3 = poly[3];
+                  const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
+                  const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
+                  const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
+                  baseOut += `<g opacity="0.26" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})" pointer-events="none"><circle cx="0" cy="0" r="0.54" fill="${col}" stroke="#e4e4e7" stroke-width="${(2 / edgeScale).toFixed(4)}" stroke-dasharray="${(4 / edgeScale).toFixed(4)} ${(3 / edgeScale).toFixed(4)}" /></g>`;
+                } else {
+                  baseOut += `<circle opacity="0.26" cx="${cx(idx)}" cy="${cy(idx)}" r="${(cellScale * 0.24).toFixed(1)}" fill="${col}" stroke="#e4e4e7" stroke-width="2" stroke-dasharray="4 3" pointer-events="none" />`;
+                }
               }
             }
           }
-        }
-        for (const i of drawOrder) {
-          if (!isVis(i)) continue;
-          const fill = g._faceShade ? g._faceShade[i] : (g.faceIds ? faceFills[g.faceIds[i] % 3] : '#18181b');
-          const fo = g.mesh3d ? ' fill-opacity="0.88"' : '';
-          baseOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${fill}"${fo} stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
-        }
-        if (g.edgeKinds) {
-          const ptKey = (p) => `${p[0]},${p[1]}`;
-          for (let ei = 0; ei < g.edges.length; ei++) {
-            if (g.edgeKinds[ei] !== 2) continue;
-            const [u, v] = g.edges[ei];
-            if (!isVis(u) && !isVis(v)) continue;
-            const pu = g.polygons[u];
-            const pvSet = new Set(g.polygons[v].map(ptKey));
-            const shared = pu.filter((p) => pvSet.has(ptKey(p)));
-            if (shared.length >= 2) {
-              baseOut += `<line x1="${shared[0][0]}" y1="${shared[0][1]}" x2="${shared[1][0]}" y2="${shared[1][1]}" stroke="#71717a" stroke-width="2.8" stroke-linecap="round" opacity="0.85" />`;
+          for (const i of drawOrder) {
+            if (!isVis(i)) continue;
+            const isGb = Boolean(lvl.graphBridges && lvl.graphBridges[i]);
+            const fill = isGb ? '#09090b' : (g._faceShade ? g._faceShade[i] : (g.faceIds ? faceFills[g.faceIds[i] % 3] : '#18181b'));
+            const fo = g.mesh3d ? ' fill-opacity="0.88"' : '';
+            const stroke = isGb ? '#71717a' : '#3f3f46';
+            const dash = isGb ? ' stroke-dasharray="7 4"' : '';
+            baseOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${fill}"${fo} stroke="${stroke}" stroke-width="${isGb ? 3 : 2.5}"${dash} stroke-linejoin="round" />`;
+          }
+          if (g.edgeKinds) {
+            const ptKey = (p) => `${p[0]},${p[1]}`;
+            for (let ei = 0; ei < g.edges.length; ei++) {
+              if (g.edgeKinds[ei] !== 2) continue;
+              const [u, v] = g.edges[ei];
+              if (!isVis(u) && !isVis(v)) continue;
+              const pu = g.polygons[u];
+              const pvSet = new Set(g.polygons[v].map(ptKey));
+              const shared = pu.filter((p) => pvSet.has(ptKey(p)));
+              if (shared.length >= 2) {
+                baseOut += `<line x1="${shared[0][0]}" y1="${shared[0][1]}" x2="${shared[1][0]}" y2="${shared[1][1]}" stroke="#71717a" stroke-width="2.8" stroke-linecap="round" opacity="0.85" />`;
+              }
             }
           }
-        }
-        if (g.mesh3d) {
-          baseOut += `<text x="${vbW * 0.5}" y="${vbH - 14}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="13" fill="#71717a" pointer-events="none">Drag around cube or right-drag to rotate</text>`;
-        }
-        if (g.layerZ) {
-          let baseLow = '';
-          let overTop = '';
-          for (let i = 0; i < n; i++) {
-            const z = g.layerZ[i] || 0;
-            const fill = z > 0 ? '#27272a' : '#18181b';
-            const polyStr = ptsStr(g.polygons[i]);
-            if (z > 0) {
-              // Drop shadow behind elevated overpass tile
-              overTop += `<polygon points="${polyStr}" transform="translate(0, 7)" fill="#000000" fill-opacity="0.58" pointer-events="none" />`;
-              overTop += `<polygon points="${polyStr}" fill="${fill}" stroke="#71717a" stroke-width="3" stroke-linejoin="round" />`;
-            } else {
-              baseLow += `<polygon points="${polyStr}" fill="${fill}" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
-            }
+          if (g.mesh3d) {
+            baseOut += `<text x="${vbW * 0.5}" y="${vbH - 14}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="13" fill="#71717a" pointer-events="none">Drag around cube or right-drag to rotate</text>`;
           }
-          baseOut = baseLow;
-          layerBase.innerHTML = baseOut;
-          layerOver.innerHTML = overTop;
-        } else {
-          layerBase.innerHTML = baseOut;
-          layerOver.innerHTML = '';
+          if (g.layerZ) {
+            let baseLow = '';
+            let overTop = '';
+            for (let i = 0; i < n; i++) {
+              const z = g.layerZ[i] || 0;
+              const fill = z > 0 ? '#27272a' : '#18181b';
+              const polyStr = ptsStr(g.polygons[i]);
+              if (z > 0) {
+                // Drop shadow behind elevated overpass tile
+                overTop += `<polygon points="${polyStr}" transform="translate(0, 7)" fill="#000000" fill-opacity="0.58" pointer-events="none" />`;
+                overTop += `<polygon points="${polyStr}" fill="${fill}" stroke="#71717a" stroke-width="3" stroke-linejoin="round" />`;
+              } else {
+                baseLow += `<polygon points="${polyStr}" fill="${fill}" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
+              }
+            }
+            baseOut = baseLow;
+            layerBase.innerHTML = baseOut;
+            layerOver.innerHTML = overTop;
+          } else {
+            layerBase.innerHTML = baseOut;
+            layerOver.innerHTML = '';
+          }
         }
       }
 
@@ -2197,8 +2513,8 @@
       }
       const seamMid = (u, v) => (g._seamMids ? g._seamMids[wallKey(u, v)] : null);
 
-      // True 3D surface-aligned ribbon helper (paints pipes flush onto cube faces & creases).
-      const ribbon3D = (u, v, widthFrac) => {
+      // True 3D surface-aligned ribbon helper (paints pipes flush onto 3D faces & creases).
+      const ribbon3DPairs = (u, v, widthFrac) => {
         const m = g.mesh3d;
         const pu = m.polys3d[u], pv = m.polys3d[v];
         const edgeLen = (pts) => Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]);
@@ -2217,7 +2533,7 @@
           : [(cu3[0] + cv3[0]) * 0.5, (cu3[1] + cv3[1]) * 0.5, (cu3[2] + cv3[2]) * 0.5];
         const faceQuad = (fi, a3, b3) => {
           if (!isVis(fi)) return '';
-          const n3 = m.normals3d[fi];
+          const n3 = (g._effNormals3d && g._effNormals3d[fi]) || m.normals3d[fi];
           const dx = b3[0] - a3[0], dy = b3[1] - a3[1], dz = b3[2] - a3[2];
           // side = normalize(cross(normal, dir))
           let sx = n3[1] * dz - n3[2] * dy;
@@ -2235,15 +2551,16 @@
         };
         const out = [];
         const q1 = faceQuad(u, cu3, mid3);
-        if (q1) out.push(q1);
+        if (q1) out.push([u, q1]);
         const q2 = faceQuad(v, mid3, cv3);
-        if (q2) out.push(q2);
+        if (q2) out.push([v, q2]);
         return out;
       };
+      const ribbon3D = (u, v, widthFrac) => ribbon3DPairs(u, v, widthFrac).map((pair) => pair[1]);
       const flushDot3D = (fi, widthFrac, fill, opacity = 1) => {
         if (!isVis(fi)) return '';
         const p3 = g.mesh3d.polys3d[fi];
-        const n3 = g.mesh3d.normals3d[fi];
+        const n3 = (g._effNormals3d && g._effNormals3d[fi]) || g.mesh3d.normals3d[fi];
         const edgeLen = Math.hypot(p3[1][0] - p3[0][0], p3[1][1] - p3[0][1], p3[1][2] - p3[0][2]);
         const rad = edgeLen * 0.5 * widthFrac;
         const c3 = [
@@ -2268,6 +2585,168 @@
         }
         return `<polygon points="${pts.join(' ')}" fill="${fill}" opacity="${opacity}" pointer-events="none" />`;
       };
+
+      const renderGraphEndpoint = (c, idx, nowMs) => {
+        const prism = getColorPrismInfo(lvl, c);
+        const dotColorId = (prism && idx === prism.ep1) ? prism.cb : c;
+        const col = colorHex(dotColorId);
+        const done = !isPeeking && isColorComplete(lvl, c);
+        const connected = !isPeeking && isEndpointsConnected(lvl, c);
+        const targetLen = lvl.lengthHints && lvl.lengthHints[c];
+        const curLen = paths[c] ? paths[c].length : 0;
+        const lengthMismatch = Boolean(targetLen && connected && curLen !== targetLen);
+        const isPop = popColors[c] && nowMs - popColors[c] < 380;
+        const poly = g.polygons[idx];
+        const useFlush = Boolean(g.faceIds && poly && poly.length === 4);
+        let epStr = '';
+        if (useFlush) {
+          const p0 = poly[0], p1 = poly[1], p3 = poly[3];
+          const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
+          const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
+          const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
+          const sw = (px) => (px / edgeScale).toFixed(4);
+          epStr += `<g transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})">`;
+          if (draggingColor === c && !g.mesh3d) {
+            epStr += `<circle cx="0" cy="0" r="0.86" fill="${col}" fill-opacity="0.22" />`;
+          }
+          if (isPop) {
+            epStr += `<circle class="flow-pop-ring" cx="0" cy="0" r="0.62" fill="none" stroke="#ffffff" stroke-width="${sw(4)}" />`;
+          }
+          if (lengthMismatch) {
+            epStr += `<circle cx="0" cy="0" r="0.72" fill="none" stroke="#f43f5e" stroke-width="${sw(4)}" stroke-dasharray="${sw(6)} ${sw(4)}" />`;
+          }
+          epStr += `<circle cx="0" cy="0" r="0.58" fill="${col}" stroke="${lengthMismatch ? '#f43f5e' : (done ? '#ffffff' : '#09090b')}" stroke-width="${sw(done ? 3.5 : 4)}" />`;
+          if (targetLen) {
+            epStr += `<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="800" font-size="0.62" fill="#09090b" stroke="#ffffff" stroke-width="${sw(3)}" paint-order="stroke" pointer-events="none">${targetLen}</text>`;
+          } else if (showLabels) {
+            const ch = DOT_LABELS[dotColorId % DOT_LABELS.length];
+            epStr += `<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="0.68" fill="#09090b" stroke="#ffffff" stroke-width="${sw(3)}" paint-order="stroke" pointer-events="none">${ch}</text>`;
+          } else {
+            epStr += `<circle cx="0" cy="0" r="0.21" fill="#ffffff" fill-opacity="0.9" />`;
+          }
+          epStr += `</g>`;
+        } else {
+          if (draggingColor === c) {
+            epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.44}" fill="${col}" fill-opacity="0.22" />`;
+          }
+          if (isPop) {
+            epStr += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.32}" fill="none" stroke="#ffffff" stroke-width="4" />`;
+          }
+          if (lengthMismatch) {
+            epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.37}" fill="none" stroke="#f43f5e" stroke-width="3.5" stroke-dasharray="6 4" pointer-events="none" />`;
+          }
+          epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.30}" fill="${col}" stroke="${lengthMismatch ? '#f43f5e' : (done ? '#ffffff' : '#09090b')}" stroke-width="${done ? 3.5 : 4}" />`;
+          if (targetLen) {
+            epStr += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="800" font-size="${Math.round(cellScale * 0.32)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${targetLen}</text>`;
+          } else if (showLabels) {
+            const ch = DOT_LABELS[dotColorId % DOT_LABELS.length];
+            epStr += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(cellScale * 0.34)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${ch}</text>`;
+          } else {
+            epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
+          }
+        }
+        if (lengthMismatch) {
+          const badgeY = cy(idx) - cellScale * 0.44;
+          epStr += `<g pointer-events="none"><rect x="${(cx(idx) - 18).toFixed(1)}" y="${(badgeY - 8).toFixed(1)}" width="36" height="16" rx="6" fill="#09090b" stroke="#f43f5e" stroke-width="1.8" /><text x="${cx(idx)}" y="${badgeY.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="700" font-size="10" fill="#fecdd3">${curLen}/${targetLen}</text></g>`;
+        }
+        return epStr;
+      };
+
+      const nowMs = performance.now();
+
+      // Double-sided 3D meshes (e.g. rotatable Möbius strip): depth-sort tiles, pipes, and endpoints per-face back-to-front by cz3.
+      if (isDoubleSided) {
+        const drawOrder = Array.from({ length: n }, (_, i) => i).sort((a, b) => g._faceDepth[a] - g._faceDepth[b]);
+        const faceTint = new Array(n).fill(null);
+        const faceGlow = Array.from({ length: n }, () => []);
+        const facePipe = Array.from({ length: n }, () => []);
+        const faceJoint = new Array(n).fill(null);
+        const faceEp = new Map();
+        for (const cKey of Object.keys(lvl.endpoints)) {
+          const c = Number(cKey);
+          for (const idx of lvl.endpoints[c]) faceEp.set(idx, c);
+        }
+        if (isPeeking) {
+          for (let i = 0; i < n; i++) {
+            const v = lvl.sol[i];
+            if (v >= 0) faceTint[i] = { col: colorHex(v), op: 0.18 };
+          }
+          for (const [u, v] of g.edges) {
+            const cu = lvl.sol[u];
+            if (cu >= 0 && cu === lvl.sol[v]) {
+              const col = colorHex(cu);
+              for (const [fi, pts] of ribbon3DPairs(u, v, 0.30)) {
+                facePipe[fi].push({ pts, col, op: 0.78 });
+              }
+            }
+          }
+        } else {
+          for (const cKey of Object.keys(paths)) {
+            const c = Number(cKey);
+            const p = paths[c];
+            if (!p || !p.length) continue;
+            const col = colorHex(c);
+            const strokeCol = blockedColor === c ? '#fda4af' : col;
+            const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
+            const tintOp = stealth ? 0.03 : 0.18;
+            const pipeOp = stealth ? 0.08 : 1;
+            for (const idx of p) faceTint[idx] = { col, op: tintOp };
+            if (p.length >= 2) {
+              if (draggingColor === c) {
+                for (let i = 1; i < p.length; i++) {
+                  for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.50)) {
+                    faceGlow[fi].push({ pts, col });
+                  }
+                }
+              }
+              for (let i = 1; i < p.length; i++) {
+                for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.32)) {
+                  facePipe[fi].push({ pts, col: strokeCol, op: pipeOp });
+                }
+              }
+              for (let i = 0; i < p.length; i++) {
+                const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
+                if (!isEp) faceJoint[p[i]] = { col: strokeCol, op: pipeOp, glow: draggingColor === c ? col : null };
+              }
+            }
+          }
+        }
+        let dsOut = '';
+        for (const i of drawOrder) {
+          dsOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${g._faceShade[i]}" fill-opacity="0.96" stroke="#3f3f46" stroke-width="2.2" stroke-linejoin="round" />`;
+          if (faceTint[i]) {
+            dsOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${faceTint[i].col}" fill-opacity="${faceTint[i].op}" pointer-events="none" />`;
+          }
+          if (faceGlow[i].length) {
+            dsOut += `<g opacity="0.24" pointer-events="none">`;
+            for (const gl of faceGlow[i]) dsOut += `<polygon points="${gl.pts}" fill="${gl.col}" stroke="none" />`;
+            if (faceJoint[i] && faceJoint[i].glow) dsOut += flushDot3D(i, 0.50, faceJoint[i].glow, 1);
+            dsOut += `</g>`;
+          }
+          for (const seg of facePipe[i]) {
+            dsOut += `<polygon points="${seg.pts}" fill="${seg.col}" fill-opacity="${seg.op}" stroke="none" pointer-events="none" />`;
+          }
+          if (faceJoint[i]) {
+            dsOut += flushDot3D(i, 0.32, faceJoint[i].col, faceJoint[i].op);
+          }
+          if (faceEp.has(i)) {
+            dsOut += renderGraphEndpoint(faceEp.get(i), i, nowMs);
+          }
+        }
+        if (activeStepHint && !isPeeking) {
+          const hCol = colorHex(activeStepHint.color);
+          const hm = seamMid(activeStepHint.from, activeStepHint.to);
+          const hd = hm
+            ? `M ${cx(activeStepHint.from)} ${cy(activeStepHint.from)} L ${hm[0]} ${hm[1]} L ${cx(activeStepHint.to)} ${cy(activeStepHint.to)}`
+            : `M ${cx(activeStepHint.from)} ${cy(activeStepHint.from)} L ${cx(activeStepHint.to)} ${cy(activeStepHint.to)}`;
+          dsOut += `<path d="${hd}" fill="none" stroke="${hCol}" stroke-width="${cellScale * 0.46}" stroke-linecap="round" stroke-linejoin="round" opacity="0.28" pointer-events="none" />`;
+          dsOut += `<path d="${hd}" fill="none" stroke="#fef08a" stroke-width="${cellScale * 0.16}" stroke-dasharray="${cellScale * 0.14} ${cellScale * 0.14}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
+          dsOut += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cellScale * 0.18}" fill="none" stroke="#fef08a" stroke-width="3" opacity="0.9" pointer-events="none" />`;
+        }
+        layerDyn.innerHTML = dsOut;
+        layerEps.innerHTML = '';
+        return;
+      }
 
       const isCurvedShape = Boolean(!g.mesh3d && g.shape && (g.shape.startsWith('ring-') || g.shape.startsWith('oval-')));
       const ringOrigin = isCurvedShape ? (() => {
@@ -2324,12 +2803,42 @@
         return '';
       };
 
+      const isOverBridgeSeg = (u, v) => {
+        if (!hasGraphBridges) return false;
+        if (lvl.graphBridges[u] && graphBridgeTrack(lvl, u, v) === 'a') return true;
+        if (lvl.graphBridges[v] && graphBridgeTrack(lvl, v, u) === 'a') return true;
+        return false;
+      };
+
+      const renderGraphBridgeGaps = () => {
+        if (!hasGraphBridges) return '';
+        let bOut = '';
+        const halfL = cellScale * 0.48;
+        const gapH = cellScale * 0.56;
+        const railY = cellScale * 0.27;
+        for (const [uKey, gb] of Object.entries(lvl.graphBridges)) {
+          const u = Number(uKey);
+          if (!isVis(u)) continue;
+          const [a1, a2] = gb.a;
+          const ax = cx(a2) - cx(a1), ay = cy(a2) - cy(a1);
+          const ang = (Math.atan2(ay, ax) * 180) / Math.PI;
+          bOut += `<g transform="translate(${cx(u).toFixed(2)} ${cy(u).toFixed(2)}) rotate(${ang.toFixed(2)})" pointer-events="none">`;
+          bOut += `<rect x="${(-halfL).toFixed(2)}" y="${(-gapH * 0.5).toFixed(2)}" width="${(halfL * 2).toFixed(2)}" height="${gapH.toFixed(2)}" rx="6" fill="#09090b" fill-opacity="0.94" />`;
+          bOut += `<line x1="${(-halfL).toFixed(2)}" y1="${(-railY).toFixed(2)}" x2="${halfL.toFixed(2)}" y2="${(-railY).toFixed(2)}" stroke="#e4e4e7" stroke-width="3" stroke-linecap="round" opacity="0.72" />`;
+          bOut += `<line x1="${(-halfL).toFixed(2)}" y1="${railY.toFixed(2)}" x2="${halfL.toFixed(2)}" y2="${railY.toFixed(2)}" stroke="#e4e4e7" stroke-width="3" stroke-linecap="round" opacity="0.72" />`;
+          bOut += `</g>`;
+        }
+        return bOut;
+      };
+
       const hasOverpass = Boolean(g.layerZ && g.layerZ.some((z) => z > 0));
       let out = '';
+      let bridgeOverOut = '';
       let overDyn = '';
       if (isPeeking) {
         for (let i = 0; i < n; i++) {
           if (!isVis(i)) continue;
+          if (hasGraphBridges && lvl.graphBridges[i]) continue;
           const v = lvl.sol[i];
           if (v < 0) continue;
           const col = colorHex(v);
@@ -2337,17 +2846,33 @@
           if (hasOverpass && (g.layerZ[i] || 0) > 0) overDyn += snippet; else out += snippet;
         }
         for (const [u, v] of g.edges) {
-          const cu = lvl.sol[u];
-          if (cu >= 0 && cu === lvl.sol[v]) {
+          let edgeColor = -1;
+          let overBridge = false;
+          if (hasGraphBridges && lvl.graphBridges[u]) {
+            const tr = graphBridgeTrack(lvl, u, v);
+            const gb = lvl.graphBridges[u];
+            const cu = tr === 'a' ? gb.colors[0] : (tr === 'b' ? gb.colors[1] : -1);
+            if (cu >= 0 && cu === lvl.sol[v]) { edgeColor = cu; overBridge = tr === 'a'; }
+          } else if (hasGraphBridges && lvl.graphBridges[v]) {
+            const tr = graphBridgeTrack(lvl, v, u);
+            const gb = lvl.graphBridges[v];
+            const cv = tr === 'a' ? gb.colors[0] : (tr === 'b' ? gb.colors[1] : -1);
+            if (cv >= 0 && cv === lvl.sol[u]) { edgeColor = cv; overBridge = tr === 'a'; }
+          } else if (lvl.sol[u] >= 0 && lvl.sol[u] === lvl.sol[v]) {
+            edgeColor = lvl.sol[u];
+          }
+          if (edgeColor >= 0) {
             if (g.mesh3d) {
               for (const pts of ribbon3D(u, v, 0.30)) {
-                out += `<polygon points="${pts}" fill="${colorHex(cu)}" fill-opacity="0.72" pointer-events="none" />`;
+                out += `<polygon points="${pts}" fill="${colorHex(edgeColor)}" fill-opacity="0.72" pointer-events="none" />`;
               }
             } else {
               const d = segPath(u, v);
               if (d) {
-                const snippet = `<path d="${d}" fill="none" stroke="${colorHex(cu)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" stroke-linejoin="round" opacity="0.7" />`;
-                if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) overDyn += snippet; else out += snippet;
+                const snippet = `<path d="${d}" fill="none" stroke="${colorHex(edgeColor)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" stroke-linejoin="round" opacity="${overBridge ? '0.88' : '0.7'}" />`;
+                if (overBridge) bridgeOverOut += snippet;
+                else if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) overDyn += snippet;
+                else out += snippet;
               }
             }
           }
@@ -2355,10 +2880,20 @@
       } else {
         for (const cKey of Object.keys(paths)) {
           const c = Number(cKey);
-          const col = colorHex(c);
-          for (const idx of paths[c]) {
+          const p = paths[c];
+          if (!p || !p.length) continue;
+          const prism = getColorPrismInfo(lvl, c);
+          const startColId = (prism && p[0] === prism.ep1) ? prism.cb : c;
+          const afterColId = (prism && p[0] === prism.ep1) ? prism.ca : (prism ? prism.cb : c);
+          const prismPos = prism ? p.indexOf(prism.cell) : -1;
+          const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
+          const tintOp = stealth ? 0.02 : 0.18;
+          for (let i = 0; i < p.length; i++) {
+            const idx = p[i];
             if (!isVis(idx)) continue;
-            const snippet = `<polygon points="${ptsStr(g.polygons[idx])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+            if (hasGraphBridges && lvl.graphBridges[idx]) continue;
+            const cellCol = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+            const snippet = `<polygon points="${ptsStr(g.polygons[idx])}" fill="${cellCol}" fill-opacity="${tintOp}" pointer-events="none" />`;
             if (hasOverpass && (g.layerZ[idx] || 0) > 0) overDyn += snippet; else out += snippet;
           }
         }
@@ -2366,64 +2901,76 @@
           const c = Number(cKey);
           const p = paths[c];
           if (!p || p.length < 2) continue;
-          const col = colorHex(c);
-          let d = '';
-          let dOver = '';
-          for (let i = 1; i < p.length; i++) {
-            const sp = segPath(p[i - 1], p[i]);
-            if (!sp) continue;
-            if (hasOverpass && ((g.layerZ[p[i - 1]] || 0) > 0 || (g.layerZ[p[i]] || 0) > 0)) {
-              dOver += (dOver ? ' ' : '') + sp;
-            } else {
-              d += (d ? ' ' : '') + sp;
-            }
-          }
-          if (!d && !dOver) continue;
+          const prism = getColorPrismInfo(lvl, c);
+          const startColId = (prism && p[0] === prism.ep1) ? prism.cb : c;
+          const afterColId = (prism && p[0] === prism.ep1) ? prism.ca : (prism ? prism.cb : c);
+          const prismPos = prism ? p.indexOf(prism.cell) : -1;
+          const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
+          const pipeOpAttr = stealth ? ' opacity="0.06"' : '';
+          const col = colorHex(startColId);
           const strokeCol = blockedColor === c ? '#fda4af' : col;
           if (g.mesh3d) {
             // Unified glow silhouette group: ribbon + rounded head + endpoint halos blend seamlessly with zero overlap seams.
             if (draggingColor === c) {
               out += `<g opacity="0.24" pointer-events="none">`;
               for (let i = 1; i < p.length; i++) {
+                const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
                 for (const pts of ribbon3D(p[i - 1], p[i], 0.50)) {
-                  out += `<polygon points="${pts}" fill="${col}" stroke="none" />`;
+                  out += `<polygon points="${pts}" fill="${segHex}" stroke="none" />`;
                 }
               }
               for (let i = 0; i < p.length; i++) {
                 const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
-                if (!isEp) out += flushDot3D(p[i], 0.50, col, 1);
+                const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+                if (!isEp) out += flushDot3D(p[i], 0.50, segHex, 1);
               }
               if (lvl.endpoints[c]) {
-                for (const ep of lvl.endpoints[c]) out += flushDot3D(ep, 0.86, col, 1);
+                for (const ep of lvl.endpoints[c]) {
+                  const epHex = colorHex(prism && ep === prism.ep1 ? prism.cb : c);
+                  out += flushDot3D(ep, 0.86, epHex, 1);
+                }
               }
               out += `</g>`;
             }
+            const meshOp = stealth ? 0.06 : 1;
             for (let i = 1; i < p.length; i++) {
+              const segHex = blockedColor === c ? '#fda4af' : colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
               for (const pts of ribbon3D(p[i - 1], p[i], 0.32)) {
-                out += `<polygon points="${pts}" fill="${strokeCol}" stroke="none" pointer-events="none" />`;
+                out += `<polygon points="${pts}" fill="${segHex}" fill-opacity="${meshOp}" stroke="none" pointer-events="none" />`;
               }
             }
             // Exact 3D-projected joint caps match ribbon widthFrac identically.
             for (let i = 0; i < p.length; i++) {
               const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
               if (isEp) continue;
-              out += flushDot3D(p[i], 0.32, strokeCol, 1);
+              const segHex = blockedColor === c ? '#fda4af' : colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+              out += flushDot3D(p[i], 0.32, segHex, meshOp);
             }
           } else {
-            if (d) {
+            for (let i = 1; i < p.length; i++) {
+              const u = p[i - 1], v = p[i];
+              const sp = segPath(u, v);
+              if (!sp) continue;
+              const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+              const segStroke = blockedColor === c ? '#fda4af' : segHex;
+              let segSvg = '';
               if (draggingColor === c) {
-                out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+                segSvg += `<path d="${sp}" fill="none" stroke="${segHex}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
               }
-              out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
-            }
-            if (dOver) {
-              if (draggingColor === c) {
-                overDyn += `<path d="${dOver}" fill="none" stroke="${col}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+              segSvg += `<path d="${sp}" fill="none" stroke="${segStroke}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+              if (isOverBridgeSeg(u, v)) {
+                bridgeOverOut += segSvg;
+              } else if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) {
+                overDyn += segSvg;
+              } else {
+                out += segSvg;
               }
-              overDyn += `<path d="${dOver}" fill="none" stroke="${strokeCol}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
             }
           }
         }
+      }
+      if (hasGraphBridges) {
+        out += renderGraphBridgeGaps() + bridgeOverOut;
       }
       if (activeStepHint && !isPeeking) {
         const hCol = colorHex(activeStepHint.color);
@@ -2445,6 +2992,20 @@
           out += `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="6" fill="#facc15" stroke="#09090b" stroke-width="2" pointer-events="none" />`;
         }
       }
+      // Directed one-way chevrons on graph edges
+      if (lvl.directedPairs && lvl.directedPairs.length) {
+        const chevScale = Math.max(0.55, Math.min(1.1, cellScale / 52));
+        for (const [u, v] of lvl.directedPairs) {
+          if (!isVis(u) && !isVis(v)) continue;
+          const m = seamMid(u, v) || [(cx(u) + cx(v)) * 0.5, (cy(u) + cy(v)) * 0.5];
+          const ang = (Math.atan2(cy(v) - cy(u), cx(v) - cx(u)) * 180) / Math.PI;
+          out += `<g transform="translate(${m[0].toFixed(1)} ${m[1].toFixed(1)}) rotate(${ang.toFixed(1)}) scale(${chevScale.toFixed(2)})" pointer-events="none">`;
+          out += `<circle cx="0" cy="0" r="12" fill="#09090b" fill-opacity="0.86" stroke="#38bdf8" stroke-width="2" />`;
+          out += `<path d="M -4 -6 L 5 0 L -4 6" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.32" />`;
+          out += `<path d="M -4 -6 L 5 0 L -4 6" fill="none" stroke="#7dd3fc" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />`;
+          out += `</g>`;
+        }
+      }
       layerDyn.innerHTML = out;
       if (hasOverpass) {
         let baseOver = layerOver.querySelector('#overTiles');
@@ -2458,52 +3019,31 @@
       }
 
       let epsOut = '';
-      const nowMs = performance.now();
+      // Split-color prism diamond crystals on graph nodes
+      if (lvl.prismNodes) {
+        const pr = cellScale * 0.30;
+        for (const [cellKey, pair] of Object.entries(lvl.prismNodes)) {
+          const idx = Number(cellKey);
+          if (!isVis(idx)) continue;
+          const [ca, cb] = pair;
+          const px = cx(idx), py = cy(idx);
+          const lit = !isPeeking && paths[ca] && paths[ca].includes(idx);
+          epsOut += `<g pointer-events="none">`;
+          if (lit) {
+            epsOut += `<polygon points="${px},${py - pr * 1.28} ${px + pr * 1.28},${py} ${px},${py + pr * 1.28} ${px - pr * 1.28},${py}" fill="#ffffff" fill-opacity="0.18" />`;
+          }
+          epsOut += `<polygon points="${px},${py - pr} ${px - pr},${py} ${px},${py + pr}" fill="${colorHex(ca)}" />`;
+          epsOut += `<polygon points="${px},${py - pr} ${px + pr},${py} ${px},${py + pr}" fill="${colorHex(cb)}" />`;
+          epsOut += `<polygon points="${px},${py - pr} ${px + pr},${py} ${px},${py + pr} ${px - pr},${py}" fill="none" stroke="${lit ? '#ffffff' : '#e4e4e7'}" stroke-width="2.6" stroke-linejoin="round" />`;
+          epsOut += `<line x1="${px}" y1="${py - pr}" x2="${px}" y2="${py + pr}" stroke="#ffffff" stroke-width="1.6" opacity="0.85" />`;
+          epsOut += `</g>`;
+        }
+      }
       for (const cKey of Object.keys(lvl.endpoints)) {
         const c = Number(cKey);
-        const col = colorHex(c);
-        const done = !isPeeking && isColorComplete(lvl, c);
-        const isPop = popColors[c] && nowMs - popColors[c] < 380;
         for (const idx of lvl.endpoints[c]) {
           if (!isVis(idx)) continue;
-          const poly = g.polygons[idx];
-          const useFlush = Boolean(g.faceIds && poly && poly.length === 4);
-          if (useFlush) {
-            const p0 = poly[0], p1 = poly[1], p3 = poly[3];
-            const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
-            const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
-            const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
-            const sw = (px) => (px / edgeScale).toFixed(4);
-            epsOut += `<g transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})">`;
-            if (draggingColor === c && !g.mesh3d) {
-              epsOut += `<circle cx="0" cy="0" r="0.86" fill="${col}" fill-opacity="0.22" />`;
-            }
-            if (isPop) {
-              epsOut += `<circle class="flow-pop-ring" cx="0" cy="0" r="0.62" fill="none" stroke="#ffffff" stroke-width="${sw(4)}" />`;
-            }
-            epsOut += `<circle cx="0" cy="0" r="0.58" fill="${col}" stroke="${done ? '#ffffff' : '#09090b'}" stroke-width="${sw(done ? 3.5 : 4)}" />`;
-            if (showLabels) {
-              const ch = DOT_LABELS[c % DOT_LABELS.length];
-              epsOut += `<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="0.68" fill="#09090b" stroke="#ffffff" stroke-width="${sw(3)}" paint-order="stroke" pointer-events="none">${ch}</text>`;
-            } else {
-              epsOut += `<circle cx="0" cy="0" r="0.21" fill="#ffffff" fill-opacity="0.9" />`;
-            }
-            epsOut += `</g>`;
-          } else {
-            if (draggingColor === c) {
-              epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.44}" fill="${col}" fill-opacity="0.22" />`;
-            }
-            if (isPop) {
-              epsOut += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.32}" fill="none" stroke="#ffffff" stroke-width="4" />`;
-            }
-            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.30}" fill="${col}" stroke="${done ? '#ffffff' : '#09090b'}" stroke-width="${done ? 3.5 : 4}" />`;
-            if (showLabels) {
-              const ch = DOT_LABELS[c % DOT_LABELS.length];
-              epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(cellScale * 0.34)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${ch}</text>`;
-            } else {
-              epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
-            }
-          }
+          epsOut += renderGraphEndpoint(c, idx, nowMs);
         }
       }
       layerEps.innerHTML = epsOut;
@@ -2513,13 +3053,34 @@
       const lvl = currentLevel();
       if (lvl.graph) { renderGraphBoard(lvl); return; }
       const svg = $('boardSvg');
+      const wrap = $('boardWrap');
       const { rows, cols } = lvl;
-      const pad = 8;
-      const cell = 100;
-      const cx = (idx) => pad + (idx % cols) * cell + cell / 2;
-      const cy = (idx) => pad + Math.floor(idx / cols) * cell + cell / 2;
+      const voxel = isVoxelGrid(lvl);
+      const vl = voxel ? getVoxelLayout(lvl) : null;
+      const pad = voxel ? vl.pad : 8;
+      const cell = voxel ? vl.cell : 100;
+      const vbW = voxel ? vl.vbW : cols * cell + pad * 2;
+      const vbH = voxel ? vl.vbH : rows * cell + pad * 2;
+      if (wrap && wrap.style) {
+        if (voxel) {
+          wrap.style.aspectRatio = `${vbW} / ${vbH}`;
+          wrap.style.maxWidth = '640px';
+        } else {
+          wrap.style.aspectRatio = '';
+          wrap.style.maxWidth = '';
+        }
+      }
+      const cellTL = (idx) => {
+        if (voxel) {
+          const [z, r, c] = voxelCoords(lvl, idx);
+          return [vl.pad + z * (vl.layerW + vl.gap) + c * cell, vl.pad + vl.headerH + r * cell];
+        }
+        return [pad + (idx % cols) * cell, pad + Math.floor(idx / cols) * cell];
+      };
+      const cx = (idx) => cellTL(idx)[0] + cell / 2;
+      const cy = (idx) => cellTL(idx)[1] + cell / 2;
 
-      const curKey = `${currentPackId || pack.title}:${levelIdx}:${rows}x${cols}`;
+      const curKey = `${currentPackId || pack.title}:${levelIdx}:${rows}x${cols}:L${lvl.layerCount || 1}:M${lvl.mirrorAxis || 0}:D${lvl.directedPairs?.length || 0}`;
       let layerBase = svg.querySelector('#layerBase');
       let layerDyn = svg.querySelector('#layerDyn');
       let layerOver = svg.querySelector('#layerOver');
@@ -2534,15 +3095,31 @@
 
       if (curKey !== staticLayerKey) {
         staticLayerKey = curKey;
-        svg.setAttribute('viewBox', `0 0 ${cols * cell + pad * 2} ${rows * cell + pad * 2}`);
+        svg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
         let baseOut = '';
-        for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < cols; c++) {
-            const idx = r * cols + c;
-            if (lvl.blocked && lvl.blocked.has(idx)) continue;
-            const x = pad + c * cell + 3;
-            const y = pad + r * cell + 3;
-            baseOut += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
+        if (voxel) {
+          for (let z = 0; z < vl.L; z++) {
+            const x0 = vl.pad + z * (vl.layerW + vl.gap);
+            const y0 = vl.pad + vl.headerH;
+            baseOut += `<rect x="${x0 - 6}" y="${y0 - 6}" width="${vl.layerW + 12}" height="${vl.layerH + 12}" rx="16" fill="#0c0c0f" stroke="#27272a" stroke-width="2" />`;
+            baseOut += `<text x="${x0 + vl.layerW * 0.5}" y="${y0 - 16}" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="700" font-size="22" fill="#a1a1aa" pointer-events="none">Layer ${z + 1}</text>`;
+            for (let r = 0; r < vl.H; r++) {
+              for (let c = 0; c < vl.W; c++) {
+                const idx = (z * vl.H + r) * vl.W + c;
+                if (lvl.blocked && lvl.blocked.has(idx)) continue;
+                baseOut += `<rect x="${x0 + c * cell + 3}" y="${y0 + r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
+              }
+            }
+          }
+        } else {
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const idx = r * cols + c;
+              if (lvl.blocked && lvl.blocked.has(idx)) continue;
+              const x = pad + c * cell + 3;
+              const y = pad + r * cell + 3;
+              baseOut += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
+            }
           }
         }
         if (lvl.bridges && lvl.bridges.size) {
@@ -2554,7 +3131,7 @@
         layerBase.innerHTML = baseOut;
 
         let overOut = '';
-        if (lvl.warpPairs && lvl.warpPairs.length) {
+        if (lvl.warpPairs && lvl.warpPairs.length && !voxel) {
           const twistPalette = ['#a78bfa', '#f472b6', '#fbbf24', '#34d399', '#fb7185', '#60a5fa', '#c084fc', '#2dd4bf'];
           let twistIdx = 0;
           for (const [u, v] of lvl.warpPairs) {
@@ -2585,20 +3162,15 @@
         }
         if (lvl.wallPairs && lvl.wallPairs.length) {
           for (const [u, v] of lvl.wallPairs) {
-            const r1 = Math.floor(u / cols), c1 = u % cols;
-            const r2 = Math.floor(v / cols), c2 = v % cols;
-            if (r1 === r2) {
-              const wx = pad + Math.max(c1, c2) * cell;
-              const wy1 = pad + r1 * cell + 2;
-              const wy2 = pad + (r1 + 1) * cell - 2;
-              overOut += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
-              overOut += `<line x1="${wx}" y1="${wy1}" x2="${wx}" y2="${wy2}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
-            } else {
-              const wy = pad + Math.max(r1, r2) * cell;
-              const wx1 = pad + c1 * cell + 2;
-              const wx2 = pad + (c1 + 1) * cell - 2;
-              overOut += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
-              overOut += `<line x1="${wx1}" y1="${wy}" x2="${wx2}" y2="${wy}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
+            const [ux, uy] = cellTL(u), [vx, vy] = cellTL(v);
+            if (Math.abs(uy - vy) < 1) {
+              const wx = Math.max(ux, vx);
+              overOut += `<line x1="${wx}" y1="${uy + 2}" x2="${wx}" y2="${uy + cell - 2}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
+              overOut += `<line x1="${wx}" y1="${uy + 2}" x2="${wx}" y2="${uy + cell - 2}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
+            } else if (Math.abs(ux - vx) < 1) {
+              const wy = Math.max(uy, vy);
+              overOut += `<line x1="${ux + 2}" y1="${wy}" x2="${ux + cell - 2}" y2="${wy}" stroke="#09090b" stroke-width="18" stroke-linecap="round" />`;
+              overOut += `<line x1="${ux + 2}" y1="${wy}" x2="${ux + cell - 2}" y2="${wy}" stroke="#f4f4f5" stroke-width="10" stroke-linecap="round" />`;
             }
           }
         }
@@ -2617,25 +3189,104 @@
             overOut += `<line x1="${bx - cell * 0.42}" y1="${by + cell * 0.23}" x2="${bx + cell * 0.42}" y2="${by + cell * 0.23}" stroke="#e4e4e7" stroke-width="3" opacity="0.55" />`;
           }
         }
+        // Mirror symmetry axis / 180° center rotor overlay
+        if (lvl.mirrorAxis && !voxel) {
+          const midX = pad + (cols * cell) * 0.5;
+          const midY = pad + (rows * cell) * 0.5;
+          if (lvl.mirrorAxis === 1) {
+            overOut += `<line x1="${midX}" y1="${pad - 2}" x2="${midX}" y2="${pad + rows * cell + 2}" stroke="#a78bfa" stroke-width="5" stroke-dasharray="14 10" stroke-linecap="round" opacity="0.8" pointer-events="none" />`;
+            overOut += `<polygon points="${midX},${pad + 12} ${midX - 8},${pad - 2} ${midX + 8},${pad - 2}" fill="#a78bfa" opacity="0.9" pointer-events="none" />`;
+            overOut += `<polygon points="${midX},${pad + rows * cell - 12} ${midX - 8},${pad + rows * cell + 2} ${midX + 8},${pad + rows * cell + 2}" fill="#a78bfa" opacity="0.9" pointer-events="none" />`;
+          } else if (lvl.mirrorAxis === 2) {
+            overOut += `<line x1="${pad - 2}" y1="${midY}" x2="${pad + cols * cell + 2}" y2="${midY}" stroke="#a78bfa" stroke-width="5" stroke-dasharray="14 10" stroke-linecap="round" opacity="0.8" pointer-events="none" />`;
+            overOut += `<polygon points="${pad + 12},${midY} ${pad - 2},${midY - 8} ${pad - 2},${midY + 8}" fill="#a78bfa" opacity="0.9" pointer-events="none" />`;
+            overOut += `<polygon points="${pad + cols * cell - 12},${midY} ${pad + cols * cell + 2},${midY - 8} ${pad + cols * cell + 2},${midY + 8}" fill="#a78bfa" opacity="0.9" pointer-events="none" />`;
+          } else if (lvl.mirrorAxis === 3) {
+            overOut += `<line x1="${midX}" y1="${pad + 6}" x2="${midX}" y2="${pad + rows * cell - 6}" stroke="#a78bfa" stroke-width="2.5" stroke-dasharray="8 12" opacity="0.32" pointer-events="none" />`;
+            overOut += `<line x1="${pad + 6}" y1="${midY}" x2="${pad + cols * cell - 6}" y2="${midY}" stroke="#a78bfa" stroke-width="2.5" stroke-dasharray="8 12" opacity="0.32" pointer-events="none" />`;
+            overOut += `<g transform="translate(${midX} ${midY})" pointer-events="none">`;
+            overOut += `<circle cx="0" cy="0" r="22" fill="#09090b" fill-opacity="0.82" stroke="#a78bfa" stroke-width="3.5" />`;
+            overOut += `<path d="M -10 -4 A 11 11 0 0 1 10 -4" fill="none" stroke="#c4b5fd" stroke-width="3" stroke-linecap="round" />`;
+            overOut += `<polygon points="12,-1 6,-8 13,-8" fill="#c4b5fd" />`;
+            overOut += `<path d="M 10 4 A 11 11 0 0 1 -10 4" fill="none" stroke="#c4b5fd" stroke-width="3" stroke-linecap="round" />`;
+            overOut += `<polygon points="-12,1 -6,8 -13,8" fill="#c4b5fd" />`;
+            overOut += `</g>`;
+          }
+        }
+        // Directed one-way chevrons on cell borders
+        if (lvl.directedPairs && lvl.directedPairs.length) {
+          for (const [u, v] of lvl.directedPairs) {
+            if (isWarpBetween(lvl, u, v)) continue;
+            if (voxel && voxelCoords(lvl, u)[0] !== voxelCoords(lvl, v)[0]) continue;
+            const mx = (cx(u) + cx(v)) * 0.5;
+            const my = (cy(u) + cy(v)) * 0.5;
+            const ang = (Math.atan2(cy(v) - cy(u), cx(v) - cx(u)) * 180) / Math.PI;
+            overOut += `<g transform="translate(${mx} ${my}) rotate(${ang})" pointer-events="none">`;
+            overOut += `<circle cx="0" cy="0" r="17" fill="#09090b" fill-opacity="0.86" stroke="#38bdf8" stroke-width="2.5" />`;
+            overOut += `<path d="M -6 -9 L 7 0 L -6 9" fill="none" stroke="#38bdf8" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" opacity="0.34" />`;
+            overOut += `<path d="M -6 -9 L 7 0 L -6 9" fill="none" stroke="#7dd3fc" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />`;
+            overOut += `</g>`;
+          }
+        }
         layerOver.innerHTML = overOut;
       }
 
+      const blindOn = !isPeeking && !solved && isBlindActive(lvl);
+      const elevatorMarks = new Map(); // cellIdx -> { up: colorHex|null, down: colorHex|null }
+      const addElevator = (cellIdx, dir, colHex) => {
+        const cur = elevatorMarks.get(cellIdx) || { up: null, down: null };
+        if (dir === 'up') cur.up = colHex;
+        else cur.down = colHex;
+        elevatorMarks.set(cellIdx, cur);
+      };
       let out = '';
 
       // Active cell row/column crosshair highlight while dragging (helps on dense boards)
       if (!isPeeking && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length) {
         const hp = paths[draggingColor];
         const hi = hp[hp.length - 1];
-        const hr = Math.floor(hi / cols), hc = hi % cols;
         const hCol = colorHex(draggingColor);
-        out += `<rect x="${pad + 3}" y="${pad + hr * cell + 3}" width="${cols * cell - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
-        out += `<rect x="${pad + hc * cell + 3}" y="${pad + 3}" width="${cell - 6}" height="${rows * cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+        if (voxel) {
+          const [hz, hr, hc] = voxelCoords(lvl, hi);
+          const x0 = vl.pad + hz * (vl.layerW + vl.gap);
+          const y0 = vl.pad + vl.headerH;
+          out += `<rect x="${x0 + 3}" y="${y0 + hr * cell + 3}" width="${vl.layerW - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+          out += `<rect x="${x0 + hc * cell + 3}" y="${y0 + 3}" width="${cell - 6}" height="${vl.layerH - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+          for (const dz of [-1, 1]) {
+            const nz = hz + dz;
+            if (nz < 0 || nz >= vl.L) continue;
+            const ni = (nz * vl.H + hr) * vl.W + hc;
+            if (lvl.blocked && lvl.blocked.has(ni)) continue;
+            const [nx, ny] = cellTL(ni);
+            out += `<rect x="${nx + 5}" y="${ny + 5}" width="${cell - 10}" height="${cell - 10}" rx="12" fill="none" stroke="${hCol}" stroke-width="3" stroke-dasharray="8 6" opacity="0.55" pointer-events="none" />`;
+          }
+        } else {
+          const hr = Math.floor(hi / cols), hc = hi % cols;
+          out += `<rect x="${pad + 3}" y="${pad + hr * cell + 3}" width="${cols * cell - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+          out += `<rect x="${pad + hc * cell + 3}" y="${pad + 3}" width="${cell - 6}" height="${rows * cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+        }
       }
 
       if (isPeeking) {
-        // Render solution preview (including two-layer bridge crossings)
+        // Precompute prism shifted cell colors for accurate solution preview
+        const peekCellColor = new Map();
+        if (lvl.prismNodes && Object.keys(lvl.prismNodes).length) {
+          for (const cKey of Object.keys(lvl.endpoints)) {
+            const c = Number(cKey);
+            const prism = getColorPrismInfo(lvl, c);
+            if (!prism) continue;
+            const sp = reconstructSolutionPath(lvl, c);
+            if (!sp) continue;
+            const startId = sp[0] === prism.ep1 ? prism.cb : c;
+            const afterId = sp[0] === prism.ep1 ? prism.ca : prism.cb;
+            const pPos = sp.indexOf(prism.cell);
+            for (let si = 0; si < sp.length; si++) {
+              peekCellColor.set(sp[si], (pPos >= 0 && si > pPos) ? afterId : startId);
+            }
+          }
+        }
+        // Render solution preview (including two-layer bridge crossings and voxel slices)
         for (let i = 0; i < rows * cols; i++) {
-          const r = Math.floor(i / cols), c = i % cols;
           if (lvl.bridges && lvl.bridges.has(i) && lvl.bridgeColors[i]) {
             const [hc, vc] = lvl.bridgeColors[i];
             const hCol = colorHex(hc), vCol = colorHex(vc);
@@ -2647,18 +3298,43 @@
           }
           const v = lvl.sol[i];
           if (v < 0) continue;
-          const col = colorHex(v);
-          out += `<rect x="${pad + c * cell + 3}" y="${pad + r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${col}" fill-opacity="0.16" />`;
-          if (c + 1 < cols && !isWallBetween(lvl, i, i + 1)) {
-            const nr = lvl.bridges && lvl.bridges.has(i + 1) ? lvl.bridgeColors[i + 1]?.[0] : lvl.sol[i + 1];
-            if (nr === v) {
+          const col = colorHex(peekCellColor.has(i) ? peekCellColor.get(i) : v);
+          const [tx, ty] = cellTL(i);
+          out += `<rect x="${tx + 3}" y="${ty + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${col}" fill-opacity="0.16" />`;
+          if (voxel) {
+            const [z, r, c] = voxelCoords(lvl, i);
+            if (c + 1 < vl.W && !isWallBetween(lvl, i, i + 1) && lvl.sol[i + 1] === v) {
               out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
             }
-          }
-          if (r + 1 < rows && !isWallBetween(lvl, i, i + cols)) {
-            const nd = lvl.bridges && lvl.bridges.has(i + cols) ? lvl.bridgeColors[i + cols]?.[1] : lvl.sol[i + cols];
-            if (nd === v) {
-              out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + cols)}" y2="${cy(i + cols)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+            if (r + 1 < vl.H && !isWallBetween(lvl, i, i + vl.W) && lvl.sol[i + vl.W] === v) {
+              out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + vl.W)}" y2="${cy(i + vl.W)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+            }
+            if (z + 1 < vl.L) {
+              const upIdx = i + vl.H * vl.W;
+              if (!isWallBetween(lvl, i, upIdx) && lvl.sol[upIdx] === v) {
+                addElevator(i, 'up', col);
+                addElevator(upIdx, 'down', col);
+              }
+            }
+          } else {
+            const r = Math.floor(i / cols), c = i % cols;
+            if (c + 1 < cols && !isWallBetween(lvl, i, i + 1)) {
+              const nr = lvl.bridges && lvl.bridges.has(i + 1) ? lvl.bridgeColors[i + 1]?.[0] : lvl.sol[i + 1];
+              if (nr === v) {
+                const segCol = peekCellColor.has(i + 1) && peekCellColor.get(i + 1) !== peekCellColor.get(i)
+                  ? colorHex(peekCellColor.get(i + 1))
+                  : col;
+                out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${segCol}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+              }
+            }
+            if (r + 1 < rows && !isWallBetween(lvl, i, i + cols)) {
+              const nd = lvl.bridges && lvl.bridges.has(i + cols) ? lvl.bridgeColors[i + cols]?.[1] : lvl.sol[i + cols];
+              if (nd === v) {
+                const segCol = peekCellColor.has(i + cols) && peekCellColor.get(i + cols) !== peekCellColor.get(i)
+                  ? colorHex(peekCellColor.get(i + cols))
+                  : col;
+                out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + cols)}" y2="${cy(i + cols)}" stroke="${segCol}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+              }
             }
           }
         }
@@ -2666,78 +3342,197 @@
         // Cell highlight tints for user paths
         for (const cKey of Object.keys(paths)) {
           const c = Number(cKey);
-          const col = colorHex(c);
-          for (const idx of paths[c]) {
-            const r = Math.floor(idx / cols), cc = idx % cols;
-            out += `<rect x="${pad + cc * cell + 3}" y="${pad + r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${col}" fill-opacity="0.15" />`;
+          const p = paths[c];
+          if (!p || !p.length) continue;
+          const prism = getColorPrismInfo(lvl, c);
+          const startColId = (prism && p[0] === prism.ep1) ? prism.cb : c;
+          const afterColId = (prism && p[0] === prism.ep1) ? prism.ca : (prism ? prism.cb : c);
+          const prismPos = prism ? p.indexOf(prism.cell) : -1;
+          const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
+          const tintOp = stealth ? 0.02 : 0.15;
+          for (let i = 0; i < p.length; i++) {
+            const idx = p[i];
+            const [tx, ty] = cellTL(idx);
+            const col = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+            out += `<rect x="${tx + 3}" y="${ty + 3}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${col}" fill-opacity="${tintOp}" />`;
           }
         }
-        // Pipes (break path across warp edges and draw border exit stubs)
+        // Pipes (break path across warp edges & voxel inter-layer jumps; shift color across prism nodes)
         for (const cKey of Object.keys(paths)) {
           const c = Number(cKey);
           const p = paths[c];
           if (!p || p.length < 2) continue;
-          const col = colorHex(c);
-          let d = `M ${cx(p[0])} ${cy(p[0])}`;
-          for (let i = 1; i < p.length; i++) {
-            const prev = p[i - 1], cur = p[i];
-            if (isWarpBetween(lvl, prev, cur)) {
-              const r1 = Math.floor(prev / cols), c1 = prev % cols;
-              const r2 = Math.floor(cur / cols), c2 = cur % cols;
-              if ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1)) {
-                const ex1 = c1 === 0 ? 0 : cols * cell + pad * 2;
-                const ex2 = c2 === 0 ? 0 : cols * cell + pad * 2;
-                d += ` L ${ex1} ${cy(prev)} M ${ex2} ${cy(cur)} L ${cx(cur)} ${cy(cur)}`;
-              } else if ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1)) {
-                const ey1 = r1 === 0 ? 0 : rows * cell + pad * 2;
-                const ey2 = r2 === 0 ? 0 : rows * cell + pad * 2;
-                d += ` L ${cx(prev)} ${ey1} M ${cx(cur)} ${ey2} L ${cx(cur)} ${cy(cur)}`;
-              } else {
-                d += ` M ${cx(cur)} ${cy(cur)}`;
-              }
-            } else {
-              d += ` L ${cx(cur)} ${cy(cur)}`;
-            }
-          }
-          const strokeCol = blockedColor === c ? '#fda4af' : col;
+          const prism = getColorPrismInfo(lvl, c);
+          const startColId = (prism && p[0] === prism.ep1) ? prism.cb : c;
+          const afterColId = (prism && p[0] === prism.ep1) ? prism.ca : (prism ? prism.cb : c);
+          const prismPos = prism ? p.indexOf(prism.cell) : -1;
+          const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
+          const pipeOpAttr = stealth ? ' opacity="0.06"' : '';
           const isActive = draggingColor === c;
-          if (isActive) {
-            out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.54}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+
+          const buildSubPath = (fromIdx, toIdx) => {
+            let d = `M ${cx(p[fromIdx])} ${cy(p[fromIdx])}`;
+            let hasSeg = false;
+            for (let i = fromIdx + 1; i <= toIdx; i++) {
+              const prev = p[i - 1], cur = p[i];
+              if (voxel) {
+                const z1 = voxelCoords(lvl, prev)[0];
+                const z2 = voxelCoords(lvl, cur)[0];
+                if (z1 !== z2) {
+                  const segColId = (prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId;
+                  const segCol = colorHex(segColId);
+                  if (!stealth) {
+                    addElevator(prev, z2 > z1 ? 'up' : 'down', segCol);
+                    addElevator(cur, z1 > z2 ? 'up' : 'down', segCol);
+                  }
+                  d += ` M ${cx(cur)} ${cy(cur)}`;
+                  continue;
+                }
+              }
+              if (isWarpBetween(lvl, prev, cur) && !voxel) {
+                const r1 = Math.floor(prev / cols), c1 = prev % cols;
+                const r2 = Math.floor(cur / cols), c2 = cur % cols;
+                if ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1)) {
+                  const ex1 = c1 === 0 ? 0 : cols * cell + pad * 2;
+                  const ex2 = c2 === 0 ? 0 : cols * cell + pad * 2;
+                  d += ` L ${ex1} ${cy(prev)} M ${ex2} ${cy(cur)} L ${cx(cur)} ${cy(cur)}`;
+                  hasSeg = true;
+                } else if ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1)) {
+                  const ey1 = r1 === 0 ? 0 : rows * cell + pad * 2;
+                  const ey2 = r2 === 0 ? 0 : rows * cell + pad * 2;
+                  d += ` L ${cx(prev)} ${ey1} M ${cx(cur)} ${ey2} L ${cx(cur)} ${cy(cur)}`;
+                  hasSeg = true;
+                } else {
+                  d += ` M ${cx(cur)} ${cy(cur)}`;
+                }
+              } else {
+                d += ` L ${cx(cur)} ${cy(cur)}`;
+                hasSeg = true;
+              }
+            }
+            return hasSeg ? d : '';
+          };
+
+          const emitPipe = (d, colId) => {
+            if (!d) return;
+            const col = colorHex(colId);
+            const strokeCol = blockedColor === c ? '#fda4af' : col;
+            if (isActive) {
+              out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.54}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+            }
+            out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+          };
+
+          if (prism && prismPos > 0 && prismPos < p.length - 1) {
+            emitPipe(buildSubPath(0, prismPos), startColId);
+            emitPipe(buildSubPath(prismPos, p.length - 1), afterColId);
+          } else {
+            emitPipe(buildSubPath(0, p.length - 1), startColId);
           }
-          out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round" />`;
         }
       }
       if (activeStepHint && !isPeeking) {
         const hCol = colorHex(activeStepHint.color);
-        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="${hCol}" stroke-width="${cell * 0.46}" stroke-linecap="round" opacity="0.28" pointer-events="none" />`;
-        out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="#fef08a" stroke-width="${cell * 0.16}" stroke-dasharray="${cell * 0.14} ${cell * 0.14}" stroke-linecap="round" pointer-events="none" />`;
-        out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cell * 0.18}" fill="none" stroke="#fef08a" stroke-width="5" opacity="0.9" pointer-events="none" />`;
+        const crossLayerHint = voxel && voxelCoords(lvl, activeStepHint.from)[0] !== voxelCoords(lvl, activeStepHint.to)[0];
+        if (crossLayerHint) {
+          const zFrom = voxelCoords(lvl, activeStepHint.from)[0];
+          const zTo = voxelCoords(lvl, activeStepHint.to)[0];
+          const sym = zTo > zFrom ? '▲' : '▼';
+          out += `<circle cx="${cx(activeStepHint.from)}" cy="${cy(activeStepHint.from)}" r="${cell * 0.24}" fill="none" stroke="#fef08a" stroke-width="5" stroke-dasharray="10 6" pointer-events="none" />`;
+          out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cell * 0.24}" fill="none" stroke="#fef08a" stroke-width="5" pointer-events="none" />`;
+          out += `<text x="${cx(activeStepHint.to)}" y="${cy(activeStepHint.to)}" text-anchor="middle" dominant-baseline="central" font-size="28" fill="#fef08a" pointer-events="none">${sym}</text>`;
+        } else {
+          out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="${hCol}" stroke-width="${cell * 0.46}" stroke-linecap="round" opacity="0.28" pointer-events="none" />`;
+          out += `<line x1="${cx(activeStepHint.from)}" y1="${cy(activeStepHint.from)}" x2="${cx(activeStepHint.to)}" y2="${cy(activeStepHint.to)}" stroke="#fef08a" stroke-width="${cell * 0.16}" stroke-dasharray="${cell * 0.14} ${cell * 0.14}" stroke-linecap="round" pointer-events="none" />`;
+          out += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cell * 0.18}" fill="none" stroke="#fef08a" stroke-width="5" opacity="0.9" pointer-events="none" />`;
+        }
       }
       layerDyn.innerHTML = out;
 
       let epsOut = '';
+      // Split-color diamond prism crystals
+      if (lvl.prismNodes) {
+        const pr = cell * 0.34;
+        for (const [cellKey, pair] of Object.entries(lvl.prismNodes)) {
+          const idx = Number(cellKey);
+          const [ca, cb] = pair;
+          const px = cx(idx), py = cy(idx);
+          const lit = !isPeeking && paths[ca] && paths[ca].includes(idx);
+          const missed = !isPeeking && isEndpointsConnected(lvl, ca) && !lit;
+          epsOut += `<g pointer-events="none">`;
+          if (lit) {
+            epsOut += `<polygon points="${px},${py - pr * 1.24} ${px + pr * 1.24},${py} ${px},${py + pr * 1.24} ${px - pr * 1.24},${py}" fill="#ffffff" fill-opacity="0.18" />`;
+          }
+          if (missed) {
+            epsOut += `<polygon points="${px},${py - pr * 1.22} ${px + pr * 1.22},${py} ${px},${py + pr * 1.22} ${px - pr * 1.22},${py}" fill="none" stroke="#f43f5e" stroke-width="4" stroke-dasharray="8 5" />`;
+          }
+          epsOut += `<polygon points="${px},${py - pr} ${px - pr},${py} ${px},${py + pr}" fill="${colorHex(ca)}" />`;
+          epsOut += `<polygon points="${px},${py - pr} ${px + pr},${py} ${px},${py + pr}" fill="${colorHex(cb)}" />`;
+          epsOut += `<polygon points="${px},${py - pr} ${px + pr},${py} ${px},${py + pr} ${px - pr},${py}" fill="none" stroke="${lit ? '#ffffff' : '#e4e4e7'}" stroke-width="4" stroke-linejoin="round" />`;
+          epsOut += `<line x1="${px}" y1="${py - pr}" x2="${px}" y2="${py + pr}" stroke="#ffffff" stroke-width="2.5" opacity="0.85" />`;
+          epsOut += `</g>`;
+        }
+      }
+
       // Endpoints on top
       const nowMs = performance.now();
+      const mirrorPartners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
       for (const cKey of Object.keys(lvl.endpoints)) {
         const c = Number(cKey);
-        const col = colorHex(c);
+        const prism = getColorPrismInfo(lvl, c);
         const done = !isPeeking && isColorComplete(lvl, c);
+        const connected = !isPeeking && isEndpointsConnected(lvl, c);
+        const targetLen = lvl.lengthHints && lvl.lengthHints[c];
+        const curLen = paths[c] ? paths[c].length : 0;
+        const lengthMismatch = Boolean(targetLen && connected && curLen !== targetLen);
         const isPop = popColors[c] && nowMs - popColors[c] < 380;
         const isActive = draggingColor === c;
+        const twinColor = mirrorPartners && mirrorPartners[c] !== undefined ? mirrorPartners[c] : -1;
         for (const idx of lvl.endpoints[c]) {
+          const dotColorId = (prism && idx === prism.ep1) ? prism.cb : c;
+          const col = colorHex(dotColorId);
           const isLinked = Boolean(lvl.linkPartner && lvl.linkPartner[idx]);
           if (isActive) {
             epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.42}" fill="${col}" fill-opacity="0.22" />`;
           }
+          if (twinColor >= 0) {
+            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.37}" fill="none" stroke="${colorHex(twinColor)}" stroke-width="4.5" stroke-dasharray="14 7" opacity="0.92" pointer-events="none" />`;
+          }
           if (isPop) {
             epsOut += `<circle class="flow-pop-ring" cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.32}" fill="none" stroke="#ffffff" stroke-width="5" />`;
           }
-          epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.30}" fill="${col}" stroke="${isLinked ? '#fbbf24' : (done ? '#ffffff' : '#09090b')}" stroke-width="${isLinked ? 6 : (done ? 4 : 5)}" />`;
-          if (showLabels) {
-            const ch = DOT_LABELS[c % DOT_LABELS.length];
+          if (lengthMismatch) {
+            epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.38}" fill="none" stroke="#f43f5e" stroke-width="5" stroke-dasharray="10 6" pointer-events="none" />`;
+          }
+          epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.30}" fill="${col}" stroke="${lengthMismatch ? '#f43f5e' : (isLinked ? '#fbbf24' : (done ? '#ffffff' : '#09090b'))}" stroke-width="${isLinked ? 6 : (done ? 4 : 5)}" />`;
+          if (targetLen) {
+            epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="800" font-size="${targetLen >= 10 ? 30 : 34}" fill="#09090b" stroke="#ffffff" stroke-width="4.5" paint-order="stroke" pointer-events="none">${targetLen}</text>`;
+          } else if (showLabels) {
+            const ch = DOT_LABELS[dotColorId % DOT_LABELS.length];
             epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="36" fill="#09090b" stroke="#ffffff" stroke-width="4" paint-order="stroke" pointer-events="none">${ch}</text>`;
           } else {
             epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
+          }
+          if (lengthMismatch) {
+            const bx = cx(idx), by = cy(idx) - cell * 0.42;
+            epsOut += `<g pointer-events="none"><rect x="${bx - 28}" y="${by - 12}" width="56" height="24" rx="8" fill="#09090b" stroke="#f43f5e" stroke-width="2.5" /><text x="${bx}" y="${by}" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="700" font-size="16" fill="#fecdd3">${curLen}/${targetLen}</text></g>`;
+          }
+        }
+      }
+      // Multi-layer voxel elevator badges (▲ / ▼)
+      if (voxel && elevatorMarks.size) {
+        for (const [cellIdx, info] of elevatorMarks.entries()) {
+          const isEp = isEndpoint(lvl, cellIdx) >= 0;
+          const [tx, ty] = cellTL(cellIdx);
+          if (info.up) {
+            const bx = isEp ? tx + cell - 20 : cx(cellIdx) + (info.down ? -16 : 0);
+            const by = isEp ? ty + 20 : cy(cellIdx);
+            epsOut += `<g pointer-events="none"><circle cx="${bx}" cy="${by}" r="15" fill="#09090b" fill-opacity="0.88" stroke="${info.up}" stroke-width="3" /><text x="${bx}" y="${by + 1}" text-anchor="middle" dominant-baseline="central" font-size="18" font-weight="700" fill="#f4f4f5">▲</text></g>`;
+          }
+          if (info.down) {
+            const bx = isEp ? tx + cell - 20 : cx(cellIdx) + (info.up ? 16 : 0);
+            const by = isEp ? ty + cell - 20 : cy(cellIdx);
+            epsOut += `<g pointer-events="none"><circle cx="${bx}" cy="${by}" r="15" fill="#09090b" fill-opacity="0.88" stroke="${info.down}" stroke-width="3" /><text x="${bx}" y="${by + 1}" text-anchor="middle" dominant-baseline="central" font-size="18" font-weight="700" fill="#f4f4f5">▼</text></g>`;
           }
         }
       }
@@ -2745,7 +3540,12 @@
       if (!isPeeking && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length > 1) {
         const hp = paths[draggingColor];
         const hi = hp[hp.length - 1];
-        epsOut += `<circle cx="${cx(hi)}" cy="${cy(hi)}" r="${cell * 0.36}" fill="${colorHex(draggingColor)}" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.6" stroke-width="3" pointer-events="none" />`;
+        const prism = getColorPrismInfo(lvl, draggingColor);
+        const startColId = (prism && hp[0] === prism.ep1) ? prism.cb : draggingColor;
+        const afterColId = (prism && hp[0] === prism.ep1) ? prism.ca : (prism ? prism.cb : draggingColor);
+        const prismPos = prism ? hp.indexOf(prism.cell) : -1;
+        const headCol = colorHex((prism && prismPos >= 0 && hp.length - 1 > prismPos) ? afterColId : startColId);
+        epsOut += `<circle cx="${cx(hi)}" cy="${cy(hi)}" r="${cell * 0.36}" fill="${headCol}" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.6" stroke-width="3" pointer-events="none" />`;
       }
       layerEps.innerHTML = epsOut;
     }
@@ -2765,10 +3565,15 @@
       const svg = $('boardSvg');
       const lvl = currentLevel();
       const rect = svg.getBoundingClientRect();
+      const toViewBox = (vbW, vbH) => {
+        const scale = Math.min(rect.width / vbW, rect.height / vbH) || 1;
+        const offX = (rect.width - vbW * scale) * 0.5;
+        const offY = (rect.height - vbH * scale) * 0.5;
+        return [(e.clientX - rect.left - offX) / scale, (e.clientY - rect.top - offY) / scale];
+      };
       if (lvl.graph) {
         const [vbW, vbH] = lvl.graph.viewbox;
-        const x = ((e.clientX - rect.left) / rect.width) * vbW;
-        const y = ((e.clientY - rect.top) / rect.height) * vbH;
+        const [x, y] = toViewBox(vbW, vbH);
         const polys = lvl.graph.polygons;
         let hit = -1, bestDepth = -Infinity;
         for (let i = 0; i < polys.length; i++) {
@@ -2794,12 +3599,28 @@
         }
         return hit;
       }
+      if (isVoxelGrid(lvl)) {
+        const vl = getVoxelLayout(lvl);
+        const [x, y] = toViewBox(vl.vbW, vl.vbH);
+        const ly = y - vl.pad - vl.headerH;
+        if (ly < 0 || ly >= vl.layerH) return -1;
+        const r = Math.floor(ly / vl.cell);
+        for (let z = 0; z < vl.L; z++) {
+          const x0 = vl.pad + z * (vl.layerW + vl.gap);
+          if (x >= x0 && x < x0 + vl.layerW) {
+            const c = Math.floor((x - x0) / vl.cell);
+            const idx = (z * vl.H + r) * vl.W + c;
+            if (lvl.blocked && lvl.blocked.has(idx)) return -1;
+            return idx;
+          }
+        }
+        return -1;
+      }
       const pad = 8;
       const cell = 100;
       const vbW = lvl.cols * cell + pad * 2;
       const vbH = lvl.rows * cell + pad * 2;
-      const x = ((e.clientX - rect.left) / rect.width) * vbW;
-      const y = ((e.clientY - rect.top) / rect.height) * vbH;
+      const [x, y] = toViewBox(vbW, vbH);
       const c = Math.floor((x - pad) / cell);
       const r = Math.floor((y - pad) / cell);
       if (r < 0 || r >= lvl.rows || c < 0 || c >= lvl.cols) return -1;
@@ -2814,19 +3635,28 @@
 
     function trimOtherColorsAt(colorId, cellIdx, axis = null) {
       const lvl = currentLevel();
-      const isBridge = Boolean(lvl.bridges && lvl.bridges.has(cellIdx));
+      const isGridBridge = Boolean(lvl.bridges && lvl.bridges.has(cellIdx));
+      const isGraphBridge = Boolean(lvl.graphBridges && lvl.graphBridges[cellIdx]);
+      const partners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
       for (const k of Object.keys(paths)) {
         const c = Number(k);
-        if (c === colorId) continue;
+        if (c === colorId || !paths[c]) continue;
         const p = paths[c];
         const pos = p.indexOf(cellIdx);
         if (pos >= 0) {
-          if (isBridge && axis && pos > 0) {
-            const otherAxis = moveAxis(lvl.cols, p[pos - 1], p[pos]);
-            if (otherAxis !== axis) continue; // perpendicular crossing coexists on bridge
+          if ((isGridBridge || isGraphBridge) && axis) {
+            const otherTrack = cellTrackForPath(lvl, p, pos);
+            if (otherTrack && otherTrack !== axis) continue; // perpendicular crossing coexists on bridge
           }
           paths[c] = p.slice(0, pos);
           if (paths[c].length === 0) delete paths[c];
+          if (partners && partners[c] !== undefined) {
+            const tw = partners[c];
+            if (tw !== colorId && paths[tw] && paths[tw].length > pos) {
+              paths[tw] = paths[tw].slice(0, pos);
+              if (paths[tw].length === 0) delete paths[tw];
+            }
+          }
         }
       }
     }
@@ -2845,14 +3675,34 @@
       }
       if (idx < 0) return;
 
+      const oneStroke = isOneStrokeActive(lvl);
+      const partners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
       let color = isEndpoint(lvl, idx);
       let startIdx = -1;
 
+      // One-Stroke mode: starting a new stroke while partial paths exist resets the board
+      if (oneStroke && Object.keys(paths).length > 0) {
+        history.push(clonePaths(paths));
+        paths = {};
+        strokes = 0;
+        moves = 0;
+        lastColor = -1;
+        if (color < 0) {
+          draggingColor = -1;
+          playPlop('block');
+          renderBoard();
+          updateStats();
+          return;
+        }
+      }
+
       if (color >= 0) {
         const now = performance.now();
-        if (idx === lastTapCell && now - lastTapTime < 320 && paths[color] && paths[color].length > 1) {
+        const twin = partners && partners[color] !== undefined ? partners[color] : -1;
+        if (!oneStroke && idx === lastTapCell && now - lastTapTime < 320 && paths[color] && paths[color].length > 1) {
           history.push(clonePaths(paths));
           delete paths[color];
+          if (twin >= 0) delete paths[twin];
           draggingColor = -1;
           lastTapCell = -1;
           lastTapTime = 0;
@@ -2863,30 +3713,47 @@
         }
         lastTapCell = idx;
         lastTapTime = now;
-        if (lockCompleted && isColorComplete(lvl, color)) {
+        if (lockCompleted && (isColorComplete(lvl, color) || (twin >= 0 && isColorComplete(lvl, twin)))) {
           triggerBlockFeedback(color);
           return;
         }
-        history.push(clonePaths(paths));
+        if (!oneStroke) history.push(clonePaths(paths));
         paths[color] = [idx];
+        if (twin >= 0) {
+          const mIdx = mirrorCellIdx(lvl, idx);
+          if (mIdx >= 0) paths[twin] = [mIdx];
+        }
         draggingColor = color;
       } else {
+        const isGb = Boolean(lvl.graphBridges && lvl.graphBridges[idx]);
         for (const k of Object.keys(paths)) {
           const c = Number(k);
           const pos = paths[c].indexOf(idx);
           if (pos >= 0) {
-            color = c;
-            startIdx = pos;
-            break;
+            if (isGb && color >= 0) {
+              // Prefer over-track ('a') color when clicking a shared graph bridge cell
+              if (cellTrackForPath(lvl, paths[c], pos) === 'a') {
+                color = c;
+                startIdx = pos;
+              }
+            } else {
+              color = c;
+              startIdx = pos;
+              if (!isGb) break;
+            }
           }
         }
         if (color < 0) return;
-        if (lockCompleted && isColorComplete(lvl, color)) {
+        const twin = partners && partners[color] !== undefined ? partners[color] : -1;
+        if (lockCompleted && (isColorComplete(lvl, color) || (twin >= 0 && isColorComplete(lvl, twin)))) {
           triggerBlockFeedback(color);
           return;
         }
         history.push(clonePaths(paths));
         paths[color] = paths[color].slice(0, startIdx + 1);
+        if (twin >= 0) {
+          paths[twin] = paths[color].map((u) => mirrorCellIdx(lvl, u));
+        }
         draggingColor = color;
       }
 
@@ -2897,22 +3764,24 @@
       }
 
       playPlop('start');
-      $('boardSvg').setPointerCapture(e.pointerId);
+      try { $('boardSvg').setPointerCapture(e.pointerId); } catch {}
       renderBoard();
       updateStats();
     }
 
     function findCutBlockerColor(lvl, colorId, cellIdx, axis) {
       if (flowCutMode === 'on') return -1;
-      const isBridge = Boolean(lvl.bridges && lvl.bridges.has(cellIdx));
+      const isGridBridge = Boolean(lvl.bridges && lvl.bridges.has(cellIdx));
+      const isGraphBridge = Boolean(lvl.graphBridges && lvl.graphBridges[cellIdx]);
       for (const k of Object.keys(paths)) {
         const c = Number(k);
         if (c === colorId) continue;
         const p = paths[c];
         const pos = p.indexOf(cellIdx);
         if (pos < 0) continue;
-        if (isBridge && axis && pos > 0 && moveAxis(lvl.cols, p[pos - 1], p[pos]) !== axis) {
-          continue; // perpendicular crossing on bridge never cuts
+        if ((isGridBridge || isGraphBridge) && axis) {
+          const otherTrack = cellTrackForPath(lvl, p, pos);
+          if (otherTrack && otherTrack !== axis) continue; // perpendicular crossing on bridge never cuts
         }
         if (flowCutMode === 'off') return c;
         if (flowCutMode === 'auto' && isColorComplete(lvl, c)) return c;
@@ -2926,15 +3795,23 @@
       const head = p[p.length - 1];
       if (idx === head) return false;
 
+      const partners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
+      const twin = partners && partners[draggingColor] !== undefined ? partners[draggingColor] : -1;
+      const isMirror = twin >= 0;
+      const linkingActive = flowLinking || isOneStrokeActive(lvl);
+
       // Backtrack on own path
       const existingPos = p.indexOf(idx);
       if (existingPos >= 0) {
         paths[draggingColor] = p.slice(0, existingPos + 1);
+        if (isMirror) {
+          paths[twin] = paths[draggingColor].map((u) => mirrorCellIdx(lvl, u));
+        }
         return true;
       }
 
       // Cross-junction backtrack: dragging back onto the previous linked color's handoff cell.
-      const prevLink = flowLinking && lvl.linkPartner && lvl.linkPartner[p[0]];
+      const prevLink = linkingActive && lvl.linkPartner && lvl.linkPartner[p[0]];
       if (prevLink && idx === prevLink.cell && paths[prevLink.color] && performance.now() - lastHandoffAt > 200) {
         const pp = paths[prevLink.color];
         if (pp.length >= 2 && pp[pp.length - 1] === prevLink.cell) {
@@ -2950,30 +3827,94 @@
       const stepOk = (isAdjacent(lvl, head, idx) && !isWallBetween(lvl, head, idx)) || isWarpBetween(lvl, head, idx);
       if (!stepOk) return false;
 
+      // Directed one-way edge rule: block reverse v -> u steps
+      if (lvl.directedSet && lvl.directedSet.has(`${idx}->${head}`)) {
+        triggerBlockFeedback(draggingColor);
+        return false;
+      }
+
       // Don't enter a foreign endpoint
       const epColor = isEndpoint(lvl, idx);
       if (epColor >= 0 && epColor !== draggingColor) return false;
 
-      // Stop if already completed and trying to leave goal endpoint
-      if (isColorComplete(lvl, draggingColor)) return false;
+      // Stop if endpoints are already connected and trying to leave goal endpoint
+      if (isEndpointsConnected(lvl, draggingColor)) return false;
 
-      const axis = moveAxis(lvl.cols, head, idx);
-      // Bridge rule: leaving a bridge cell must continue straight along the same axis.
+      // Graph bridge rule: leaving a graph bridge cell must stay on track 'a' or 'b'
+      if (lvl.graphBridges && lvl.graphBridges[head] && p.length >= 2) {
+        const entryTrack = graphBridgeTrack(lvl, head, p[p.length - 2]);
+        const exitTrack = graphBridgeTrack(lvl, head, idx);
+        if (!entryTrack || entryTrack !== exitTrack) return false;
+      }
+
+      const track = (lvl.graphBridges && lvl.graphBridges[idx])
+        ? graphBridgeTrack(lvl, idx, head)
+        : (lvl.graph ? null : moveAxis(lvl.cols, head, idx));
+
+      // Grid bridge rule: leaving a bridge cell must continue straight along the same axis.
       if (lvl.bridges && lvl.bridges.has(head) && p.length >= 2) {
         const entryAxis = moveAxis(lvl.cols, p[p.length - 2], head);
-        if (entryAxis !== axis) return false;
+        if (entryAxis !== track) return false;
+      }
+
+      // Mirror-coupled step validation
+      let mIdx = -1;
+      let mAxis = null;
+      let tp = null;
+      if (isMirror) {
+        mIdx = mirrorCellIdx(lvl, idx);
+        if (mIdx < 0 || mIdx === idx) {
+          triggerBlockFeedback(draggingColor);
+          return false;
+        }
+        if (lvl.blocked && lvl.blocked.has(mIdx)) return false;
+        tp = paths[twin];
+        if (!tp || tp.length !== p.length) {
+          tp = p.map((u) => mirrorCellIdx(lvl, u));
+          paths[twin] = tp;
+        }
+        // Prevent self-twin collision (entering twin's existing cells or mirror entering our cells)
+        if (p.includes(mIdx) || tp.includes(idx)) {
+          triggerBlockFeedback(draggingColor);
+          return false;
+        }
+        const mHead = tp[tp.length - 1];
+        const mStepOk = (isAdjacent(lvl, mHead, mIdx) && !isWallBetween(lvl, mHead, mIdx)) || isWarpBetween(lvl, mHead, mIdx);
+        if (!mStepOk) return false;
+        if (lvl.directedSet && lvl.directedSet.has(`${mIdx}->${mHead}`)) {
+          triggerBlockFeedback(twin);
+          return false;
+        }
+        const mEpColor = isEndpoint(lvl, mIdx);
+        if (mEpColor >= 0 && mEpColor !== twin) return false;
+        if (isEndpointsConnected(lvl, twin)) return false;
+        mAxis = moveAxis(lvl.cols, mHead, mIdx);
+        if (lvl.bridges && lvl.bridges.has(mHead) && tp.length >= 2) {
+          const mEntryAxis = moveAxis(lvl.cols, tp[tp.length - 2], mHead);
+          if (mEntryAxis !== mAxis) return false;
+        }
+        const mBlocker = findCutBlockerColor(lvl, twin, mIdx, mAxis);
+        if (mBlocker >= 0) {
+          triggerBlockFeedback(mBlocker);
+          return false;
+        }
       }
 
       // Flow Cutting rule (On / Off / Auto)
-      const blocker = findCutBlockerColor(lvl, draggingColor, idx, axis);
+      const blocker = findCutBlockerColor(lvl, draggingColor, idx, track);
       if (blocker >= 0) {
         triggerBlockFeedback(blocker);
         return false;
       }
 
+      const wasConnected = isEndpointsConnected(lvl, draggingColor);
       const wasComplete = isColorComplete(lvl, draggingColor);
-      trimOtherColorsAt(draggingColor, idx, axis);
+      trimOtherColorsAt(draggingColor, idx, track);
+      if (isMirror) trimOtherColorsAt(twin, mIdx, mAxis);
       p.push(idx);
+      if (isMirror) tp.push(mIdx);
+
+      const justConnected = !wasConnected && isEndpointsConnected(lvl, draggingColor);
       const justCompleted = !wasComplete && isColorComplete(lvl, draggingColor);
       const completedColor = draggingColor;
       const doneNow = justCompleted
@@ -2981,7 +3922,7 @@
         : 0;
 
       // Seamless Links handoff: reaching a linked endpoint chains directly into the next color.
-      const linkInfo = flowLinking && lvl.linkPartner && lvl.linkPartner[idx];
+      const linkInfo = linkingActive && lvl.linkPartner && lvl.linkPartner[idx];
       let handedOff = false;
       if (linkInfo && isColorComplete(lvl, draggingColor) && linkInfo.color >= 0) {
         const nextC = linkInfo.color;
@@ -2995,9 +3936,13 @@
         }
       }
 
-      if (justCompleted) triggerPop(completedColor);
+      if (justCompleted) {
+        triggerPop(completedColor);
+        if (isMirror) triggerPop(twin);
+      }
       if (handedOff) playPlop('link', doneNow);
       else if (justCompleted) playPlop('connect', doneNow);
+      else if (justConnected && !isColorComplete(lvl, completedColor)) playPlop('block');
       return true;
     }
 
@@ -3027,7 +3972,7 @@
       if (isWarpBetween(lvl, startHead, target) || isAdjacent(lvl, startHead, target)) {
         changed = trySingleStep(lvl, target);
       } else if (lvl.graph) {
-        // Bounded BFS interpolation over graph adjacency for smooth fast drags on hex/ring/oval/cube boards.
+        // Bounded BFS interpolation over graph adjacency for smooth fast drags on hex/ring/oval/cube/knot boards.
         const adj = lvl.graph.adj;
         const visited = new Set([startHead]);
         const queue = [[startHead]];
@@ -3036,9 +3981,15 @@
           const curPath = queue.shift();
           const last = curPath[curPath.length - 1];
           if (curPath.length > 7) continue;
+          const prevNode = curPath.length >= 2 ? curPath[curPath.length - 2] : (p0.length >= 2 ? p0[p0.length - 2] : -1);
           const nbrs = adj[last] || [];
           for (const nb of nbrs) {
             if (visited.has(nb)) continue;
+            if (lvl.directedSet && lvl.directedSet.has(`${nb}->${last}`)) continue;
+            if (lvl.graphBridges && lvl.graphBridges[last] && prevNode >= 0) {
+              const tr = graphBridgeTrack(lvl, last, prevNode);
+              if (!tr || graphBridgeTrack(lvl, last, nb) !== tr) continue;
+            }
             if (nb !== target) {
               const epC = isEndpoint(lvl, nb);
               if (epC >= 0 && epC !== draggingColor) continue;
@@ -3055,6 +4006,32 @@
             if (trySingleStep(lvl, pathToTarget[si])) changed = true;
             else break;
           }
+        }
+      } else if (isVoxelGrid(lvl)) {
+        const H = lvl.rows / lvl.layerCount, W = lvl.cols;
+        const maxSteps = (lvl.layerCount + H + W) * 2;
+        for (let step = 0; step < maxSteps; step++) {
+          const p = paths[draggingColor];
+          if (!p || !p.length) break;
+          const head = p[p.length - 1];
+          if (head === target) break;
+          const [hz, hr, hc] = voxelCoords(lvl, head);
+          const [tz, tr, tc] = voxelCoords(lvl, target);
+          const dz = tz - hz, dr = tr - hr, dc = tc - hc;
+          const dims = [
+            [Math.abs(dc), dc !== 0 ? (hz * H + hr) * W + (hc + Math.sign(dc)) : -1],
+            [Math.abs(dr), dr !== 0 ? (hz * H + (hr + Math.sign(dr))) * W + hc : -1],
+            [Math.abs(dz), dz !== 0 ? ((hz + Math.sign(dz)) * H + hr) * W + hc : -1],
+          ].filter(([d, ni]) => d > 0 && ni >= 0).sort((a, b) => b[0] - a[0]);
+          let moved = false;
+          for (const [, nxt] of dims) {
+            if (trySingleStep(lvl, nxt)) {
+              changed = true;
+              moved = true;
+              break;
+            }
+          }
+          if (!moved) break;
         }
       } else {
         // Fast/diagonal drag: greedily interpolate orthogonally toward target
@@ -3095,6 +4072,7 @@
 
     function handleLevelSolved() {
       solved = true;
+      renderBoard(); // Reveal blind-mode pipes on solve
       const lvl = currentLevel();
       const prev = progress[levelIdx];
       const bestMoves = Math.min(moves, prev?.moves ?? moves);
@@ -3116,12 +4094,16 @@
       const minLineNow = hasLinks && strokes <= minLines;
       playPlop('solve', perfectNow || minLineNow ? 1 : 0);
       const isNewBest = !prev || moves < prev.moves || (hasLinks && prev.strokes != null && strokes < prev.strokes);
-      const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
-      if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
-      if (prev?.solved) {
-        detailParts.push(isNewBest ? 'New Best!' : `Best: ${prev.moves}`);
+      if (isZenActive(lvl)) {
+        $('solvedDetail').textContent = 'Flow complete';
+      } else {
+        const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
+        if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
+        if (prev?.solved) {
+          detailParts.push(isNewBest ? 'New Best!' : `Best: ${prev.moves}`);
+        }
+        $('solvedDetail').textContent = detailParts.join(' · ');
       }
-      $('solvedDetail').textContent = detailParts.join(' · ');
       recordDailySolveIfMatch();
       if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, moves, hasLinks ? strokes : null, perfectNow);
       if (timeTrialActive) {
@@ -3140,10 +4122,10 @@
 
       const badgesEl = $('solvedBadges');
       const badges = [];
-      if (perfectNow) {
+      if (!isZenActive(lvl) && perfectNow) {
         badges.push('<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-400/40 text-amber-300">★ Perfect</span>');
       }
-      if (minLineNow) {
+      if (!isZenActive(lvl) && minLineNow) {
         const label = minLines === 1 ? 'Single Line' : `${minLines} Lines Min`;
         badges.push(`<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/15 border border-cyan-400/40 text-cyan-300">${linkIcon('w-3 h-3', 2.5)}${label}</span>`);
       }
@@ -3168,27 +4150,68 @@
       if (checkSolved()) handleLevelSolved();
     }
 
+    function orientPathForDirected(lvl, path) {
+      if (!path || path.length < 2 || !lvl.directedSet || lvl.directedSet.size === 0) return path;
+      for (let i = 0; i < path.length - 1; i++) {
+        if (lvl.directedSet.has(`${path[i + 1]}->${path[i]}`)) {
+          return path.slice().reverse();
+        }
+      }
+      return path;
+    }
+
     function reconstructSolutionPath(lvl, colorId) {
       const pair = lvl.endpoints[colorId];
       if (!pair) return null;
       const start = pair[0], goal = pair[1];
       const { rows, cols, sol } = lvl;
+      const voxel = isVoxelGrid(lvl);
+      const L = voxel ? lvl.layerCount : 1;
+      const H = voxel ? (rows / L) : rows;
       const path = [start];
       let prev = -1, cur = start;
-      for (let guard = 0; guard < rows * cols; guard++) {
-        if (cur === goal) return path;
+      const maxSteps = rows * cols + (lvl.graphBridges ? Object.keys(lvl.graphBridges).length : 0);
+      for (let guard = 0; guard < maxSteps; guard++) {
+        if (cur === goal) return orientPathForDirected(lvl, path);
         if (lvl.graph) {
           let next = -1;
-          const adj = lvl.graph.adj[cur] || [];
+          const curGb = lvl.graphBridges && lvl.graphBridges[cur];
+          const curTrack = (curGb && prev >= 0) ? graphBridgeTrack(lvl, cur, prev) : null;
+          const adj = curTrack ? curGb[curTrack] : (lvl.graph.adj[cur] || []);
           for (const ni of adj) {
             if (ni === prev || isWallBetween(lvl, cur, ni)) continue;
-            if (sol[ni] === colorId) { next = ni; break; }
+            const niGb = lvl.graphBridges && lvl.graphBridges[ni];
+            if (niGb) {
+              const niTr = graphBridgeTrack(lvl, ni, cur);
+              const niColor = niTr === 'a' ? niGb.colors[0] : (niTr === 'b' ? niGb.colors[1] : -1);
+              if (niColor === colorId) { next = ni; break; }
+            } else if (sol[ni] === colorId) {
+              next = ni;
+              break;
+            }
           }
           if (next < 0 && lvl.warpPairs) {
             for (const [u, v] of lvl.warpPairs) {
               const ni = u === cur ? v : (v === cur ? u : -1);
               if (ni >= 0 && ni !== prev && sol[ni] === colorId) { next = ni; break; }
             }
+          }
+          if (next < 0) break;
+          prev = cur;
+          cur = next;
+          path.push(cur);
+          continue;
+        }
+        if (voxel) {
+          const [z, r, c] = voxelCoords(lvl, cur);
+          const dirs3 = [[-1,0,0],[1,0,0],[0,-1,0],[0,1,0],[0,0,-1],[0,0,1]];
+          let next = -1;
+          for (const [dz, dr, dc] of dirs3) {
+            const nz = z + dz, nr = r + dr, nc = c + dc;
+            if (nz < 0 || nz >= L || nr < 0 || nr >= H || nc < 0 || nc >= cols) continue;
+            const ni = (nz * H + nr) * cols + nc;
+            if (ni === prev || isWallBetween(lvl, cur, ni)) continue;
+            if (sol[ni] === colorId) { next = ni; break; }
           }
           if (next < 0) break;
           prev = cur;
@@ -3246,10 +4269,16 @@
         }
         if (cur.length && cur[0] === solPath[solPath.length - 1]) {
           const rev = solPath.slice().reverse();
-          while (matchLen < cur.length && matchLen < rev.length && cur[matchLen] === rev[matchLen]) matchLen++;
-          if (matchLen === cur.length && matchLen < rev.length) {
-            cands.push({ color: c, from: rev[matchLen - 1], to: rev[matchLen], len: solPath.length, started: true });
-            continue;
+          const revOpposesDir = Boolean(
+            lvl.directedSet && lvl.directedSet.size > 0 &&
+            rev.some((u, idx) => idx + 1 < rev.length && lvl.directedSet.has(`${rev[idx + 1]}->${u}`))
+          );
+          if (!revOpposesDir) {
+            while (matchLen < cur.length && matchLen < rev.length && cur[matchLen] === rev[matchLen]) matchLen++;
+            if (matchLen === cur.length && matchLen < rev.length) {
+              cands.push({ color: c, from: rev[matchLen - 1], to: rev[matchLen], len: solPath.length, started: true });
+              continue;
+            }
           }
         }
         cands.push({ color: c, from: solPath[0], to: solPath[1], len: solPath.length, started: false });
@@ -3278,11 +4307,28 @@
       if (!solPath) return;
       activeStepHint = null;
       history.push(clonePaths(paths));
-      for (let si = 0; si < solPath.length; si++) {
-        const ax = si > 0 ? moveAxis(lvl.cols, solPath[si - 1], solPath[si]) : null;
-        trimOtherColorsAt(pick, solPath[si], ax);
-      }
+      const trimAlong = (cid, seq) => {
+        for (let si = 0; si < seq.length; si++) {
+          let tr = null;
+          if (si > 0) {
+            tr = (lvl.graphBridges && lvl.graphBridges[seq[si]])
+              ? graphBridgeTrack(lvl, seq[si], seq[si - 1])
+              : (lvl.graph ? null : moveAxis(lvl.cols, seq[si - 1], seq[si]));
+          }
+          trimOtherColorsAt(cid, seq[si], tr);
+        }
+      };
+      trimAlong(pick, solPath);
       paths[pick] = solPath;
+      if (lvl.mirrorAxis) {
+        const partners = getMirrorPartners(lvl);
+        const twin = partners && partners[pick] !== undefined ? partners[pick] : -1;
+        if (twin >= 0) {
+          const twinPath = solPath.map((u) => mirrorCellIdx(lvl, u));
+          trimAlong(twin, twinPath);
+          paths[twin] = twinPath;
+        }
+      }
       strokes++;
       moves++;
       lastColor = pick;
@@ -3759,6 +4805,7 @@
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       if (e.key === 'Escape') {
         hideOverlay($('settingsModal'));
+        hideOverlay($('editorModal'));
         if (!isDesktopLayout()) {
           hideOverlay($('levelsModal'));
           hideOverlay($('packsModal'));
@@ -3828,6 +4875,10 @@
       }
       const savedLock = storeGet(LOCK_DONE_KEY);
       if (savedLock !== null) lockCompleted = savedLock === '1';
+      const savedBlind = storeGet(BLIND_MODE_KEY);
+      if (savedBlind !== null) blindModeSetting = savedBlind === '1';
+      const savedZen = storeGet(ZEN_MODE_KEY);
+      if (savedZen !== null) zenModeSetting = savedZen === '1';
       const savedLabels = storeGet(LABELS_KEY);
       if (savedLabels !== null) showLabels = savedLabels === '1';
       const savedCut = storeGet(CUT_KEY);
@@ -3943,6 +4994,27 @@
           ? 'bg-indigo-600/25 border-indigo-400 text-indigo-200'
           : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:bg-zinc-800'
       }`;
+      const curLvl = pack ? currentLevel() : null;
+      const blindBtn = $('btnBlindMode');
+      if (blindBtn) {
+        const blindLevelForced = Boolean(!blindModeSetting && curLvl && curLvl.mode === 'blind');
+        blindBtn.textContent = blindModeSetting ? 'On' : (blindLevelForced ? 'Level' : 'Off');
+        blindBtn.className = `px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0 ${
+          blindModeSetting || blindLevelForced
+            ? 'bg-indigo-600/25 border-indigo-400 text-indigo-200'
+            : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:bg-zinc-800'
+        }`;
+      }
+      const zenBtn = $('btnZenMode');
+      if (zenBtn) {
+        const zenLevelForced = Boolean(!zenModeSetting && curLvl && curLvl.mode === 'zen');
+        zenBtn.textContent = zenModeSetting ? 'On' : (zenLevelForced ? 'Level' : 'Off');
+        zenBtn.className = `px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0 ${
+          zenModeSetting || zenLevelForced
+            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+            : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:bg-zinc-800'
+        }`;
+      }
       const vBtn = $('btnViewerMode');
       if (vBtn) {
         vBtn.textContent = viewerMode ? 'On' : 'Off';
@@ -3955,22 +5027,28 @@
       const pre = $('inspectSummary');
       if (pre && pack) {
         const lvl = currentLevel();
-        pre.textContent = JSON.stringify(
-          {
-            pack: pack.title,
-            level: levelIdx + 1,
-            size: `${lvl.rows}x${lvl.cols}`,
-            colors: lvl.numColors,
-            fill_all: pack.fillAll,
-            forbid_self_touch: pack.forbidSelfTouch,
-            walls: lvl.wallPairs?.length || 0,
-            warps: lvl.warpPairs?.length || 0,
-            links: lvl.linkPairs?.length || 0,
-            bridges: lvl.bridges?.size || 0,
-          },
-          null,
-          2
-        );
+        const fillAll = levelFillAll(lvl);
+        const forbidSelfTouch = levelForbidSelfTouch(lvl);
+        const info = {
+          pack: pack.title,
+          level: levelIdx + 1,
+          size: isVoxelGrid(lvl) ? `${lvl.layerCount}x${lvl.rows / lvl.layerCount}x${lvl.cols}` : `${lvl.rows}x${lvl.cols}`,
+          colors: lvl.numColors,
+          fill_all: fillAll,
+          fill_rule: fillAll ? 'fill_all' : 'partial',
+          forbid_self_touch: forbidSelfTouch,
+          walls: lvl.wallPairs?.length || 0,
+          warps: lvl.warpPairs?.length || 0,
+          links: lvl.linkPairs?.length || 0,
+          bridges: (lvl.bridges?.size || 0) + (lvl.graphBridges ? Object.keys(lvl.graphBridges).length : 0),
+        };
+        if (lvl.mode && lvl.mode !== 'standard') info.mode = lvl.mode;
+        if (lvl.directedPairs?.length) info.directed_edges = lvl.directedPairs.length;
+        if (lvl.lengthHints && Object.keys(lvl.lengthHints).length) info.length_hints = lvl.lengthHints;
+        if (lvl.prismNodes && Object.keys(lvl.prismNodes).length) info.prism_nodes = Object.keys(lvl.prismNodes).length;
+        if (lvl.mirrorAxis) info.mirror_axis = lvl.mirrorAxis;
+        if (lvl.layerCount > 1) info.layer_count = lvl.layerCount;
+        pre.textContent = JSON.stringify(info, null, 2);
       }
     }
 
@@ -3988,8 +5066,8 @@
         rows: lvl.rows,
         cols: lvl.cols,
         num_colors: lvl.numColors,
-        fill_all: pack.fillAll,
-        forbid_self_touch: pack.forbidSelfTouch,
+        fill_all: levelFillAll(lvl),
+        forbid_self_touch: levelForbidSelfTouch(lvl),
         puzzle,
         solutions: [sol],
       };
@@ -4020,6 +5098,19 @@
       lockCompleted = !lockCompleted;
       storeSet(LOCK_DONE_KEY, lockCompleted ? '1' : '0');
       renderSettingsModal();
+    });
+    $('btnBlindMode')?.addEventListener('click', () => {
+      blindModeSetting = !blindModeSetting;
+      storeSet(BLIND_MODE_KEY, blindModeSetting ? '1' : '0');
+      renderSettingsModal();
+      renderBoard();
+    });
+    $('btnZenMode')?.addEventListener('click', () => {
+      zenModeSetting = !zenModeSetting;
+      storeSet(ZEN_MODE_KEY, zenModeSetting ? '1' : '0');
+      if (zenModeSetting && timeTrialActive) stopTimeTrial(false);
+      renderSettingsModal();
+      updateStats();
     });
     $('btnViewerMode').addEventListener('click', () => {
       viewerMode = !viewerMode;
@@ -4327,6 +5418,181 @@
     let editorCells = new Array(25).fill(-1); // -1 empty, -2 void, >=0 color endpoint
     let editorBrush = 0; // 0..7 color, -1 erase, -2 void
 
+    const EDITOR_PRESET_SVGS = {
+      heart: '<svg viewBox="0 0 8 8"><path d="M1 0 H3 V1 H4 V2 H4 V1 H5 V0 H7 V1 H8 V5 H7 V6 H6 V7 H5 V8 H3 V7 H2 V6 H1 V5 H0 V1 H1 Z"/></svg>',
+      crown: '<svg viewBox="0 0 8 8"><path d="M3 0 H5 V3 H6 V1 H8 V6 H7 V8 H1 V6 H0 V1 H2 V3 H3 Z"/></svg>',
+      star: '<svg viewBox="0 0 8 8"><path d="M3 0 H5 V1 H6 V2 H8 V4 H7 V6 H8 V8 H5 V6 H3 V8 H0 V6 H1 V4 H0 V2 H2 V1 H3 Z"/></svg>',
+      cat: '<svg viewBox="0 0 8 8"><path d="M0 0 H2 V1 H3 V2 H5 V1 H6 V0 H8 V5 H7 V6 H6 V8 H2 V6 H1 V5 H0 Z"/></svg>',
+    };
+    const EDITOR_PRESET_ASCII = {
+      heart: '.##..##.\n########\n########\n########\n########\n.######.\n..####..\n...##...',
+      crown: '...##...\n##.##.##\n##.##.##\n########\n########\n########\n.######.\n.######.',
+      star: '...##...\n..####..\n########\n########\n.######.\n.######.\n###..###\n###..###',
+      cat: '##....##\n###..###\n########\n########\n########\n.######.\n..####..\n..####..',
+    };
+
+    function parseAsciiMaskGrid(rawText, targetSize) {
+      const lines = String(rawText || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      if (!lines.length) return null;
+      const srcRows = lines.length;
+      const srcCols = Math.max(...lines.map((l) => l.length));
+      if (!srcCols) return null;
+      const outSize = (srcRows === srcCols && srcRows >= 4 && srcRows <= 10) ? srcRows : targetSize;
+      const cells = new Array(outSize * outSize).fill(-2);
+      const activeChars = '#Xx1*@Oo';
+      for (let r = 0; r < outSize; r++) {
+        const sr = Math.min(srcRows - 1, Math.floor(((r + 0.5) * srcRows) / outSize));
+        const rowStr = lines[sr] || '';
+        for (let c = 0; c < outSize; c++) {
+          const sc = Math.min(srcCols - 1, Math.floor(((c + 0.5) * srcCols) / outSize));
+          const ch = rowStr[sc] || '.';
+          cells[r * outSize + c] = activeChars.includes(ch) ? -1 : -2;
+        }
+      }
+      return { size: outSize, cells };
+    }
+
+    function rasterizeSvgMaskGrid(svgText, targetSize) {
+      const trimmed = String(svgText || '').trim();
+      if (!trimmed) return null;
+      if (typeof DOMParser === 'undefined' || typeof Path2D === 'undefined') return null;
+      const wrapped = /<svg[\s>]/i.test(trimmed) ? trimmed : `<svg viewBox="0 0 100 100">${trimmed}</svg>`;
+      const doc = new DOMParser().parseFromString(wrapped, 'image/svg+xml');
+      if (doc.querySelector('parsererror')) return null;
+      const svgNode = doc.querySelector('svg');
+      if (!svgNode) return null;
+      let vbX = 0, vbY = 0, vbW = 100, vbH = 100;
+      const vbAttr = svgNode.getAttribute('viewBox');
+      if (vbAttr) {
+        const nums = vbAttr.trim().split(/[\s,]+/).map(Number);
+        if (nums.length === 4 && nums.every(Number.isFinite) && nums[2] > 0 && nums[3] > 0) {
+          [vbX, vbY, vbW, vbH] = nums;
+        }
+      } else {
+        const wAttr = parseFloat(svgNode.getAttribute('width'));
+        const hAttr = parseFloat(svgNode.getAttribute('height'));
+        if (Number.isFinite(wAttr) && wAttr > 0 && Number.isFinite(hAttr) && hAttr > 0) {
+          vbW = wAttr;
+          vbH = hAttr;
+        }
+      }
+      const shapePaths = [];
+      for (const el of svgNode.querySelectorAll('path, polygon, circle, rect')) {
+        const tag = el.tagName.toLowerCase();
+        try {
+          if (tag === 'path') {
+            const d = el.getAttribute('d');
+            if (d) shapePaths.push(new Path2D(d));
+          } else if (tag === 'polygon') {
+            const ptsRaw = el.getAttribute('points') || '';
+            const nums = (ptsRaw.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g) || []).map(Number);
+            if (nums.length >= 6) {
+              const p2 = new Path2D();
+              p2.moveTo(nums[0], nums[1]);
+              for (let i = 2; i + 1 < nums.length; i += 2) p2.lineTo(nums[i], nums[i + 1]);
+              p2.closePath();
+              shapePaths.push(p2);
+            }
+          } else if (tag === 'circle') {
+            const cxv = parseFloat(el.getAttribute('cx')) || 0;
+            const cyv = parseFloat(el.getAttribute('cy')) || 0;
+            const rv = parseFloat(el.getAttribute('r')) || 0;
+            if (rv > 0) {
+              const p2 = new Path2D();
+              p2.arc(cxv, cyv, rv, 0, Math.PI * 2);
+              shapePaths.push(p2);
+            }
+          } else if (tag === 'rect') {
+            const xv = parseFloat(el.getAttribute('x')) || 0;
+            const yv = parseFloat(el.getAttribute('y')) || 0;
+            const wv = parseFloat(el.getAttribute('width')) || 0;
+            const hv = parseFloat(el.getAttribute('height')) || 0;
+            if (wv > 0 && hv > 0) {
+              const p2 = new Path2D();
+              p2.rect(xv, yv, wv, hv);
+              shapePaths.push(p2);
+            }
+          }
+        } catch {}
+      }
+      if (!shapePaths.length) return null;
+      const cvs = document.createElement('canvas');
+      cvs.width = 1;
+      cvs.height = 1;
+      const ctx = cvs.getContext && cvs.getContext('2d');
+      if (!ctx || typeof ctx.isPointInPath !== 'function') return null;
+      const cells = new Array(targetSize * targetSize).fill(-2);
+      for (let r = 0; r < targetSize; r++) {
+        const py = vbY + ((r + 0.5) / targetSize) * vbH;
+        for (let c = 0; c < targetSize; c++) {
+          const px = vbX + ((c + 0.5) / targetSize) * vbW;
+          let inside = false;
+          for (const sp of shapePaths) {
+            if (ctx.isPointInPath(sp, px, py)) { inside = true; break; }
+          }
+          cells[r * targetSize + c] = inside ? -1 : -2;
+        }
+      }
+      return { size: targetSize, cells };
+    }
+
+    function applyEditorPreset(presetName) {
+      if (!presetName) {
+        editorCells = new Array(editorSize * editorSize).fill(-1);
+        renderEditor();
+        return;
+      }
+      const svg = EDITOR_PRESET_SVGS[presetName];
+      let res = svg ? rasterizeSvgMaskGrid(svg, editorSize) : null;
+      if (!res && EDITOR_PRESET_ASCII[presetName]) {
+        const asc = parseAsciiMaskGrid(EDITOR_PRESET_ASCII[presetName], editorSize);
+        if (asc && asc.size !== editorSize) {
+          // Resample 8x8 ASCII fallback to requested editorSize
+          const lines = EDITOR_PRESET_ASCII[presetName].split('\n');
+          const cells = new Array(editorSize * editorSize).fill(-2);
+          for (let r = 0; r < editorSize; r++) {
+            const sr = Math.min(7, Math.floor(((r + 0.5) * 8) / editorSize));
+            for (let c = 0; c < editorSize; c++) {
+              const sc = Math.min(7, Math.floor(((c + 0.5) * 8) / editorSize));
+              cells[r * editorSize + c] = lines[sr][sc] === '#' ? -1 : -2;
+            }
+          }
+          res = { size: editorSize, cells };
+        } else {
+          res = asc;
+        }
+      }
+      if (res) {
+        editorCells = res.cells;
+        renderEditor();
+      }
+    }
+
+    function applyEditorMaskInput(rawText) {
+      const trimmed = String(rawText || '').trim();
+      if (!trimmed) { showToast('Paste an SVG or #/. ASCII mask first', true); return false; }
+      const isSvg = trimmed.includes('<');
+      const res = isSvg ? rasterizeSvgMaskGrid(trimmed, editorSize) : parseAsciiMaskGrid(trimmed, editorSize);
+      if (!res || !res.cells.some((v) => v === -1)) {
+        showToast('Could not parse mask (no active cells found)', true);
+        return false;
+      }
+      editorSize = res.size;
+      editorCells = res.cells;
+      const sizeSel = $('editorSize');
+      if (sizeSel) sizeSel.value = String(editorSize);
+      const presetSel = $('editorPreset');
+      if (presetSel) presetSel.value = '';
+      renderEditor();
+      const activeCnt = editorCells.filter((v) => v === -1).length;
+      const voidCnt = editorCells.length - activeCnt;
+      showToast(`Applied ${editorSize}×${editorSize} mask (${activeCnt} active, ${voidCnt} void)`);
+      return true;
+    }
+
     function loadCustomLevelObj(obj) {
       if (!obj || !obj.r || !obj.c || !Array.isArray(obj.p)) return false;
       const rows = Number(obj.r), cols = Number(obj.c), n = rows * cols;
@@ -4349,7 +5615,6 @@
       currentPackId = 'custom';
       progress = {};
       $('packTitle').textContent = 'Custom Level';
-      $('packMeta').textContent = `${rows}×${cols} · ${numColors} colors`;
       loadLevel(0);
       return true;
     }
@@ -4401,12 +5666,27 @@
       renderEditor();
     });
     $('btnCloseEditor').addEventListener('click', () => hideOverlay($('editorModal')));
+    $('editorModal').addEventListener('click', (e) => {
+      if (e.target === $('editorModal')) hideOverlay($('editorModal'));
+    });
     $('editorSize').addEventListener('change', (e) => {
       editorSize = Number(e.target.value);
-      editorCells = new Array(editorSize * editorSize).fill(-1);
-      renderEditor();
+      const preset = $('editorPreset')?.value || '';
+      if (preset) applyEditorPreset(preset);
+      else {
+        editorCells = new Array(editorSize * editorSize).fill(-1);
+        renderEditor();
+      }
+    });
+    $('editorPreset')?.addEventListener('change', (e) => {
+      applyEditorPreset(e.target.value);
+    });
+    $('btnEditorApplyMask')?.addEventListener('click', () => {
+      applyEditorMaskInput($('editorMaskInput')?.value || '');
     });
     $('btnEditorClear').addEventListener('click', () => {
+      const presetSel = $('editorPreset');
+      if (presetSel) presetSel.value = '';
       editorCells.fill(-1);
       renderEditor();
     });
@@ -4498,7 +5778,7 @@
         progress: prog,
         daily: loadDailyState(),
         weekly,
-        settings: { palette: paletteId, sound: soundEnabled, haptics: hapticsEnabled, cut: flowCutMode, link: flowLinking, labels: showLabels, lockDone: lockCompleted },
+        settings: { palette: paletteId, sound: soundEnabled, haptics: hapticsEnabled, cut: flowCutMode, link: flowLinking, labels: showLabels, lockDone: lockCompleted, blind: blindModeSetting, zen: zenModeSetting },
       };
     }
 
