@@ -493,3 +493,28 @@ def test_e2e_player_one_stroke_and_editor_silhouette_mask(browser: Any, static_s
         assert errors == []
     finally:
         page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_copy_level_link(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.add_init_script(
+            """
+            window.__copiedUrl = null;
+            Object.defineProperty(navigator, 'clipboard', {
+                value: { writeText: async (text) => { window.__copiedUrl = text; } },
+                configurable: true,
+            });
+            """
+        )
+        page.goto(f"{static_server_url}/flow_player.html?pack=kids-4x4.flp.gz&level=2", wait_until="domcontentloaded")
+        page.wait_for_function("() => currentPackId === 'kids-4x4' && levelIdx === 1", timeout=10000)
+        page.click("#btnCopyLink")
+        page.wait_for_function("() => window.__copiedUrl !== null", timeout=5000)
+        copied = page.evaluate("() => window.__copiedUrl")
+        assert copied == f"{static_server_url}/flow_player.html?pack=kids-4x4&level=2"
+        assert "Level link copied!" in (page.locator("#toast").text_content() or "")
+        assert errors == []
+    finally:
+        page.context.close()

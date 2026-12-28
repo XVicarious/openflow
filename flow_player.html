@@ -163,6 +163,7 @@
       <button id="btnDaily" title="Play today's Daily puzzle" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 transition cursor-pointer">Daily</button>
       <button id="btnWeekly" title="Play this week's challenge puzzle" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Weekly</button>
       <button id="btnTimeTrial" title="90-second Time Trial sprint" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Trial: 90s</button>
+      <button id="btnCopyLink" title="Copy link to this level" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Copy Link</button>
       <button id="btnResetZoom" title="Reset board zoom" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-200 transition cursor-pointer">1.0×</button>
     </div>
 
@@ -5705,9 +5706,34 @@
       try { await navigator.clipboard.writeText(url); showToast('Share link copied!'); } catch { showToast(url); }
     });
 
+    function buildLevelShareUrl() {
+      const url = new URL(location.href);
+      if (currentPackId && currentPackId !== 'custom') {
+        url.searchParams.delete('custom');
+        url.searchParams.set('pack', currentPackId);
+        url.searchParams.set('level', String(levelIdx + 1));
+      }
+      return url.toString();
+    }
+
+    async function copyLevelLink() {
+      if (!currentPackId || location.protocol === 'file:') {
+        showToast('Open a hosted pack to copy a level link', true);
+        return;
+      }
+      const url = buildLevelShareUrl();
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('Level link copied!');
+      } catch {
+        showToast(url);
+      }
+    }
+
     $('btnDaily').addEventListener('click', startDailyPuzzle);
     $('btnWeekly').addEventListener('click', startWeeklyPuzzle);
     $('btnTimeTrial').addEventListener('click', toggleTimeTrial);
+    $('btnCopyLink').addEventListener('click', copyLevelLink);
     $('btnResetZoom').addEventListener('click', resetBoardZoom);
     $('btnSettings').addEventListener('click', renderStatsPanel);
     updateDailyButton();
