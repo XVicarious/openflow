@@ -273,3 +273,44 @@ def test_server_uses_orjson_response_when_installed() -> None:
     app = create_app(store=_FakeStore())
     assert app.router.default_response_class is _OrjsonResponse
     assert _OrjsonResponse(content={"a": 1, 2: "b"}).body == b'{"a":1,"2":"b"}'
+
+
+def test_alembic_migrations_offline_sql_and_heads() -> None:
+    pytest.importorskip("alembic")
+    import io
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    root = Path(__file__).resolve().parent.parent
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "openflow_server" / "migrations"))
+
+    script = ScriptDirectory.from_config(cfg)
+    assert script.get_heads() == ["0001_initial_schema"]
+
+    up_buf = io.StringIO()
+    cfg.output_buffer = up_buf
+    command.upgrade(cfg, "head", sql=True)
+    up_sql = up_buf.getvalue()
+    for table in (
+        "players",
+        "sessions",
+        "packs",
+        "level_progress",
+        "daily_state",
+        "weekly_completions",
+        "time_trial_runs",
+        "achievements",
+        "player_settings",
+        "site_metrics_daily",
+    ):
+        assert f"CREATE TABLE IF NOT EXISTS {table}" in up_sql
+
+    down_buf = io.StringIO()
+    cfg.output_buffer = down_buf
+    command.downgrade(cfg, "0001_initial_schema:base", sql=True)
+    down_sql = down_buf.getvalue()
+    assert "DROP TABLE IF EXISTS players CASCADE" in down_sql
