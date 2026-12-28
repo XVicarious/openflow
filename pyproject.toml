@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "flowgame"
 version = "0.1.0"
-description = "Parallel Flow Free / Numberlink level generator, solver, auditor, and binary packer."
+description = "OpenFlow puzzle level generation, solving, auditing, and binary packing."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []

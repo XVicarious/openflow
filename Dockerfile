@@ -18,6 +18,8 @@ RUN pip install --no-cache-dir ".[server,sat]" \
     && chown -R openflow:openflow /app/static /app/data
 
 COPY --chown=openflow:openflow flow_player.html /app/static/flow_player.html
+COPY --chown=openflow:openflow manifest.webmanifest service-worker.js /app/static/
+COPY --chown=openflow:openflow icons /app/static/icons
 COPY --chown=openflow:openflow packs /app/static/packs
 
 USER openflow

@@ -24,7 +24,7 @@ Tracking completed work and remaining future ideas.
   - Isometric `cube-3`, `triple-cube-2`, `cube-stacks`, `cubic-amoeba` (`packs/cubes-sample.flp.gz`).
   - Rotatable 6-face `cube6-2` (`packs/cube3d-sample.flp.gz`), `cube6-3`, `cube6-4` (`packs/cube3d-4x4.flp.gz`), `tetra-s1`, `octa-s1`, `dodecahedron` (`packs/solids3d-sample.flp.gz`), and **rotatable 3D torus donut** `torus3d-8x5` (`packs/torus3d-sample.flp.gz`) with 360° rotation-matrix orbit, perspective culling, ghosted back-face dots, unified drag glow, exact 3D-projected joint caps, and true 3D projected ribbon pipes.
   - **Rotatable 3D Möbius strip** `mobius3d-10x3` (`packs/mobius3d-sample.flp.gz`) with `doubleSided` 2-sided lighting and per-face depth-sorted rendering.
-- **Novel modes (beyond Flow Free)**:
+- **Novel modes (beyond classic path puzzles)**:
   - **Multi-layer / 3D interior voxel grids**: `3×3×3` / `4×4×4` slice boards (`openflow/mode_voxel.py`, `packs/voxel3d-sample.flp.gz`) with side-by-side `Layer 1..L` grids and `▲`/`▼` inter-layer elevator badges.
   - **One-way / directed arrow edges**: `openflow/mode_directed.py` (`packs/directed-6x6.flp.gz`) with directional border/edge chevrons and reverse-step blocking.
   - **Length-constrained / numbered endpoints**: `openflow/mode_numbered.py` (`packs/numbered-6x6.flp.gz`) with target length labels and mismatch indicator rings.
