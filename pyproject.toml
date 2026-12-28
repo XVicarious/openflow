@@ -32,12 +32,13 @@ dev = [
     "hypothesis>=6.100",
     "pytest-benchmark>=4.0",
     "playwright>=1.48",
+    "pre-commit>=4.0",
 ]
 
 [tool.pyright]
 pythonVersion = "3.10"
 typeCheckingMode = "basic"
-include = ["openflow", "openflow_server", "flow_generator.py", "tests"]
+include = ["openflow", "openflow_server", "flow_generator.py", "scripts", "tests"]
 reportMissingImports = "warning"
 
 [tool.setuptools]
