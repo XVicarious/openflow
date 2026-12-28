@@ -740,9 +740,32 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     if packs_dir.is_dir():
         app.mount("/packs", StaticFiles(directory=str(packs_dir)), name="packs")
 
+    manifest_file = static_root / "manifest.webmanifest"
+    if manifest_file.is_file():
+
+        @app.get("/manifest.webmanifest")
+        def pwa_manifest() -> FileResponse:
+            return FileResponse(manifest_file, media_type="application/manifest+json")
+
+    service_worker_file = static_root / "service-worker.js"
+    if service_worker_file.is_file():
+
+        @app.get("/service-worker.js")
+        def service_worker() -> FileResponse:
+            return FileResponse(
+                service_worker_file,
+                media_type="application/javascript",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+    icons_dir = static_root / "icons"
+    if icons_dir.is_dir():
+        app.mount("/icons", StaticFiles(directory=str(icons_dir)), name="icons")
+
     player_html = static_root / "flow_player.html"
     if player_html.is_file():
 
+        @app.get("/flow_player.html")
         @app.get("/")
         def index() -> FileResponse:
             return FileResponse(player_html)

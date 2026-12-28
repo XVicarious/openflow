@@ -8,6 +8,7 @@ Tools for generating, auditing, migrating, packing, viewing, and playing Flow Fr
 - `openflow/` — Pure-stdlib core package (`geometry.py`, `solvers.py`, `generators.py`, `cache.py`, `pack.py` — includes pack, inspect, audit, and manifest CLI via `flow-pack`).
 - `packs/` — 43 pre-generated `.flp.gz` packs spanning Standard, Courtyard (walls), Warps (H & Torus), Links (chain, loop, 2-loop, single-line), and Bridges, indexed in `packs/manifest.json`.
 - `flow_player.html` — Playable browser client (includes hidden **Viewer / Curator Mode** in Settings for JSON/JSONL loading, flagging invalid levels, dup counts, and export) with docked desktop sidebars / mobile modals, pack category & level filters, solved checkmarks, perfect-solve (`★`) and min-line link badges, Bridges crossing support, keyboard shortcuts (`P`, `L`, `Z`, `R`, `H`, `S`, `←`/`→`, `Esc`), color palettes, and Web Audio plop sound effects + haptics.
+- `manifest.webmanifest`, `service-worker.js`, and `icons/` — install metadata, app icons, and offline app-shell/visited-pack caching for the Flow Player PWA.
 - `config.json` / `jons-config.json` — Generator configuration files.
 - `configs/` — Benchmark configuration presets (`bench_01`–`bench_07` and `README.txt`).
 
@@ -80,4 +81,4 @@ For standalone local testing with a bundled Postgres container:
 docker compose --profile with-db up --build
 ```
 
-When served statically (e.g. GitHub Pages or `file://`), the player automatically stays in offline `localStorage` mode.
+When served statically (e.g. GitHub Pages or `file://`), the player automatically stays in offline `localStorage` mode. On HTTPS (or localhost), it can be installed as a PWA; the app shell is available offline and up to six opened hosted packs are cached. API requests remain network-only.

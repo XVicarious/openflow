@@ -275,6 +275,31 @@ def test_server_uses_orjson_response_when_installed() -> None:
     assert _OrjsonResponse(content={"a": 1, 2: "b"}).body == b'{"a":1,"2":"b"}'
 
 
+def test_server_serves_pwa_assets(tmp_path) -> None:
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from openflow_server.app import create_app
+
+    (tmp_path / "flow_player.html").write_text("<html>player</html>", encoding="utf-8")
+    (tmp_path / "manifest.webmanifest").write_text("{}", encoding="utf-8")
+    (tmp_path / "service-worker.js").write_text('"use strict";', encoding="utf-8")
+    icons_dir = tmp_path / "icons"
+    icons_dir.mkdir()
+    (icons_dir / "icon-192.png").write_bytes(b"png")
+
+    client = TestClient(create_app(store=_FakeStore(), static_dir=tmp_path))
+    assert client.get("/").status_code == 200
+    assert client.get("/flow_player.html").status_code == 200
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    worker = client.get("/service-worker.js")
+    assert worker.status_code == 200
+    assert worker.headers["cache-control"] == "no-cache"
+    assert client.get("/icons/icon-192.png").content == b"png"
+
+
 def test_alembic_migrations_offline_sql_and_heads() -> None:
     pytest.importorskip("alembic")
     import io

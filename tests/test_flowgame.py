@@ -577,6 +577,7 @@ def test_constructive_links_loop_generation() -> None:
 
 
 def test_html_inline_js_syntax() -> None:
+    import json
     import re
     import shutil
     import subprocess
@@ -600,6 +601,16 @@ def test_html_inline_js_syntax() -> None:
                 tmp.flush()
                 proc = subprocess.run([node, "--check", tmp.name], capture_output=True, text=True)
                 assert proc.returncode == 0, f"{name} script[{idx}] failed node --check:\n{proc.stderr}"
+
+    worker = subprocess.run(
+        [node, "--check", str(root / "service-worker.js")],
+        capture_output=True,
+        text=True,
+    )
+    assert worker.returncode == 0, f"service-worker.js failed node --check:\n{worker.stderr}"
+    manifest = json.loads((root / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["start_url"] == "./flow_player.html"
+    assert all((root / icon["src"].removeprefix("./")).is_file() for icon in manifest["icons"])
 
     # Ensure flow_player.html has no Tailwind hidden + flex/inline-flex conflicts on the same element.
     player_html = (root / "flow_player.html").read_text(encoding="utf-8")
