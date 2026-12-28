@@ -8,6 +8,8 @@ import json
 import os
 import re
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -74,8 +76,13 @@ class PostgresStore:
         if not url:
             raise RuntimeError("DATABASE_URL environment variable is required")
         self.pool = ConnectionPool(url, min_size=1, max_size=10, open=True)
+        self._metrics_lock = threading.Lock()
+        self._metrics_buf: dict[tuple[str, str], int] = {}
+        self._metrics_pending = 0
+        self._metrics_last_flush = time.monotonic()
 
     def close(self) -> None:
+        self.flush_metrics()
         self.pool.close()
 
     def init_schema(self) -> None:
@@ -188,7 +195,22 @@ class PostgresStore:
                 (player_id, code),
             )
         cur.execute("SELECT code FROM achievements WHERE player_id = %s ORDER BY code", (player_id,))
-        return [r[0] for r in cur.fetchall()]
+        ach_list = [r[0] for r in cur.fetchall()]
+        cur.execute(
+            """
+            INSERT INTO player_stats (player_id, total_solved, packs_touched, perfect_count, ach_count)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (player_id) DO UPDATE SET
+                total_solved = EXCLUDED.total_solved,
+                packs_touched = EXCLUDED.packs_touched,
+                perfect_count = EXCLUDED.perfect_count,
+                ach_count = EXCLUDED.ach_count
+            WHERE (player_stats.total_solved, player_stats.packs_touched, player_stats.perfect_count, player_stats.ach_count)
+                IS DISTINCT FROM (EXCLUDED.total_solved, EXCLUDED.packs_touched, EXCLUDED.perfect_count, EXCLUDED.ach_count)
+            """,
+            (player_id, total_solved, packs_touched, perfect_count, len(ach_list)),
+        )
+        return ach_list
 
     def upsert_progress(
         self,
@@ -213,6 +235,10 @@ class PostgresStore:
                             ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
                         END,
                         is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect
+                    WHERE
+                        EXCLUDED.best_moves < level_progress.best_moves
+                        OR (EXCLUDED.best_strokes IS NOT NULL AND (level_progress.best_strokes IS NULL OR EXCLUDED.best_strokes < level_progress.best_strokes))
+                        OR (EXCLUDED.is_perfect AND NOT level_progress.is_perfect)
                     """,
                     (player_id, pack_id, level_idx, moves, strokes, is_perfect),
                 )
@@ -226,6 +252,7 @@ class PostgresStore:
                 cur.execute("SELECT streak, best_streak, last_date FROM daily_state WHERE player_id = %s", (player_id,))
                 row = cur.fetchone()
                 streak, best_streak, last_date = row if row else (0, 0, None)
+                updated_daily = False
                 if last_date != date_key and (last_date is None or date_key > last_date):
                     try:
                         yest = (datetime.strptime(date_key, "%Y-%m-%d").date() - timedelta(days=1)).isoformat()
@@ -234,6 +261,7 @@ class PostgresStore:
                     streak = (streak + 1) if last_date == yest else 1
                     best_streak = max(best_streak, streak)
                     last_date = date_key
+                    updated_daily = True
                     cur.execute(
                         """
                         INSERT INTO daily_state (player_id, streak, best_streak, last_date)
@@ -245,7 +273,11 @@ class PostgresStore:
                         """,
                         (player_id, streak, best_streak, last_date),
                     )
-                achs = self._recompute_achievements(cur, player_id)
+                if updated_daily:
+                    achs = self._recompute_achievements(cur, player_id)
+                else:
+                    cur.execute("SELECT code FROM achievements WHERE player_id = %s ORDER BY code", (player_id,))
+                    achs = [r[0] for r in cur.fetchall()]
             conn.commit()
         return {"streak": streak, "best_streak": best_streak, "last_date": last_date, "achievements": achs}
 
@@ -335,9 +367,11 @@ class PostgresStore:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 raw_prog = payload.get("progress") or {}
+                prog_rows: list[tuple[int, str, int, int, int | None, bool]] = []
                 for pack_id, levels in raw_prog.items():
                     if not isinstance(levels, dict):
                         continue
+                    pk_str = str(pack_id)[:120]
                     for idx_s, rec in levels.items():
                         if not isinstance(rec, dict) or not rec.get("solved"):
                             continue
@@ -356,21 +390,27 @@ class PostgresStore:
                         st_raw = rec.get("strokes")
                         st = int(st_raw) if isinstance(st_raw, (int, float)) and not isinstance(st_raw, bool) and st_raw >= 0 else None
                         perf = bool(rec.get("perfect", False))
-                        cur.execute(
-                            """
-                            INSERT INTO level_progress (player_id, pack_id, level_idx, best_moves, best_strokes, is_perfect)
-                            VALUES (%s, %s, %s, %s, %s, %s)
-                            ON CONFLICT (player_id, pack_id, level_idx) DO UPDATE SET
-                                best_moves = LEAST(level_progress.best_moves, EXCLUDED.best_moves),
-                                best_strokes = CASE
-                                    WHEN level_progress.best_strokes IS NULL THEN EXCLUDED.best_strokes
-                                    WHEN EXCLUDED.best_strokes IS NULL THEN level_progress.best_strokes
-                                    ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
-                                END,
-                                is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect
-                            """,
-                            (player_id, str(pack_id)[:120], li, mv, st, perf),
-                        )
+                        prog_rows.append((player_id, pk_str, li, mv, st, perf))
+                if prog_rows:
+                    cur.executemany(
+                        """
+                        INSERT INTO level_progress (player_id, pack_id, level_idx, best_moves, best_strokes, is_perfect)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (player_id, pack_id, level_idx) DO UPDATE SET
+                            best_moves = LEAST(level_progress.best_moves, EXCLUDED.best_moves),
+                            best_strokes = CASE
+                                WHEN level_progress.best_strokes IS NULL THEN EXCLUDED.best_strokes
+                                WHEN EXCLUDED.best_strokes IS NULL THEN level_progress.best_strokes
+                                ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
+                            END,
+                            is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect
+                        WHERE
+                            EXCLUDED.best_moves < level_progress.best_moves
+                            OR (EXCLUDED.best_strokes IS NOT NULL AND (level_progress.best_strokes IS NULL OR EXCLUDED.best_strokes < level_progress.best_strokes))
+                            OR (EXCLUDED.is_perfect AND NOT level_progress.is_perfect)
+                        """,
+                        prog_rows,
+                    )
                 raw_daily = payload.get("daily") or {}
                 raw_last_date = str(raw_daily.get("lastDate") or "") if isinstance(raw_daily, dict) else ""
                 if isinstance(raw_daily, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_last_date):
@@ -389,12 +429,16 @@ class PostgresStore:
                         """,
                         (player_id, s_val, b_val, raw_last_date),
                     )
-                for wk in payload.get("weekly") or []:
-                    if isinstance(wk, str) and re.fullmatch(r"\d{4}-W\d{2}", wk):
-                        cur.execute(
-                            "INSERT INTO weekly_completions (player_id, week_key) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                            (player_id, wk),
-                        )
+                weekly_rows = [
+                    (player_id, wk)
+                    for wk in (payload.get("weekly") or [])
+                    if isinstance(wk, str) and re.fullmatch(r"\d{4}-W\d{2}", wk)
+                ]
+                if weekly_rows:
+                    cur.executemany(
+                        "INSERT INTO weekly_completions (player_id, week_key) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                        weekly_rows,
+                    )
                 raw_settings = payload.get("settings")
                 if isinstance(raw_settings, dict) and raw_settings:
                     cur.execute(
@@ -452,31 +496,47 @@ class PostgresStore:
                     if pack_id:
                         cur.execute(
                             """
-                            WITH ranked AS (
-                                SELECT t.player_id,
-                                       ROW_NUMBER() OVER (ORDER BY t.score DESC, t.played_at ASC) AS rn
-                                FROM time_trial_runs t
-                                WHERE t.pack_id = %s
-                            )
-                            SELECT MIN(rn) FROM ranked WHERE player_id = %s
+                            SELECT score, played_at FROM time_trial_runs
+                            WHERE player_id = %s AND pack_id = %s
+                            ORDER BY score DESC, played_at ASC LIMIT 1
                             """,
-                            (pack_id, me_id),
+                            (me_id, pack_id),
                         )
+                        best_row = cur.fetchone()
+                        if best_row is not None:
+                            b_score, b_at = best_row
+                            cur.execute(
+                                """
+                                SELECT COUNT(*) + 1 FROM time_trial_runs
+                                WHERE pack_id = %s AND (score > %s OR (score = %s AND played_at < %s))
+                                """,
+                                (pack_id, b_score, b_score, b_at),
+                            )
+                            rrow = cur.fetchone()
+                            if rrow and rrow[0] is not None:
+                                me_rank = int(rrow[0])
                     else:
                         cur.execute(
                             """
-                            WITH ranked AS (
-                                SELECT t.player_id,
-                                       ROW_NUMBER() OVER (ORDER BY t.score DESC, t.played_at ASC) AS rn
-                                FROM time_trial_runs t
-                            )
-                            SELECT MIN(rn) FROM ranked WHERE player_id = %s
+                            SELECT score, played_at FROM time_trial_runs
+                            WHERE player_id = %s
+                            ORDER BY score DESC, played_at ASC LIMIT 1
                             """,
                             (me_id,),
                         )
-                    rrow = cur.fetchone()
-                    if rrow and rrow[0] is not None:
-                        me_rank = int(rrow[0])
+                        best_row = cur.fetchone()
+                        if best_row is not None:
+                            b_score, b_at = best_row
+                            cur.execute(
+                                """
+                                SELECT COUNT(*) + 1 FROM time_trial_runs
+                                WHERE score > %s OR (score = %s AND played_at < %s)
+                                """,
+                                (b_score, b_score, b_at),
+                            )
+                            rrow = cur.fetchone()
+                            if rrow and rrow[0] is not None:
+                                me_rank = int(rrow[0])
         return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
 
     def leaderboard_solved(self, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
@@ -485,14 +545,12 @@ class PostgresStore:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT p.id, p.display_name, COUNT(lp.level_idx) AS total_solved,
-                           COUNT(DISTINCT lp.pack_id) AS packs_touched,
-                           COUNT(*) FILTER (WHERE lp.is_perfect) AS perfect_count,
-                           (SELECT COUNT(*) FROM achievements a WHERE a.player_id = p.id) AS ach_count
-                    FROM players p
-                    JOIN level_progress lp ON lp.player_id = p.id
-                    GROUP BY p.id, p.display_name
-                    ORDER BY total_solved DESC, perfect_count DESC, p.id ASC
+                    SELECT p.id, p.display_name, ps.total_solved,
+                           ps.packs_touched, ps.perfect_count, ps.ach_count
+                    FROM player_stats ps
+                    JOIN players p ON p.id = ps.player_id
+                    WHERE ps.total_solved > 0
+                    ORDER BY ps.total_solved DESC, ps.perfect_count DESC, ps.player_id ASC
                     LIMIT %s
                     """,
                     (cap,),
@@ -509,26 +567,24 @@ class PostgresStore:
                     entries.append(item)
                 if signed_in and me_id is not None and me_rank is None:
                     cur.execute(
-                        """
-                        WITH totals AS (
-                            SELECT lp.player_id,
-                                   COUNT(lp.level_idx) AS total_solved,
-                                   COUNT(*) FILTER (WHERE lp.is_perfect) AS perfect_count
-                            FROM level_progress lp
-                            GROUP BY lp.player_id
-                        ),
-                        ranked AS (
-                            SELECT player_id,
-                                   ROW_NUMBER() OVER (ORDER BY total_solved DESC, perfect_count DESC, player_id ASC) AS rn
-                            FROM totals
-                        )
-                        SELECT rn FROM ranked WHERE player_id = %s
-                        """,
+                        "SELECT total_solved, perfect_count FROM player_stats WHERE player_id = %s AND total_solved > 0",
                         (me_id,),
                     )
-                    rrow = cur.fetchone()
-                    if rrow and rrow[0] is not None:
-                        me_rank = int(rrow[0])
+                    me_row = cur.fetchone()
+                    if me_row is not None:
+                        m_total, m_perf = me_row
+                        cur.execute(
+                            """
+                            SELECT COUNT(*) + 1 FROM player_stats
+                            WHERE total_solved > %s
+                               OR (total_solved = %s AND perfect_count > %s)
+                               OR (total_solved = %s AND perfect_count = %s AND player_id < %s)
+                            """,
+                            (m_total, m_total, m_perf, m_total, m_perf, me_id),
+                        )
+                        rrow = cur.fetchone()
+                        if rrow and rrow[0] is not None:
+                            me_rank = int(rrow[0])
         return {"entries": entries, "me_rank": me_rank if signed_in else None, "detailed": signed_in}
 
     def leaderboard_streaks(self, signed_in: bool, limit: int, me_id: int | None) -> dict[str, Any]:
@@ -580,8 +636,10 @@ class PostgresStore:
                 cur.execute(
                     """
                     SELECT p.id, p.username, p.display_name, p.is_admin, p.created_at,
-                           (SELECT COUNT(*) FROM level_progress lp WHERE lp.player_id = p.id) AS solved_cnt
-                    FROM players p ORDER BY p.id ASC LIMIT %s
+                           COALESCE(ps.total_solved, 0) AS solved_cnt
+                    FROM players p
+                    LEFT JOIN player_stats ps ON ps.player_id = p.id
+                    ORDER BY p.id ASC LIMIT %s
                     """,
                     (limit,),
                 )
@@ -649,6 +707,32 @@ class PostgresStore:
             conn.commit()
         return deleted
 
+    def flush_metrics(self) -> None:
+        lock = getattr(self, "_metrics_lock", None)
+        if lock is None:
+            return
+        with lock:
+            if not self._metrics_buf:
+                return
+            batch = self._metrics_buf
+            self._metrics_buf = {}
+            self._metrics_pending = 0
+            self._metrics_last_flush = time.monotonic()
+        from psycopg import sql
+
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                for (day, col), delta in batch.items():
+                    stmt = sql.SQL(
+                        """
+                        INSERT INTO site_metrics_daily (day, {col})
+                        VALUES (%s, %s)
+                        ON CONFLICT (day) DO UPDATE SET {col} = site_metrics_daily.{col} + EXCLUDED.{col}
+                        """
+                    ).format(col=sql.Identifier(col))
+                    cur.execute(stmt, (day, delta))
+            conn.commit()
+
     def bump_metric(self, event: str, is_guest: bool) -> None:
         col_map = {
             ("visit", True): "guest_visits",
@@ -661,22 +745,18 @@ class PostgresStore:
         col = col_map.get((event, is_guest))
         if col is None:
             return
-        from psycopg import sql
-
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        stmt = sql.SQL(
-            """
-            INSERT INTO site_metrics_daily (day, {col})
-            VALUES (%s, 1)
-            ON CONFLICT (day) DO UPDATE SET {col} = site_metrics_daily.{col} + 1
-            """
-        ).format(col=sql.Identifier(col))
-        with self.pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(stmt, (day,))
-            conn.commit()
+        should_flush = False
+        with self._metrics_lock:
+            self._metrics_buf[(day, col)] = self._metrics_buf.get((day, col), 0) + 1
+            self._metrics_pending += 1
+            if self._metrics_pending >= 50 or (time.monotonic() - self._metrics_last_flush) >= 2.0:
+                should_flush = True
+        if should_flush:
+            self.flush_metrics()
 
     def get_metrics_summary(self, days: int = 14) -> dict[str, Any]:
+        self.flush_metrics()
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(

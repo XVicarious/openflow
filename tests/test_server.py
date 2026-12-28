@@ -246,21 +246,22 @@ def test_db_leaderboard_me_rank_fallback_outside_limit() -> None:
             yield _Conn(self._responses)
 
     store = PostgresStore.__new__(PostgresStore)
-    # Solved leaderboard: top 1 doesn't contain player 99 -> fallback CTE returns rank 77
-    store.pool = _FakePool([([(1, "Top", 100, 5, 50, 4)], None), ([], (77,))])  # type: ignore[assignment]
+    # Solved leaderboard: top 1 doesn't contain player 99 -> lookup player_stats + COUNT(*) + 1 returns rank 77
+    store.pool = _FakePool([([(1, "Top", 100, 5, 50, 4)], None), ([], (20, 5)), ([], (77,))])  # type: ignore[assignment]
     res = store.leaderboard_solved(signed_in=True, limit=1, me_id=99)
     assert res["me_rank"] == 77
-    assert "ROW_NUMBER()" in queries[-1][0]
+    assert "COUNT(*) + 1" in queries[-1][0]
 
     # Streaks leaderboard: top 1 doesn't contain player 99 -> fallback CTE returns rank 62
     store.pool = _FakePool([([(1, "Top", 30, 30, "2026-12-27")], None), ([], (62,))])  # type: ignore[assignment]
     res = store.leaderboard_streaks(signed_in=True, limit=1, me_id=99)
     assert res["me_rank"] == 62
 
-    # Time trial leaderboard with pack_id: fallback CTE returns rank 55
-    store.pool = _FakePool([([(1, "Top", 25, "kids-4x4", 90, None)], None), ([], (55,))])  # type: ignore[assignment]
+    # Time trial leaderboard with pack_id: lookup best run + COUNT(*) + 1 returns rank 55
+    store.pool = _FakePool([([(1, "Top", 25, "kids-4x4", 90, None)], None), ([], (12, "2026-12-27T00:00:00+00:00")), ([], (55,))])  # type: ignore[assignment]
     res = store.leaderboard_timetrial("kids-4x4", signed_in=True, limit=1, me_id=99)
     assert res["me_rank"] == 55
+    assert "COUNT(*) + 1" in queries[-1][0]
 
 
 def test_server_uses_orjson_response_when_installed() -> None:
@@ -314,7 +315,7 @@ def test_alembic_migrations_offline_sql_and_heads() -> None:
     cfg.set_main_option("script_location", str(root / "openflow_server" / "migrations"))
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0001_initial_schema"]
+    assert script.get_heads() == ["0002_indexes_and_player_stats"]
 
     up_buf = io.StringIO()
     cfg.output_buffer = up_buf

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_player ON sessions(player_id);
 
 CREATE TABLE IF NOT EXISTS packs (
     pack_id      TEXT PRIMARY KEY,
@@ -36,7 +37,17 @@ CREATE TABLE IF NOT EXISTS level_progress (
     solved_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (player_id, pack_id, level_idx)
 );
-CREATE INDEX IF NOT EXISTS idx_progress_player ON level_progress(player_id);
+DROP INDEX IF EXISTS idx_progress_player;
+
+CREATE TABLE IF NOT EXISTS player_stats (
+    player_id     BIGINT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+    total_solved  INT NOT NULL DEFAULT 0,
+    packs_touched INT NOT NULL DEFAULT 0,
+    perfect_count INT NOT NULL DEFAULT 0,
+    ach_count     INT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_player_stats_rank
+    ON player_stats(total_solved DESC, perfect_count DESC, player_id ASC);
 
 CREATE TABLE IF NOT EXISTS daily_state (
     player_id   BIGINT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
@@ -44,6 +55,9 @@ CREATE TABLE IF NOT EXISTS daily_state (
     best_streak INT NOT NULL DEFAULT 0,
     last_date   TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_daily_best_streak
+    ON daily_state(best_streak DESC, streak DESC, player_id ASC)
+    WHERE best_streak > 0;
 
 CREATE TABLE IF NOT EXISTS weekly_completions (
     player_id    BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -61,6 +75,9 @@ CREATE TABLE IF NOT EXISTS time_trial_runs (
     played_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_trial_score ON time_trial_runs(score DESC, played_at ASC);
+CREATE INDEX IF NOT EXISTS idx_trial_player_score ON time_trial_runs(player_id, score DESC, played_at ASC);
+CREATE INDEX IF NOT EXISTS idx_trial_pack_score ON time_trial_runs(pack_id, score DESC, played_at ASC);
+CREATE INDEX IF NOT EXISTS idx_trial_played_at ON time_trial_runs(played_at DESC);
 
 CREATE TABLE IF NOT EXISTS achievements (
     player_id   BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
