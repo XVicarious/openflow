@@ -208,7 +208,18 @@ def _default_json_response_class() -> type[JSONResponse]:
         return JSONResponse
 
 
-def create_app(store: Any | None = None, static_dir: Path | None = None) -> FastAPI:
+def _normalize_base_path(raw: str | None) -> str:
+    p = (raw or "").strip()
+    if not p or p == "/":
+        return ""
+    return "/" + p.strip("/")
+
+
+def create_app(
+    store: Any | None = None,
+    static_dir: Path | None = None,
+    base_path: str | None = None,
+) -> FastAPI:
     allow_reg = os.environ.get("ALLOW_REGISTRATION", "true").lower() not in ("0", "false", "no")
     cookie_secure = os.environ.get("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
     cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
@@ -216,6 +227,8 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     cookie_samesite = raw_samesite or ("none" if (cors_origins and cookie_secure) else "lax")
     session_days = max(1, int(os.environ.get("SESSION_DAYS", "30")))
     static_root = static_dir or Path(os.environ.get("OPENFLOW_STATIC_DIR", "."))
+    norm_base_path = _normalize_base_path(os.environ.get("BASE_PATH", "/") if base_path is None else base_path)
+    cookie_path = norm_base_path or "/"
 
     state: dict[str, Any] = {"store": store, "allow_reg": allow_reg}
 
@@ -235,7 +248,7 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     app = FastAPI(
         title="OpenFlow Server",
         version="0.1.0",
-        lifespan=lifespan,
+        lifespan=None if norm_base_path else lifespan,
         default_response_class=_default_json_response_class(),
     )
     if cors_origins:
@@ -308,6 +321,7 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
             samesite=cookie_samesite,  # type: ignore[arg-type]
             secure=cookie_secure,
             max_age=session_days * 86400,
+            path=cookie_path,
         )
 
     @app.get("/api/health")
@@ -340,7 +354,7 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     @app.post("/api/auth/logout")
     def logout(request: Request, response: Response, db: Any = Depends(get_store)) -> dict[str, Any]:
         db.delete_session(request.cookies.get(SESSION_COOKIE))
-        response.delete_cookie(SESSION_COOKIE)
+        response.delete_cookie(SESSION_COOKIE, path=cookie_path)
         return {"ok": True}
 
     @app.get("/api/auth/me")
@@ -993,6 +1007,16 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         @app.get("/")
         def index() -> FileResponse:
             return FileResponse(player_html)
+
+    if norm_base_path:
+        outer = FastAPI(
+            title="OpenFlow Server",
+            version="0.1.0",
+            lifespan=lifespan,
+            default_response_class=_default_json_response_class(),
+        )
+        outer.mount(norm_base_path, app)
+        return outer
 
     return app
 

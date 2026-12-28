@@ -5012,7 +5012,7 @@
           if (cleaned) storeSet(API_BASE_KEY, cleaned);
           else storeRemove(API_BASE_KEY);
         }
-        apiBase = storeGet(API_BASE_KEY) || '';
+        apiBase = storeGet(API_BASE_KEY) || defaultApiBase();
       } catch {}
       updateLabelsButton();
       updateHapticsButton();
@@ -5905,7 +5905,17 @@
 
     // --- Optional Backend Cloud Sync (auto-detected via /api/health or ?api=<url>) ---
     const API_BASE_KEY = 'openflow:api_base_v1';
-    let apiBase = storeGet(API_BASE_KEY) || '';
+    function defaultApiBase() {
+      try {
+        if (location.protocol === 'file:') return '';
+        const p = location.pathname || '/';
+        const dir = p.endsWith('/') ? p : p.slice(0, p.lastIndexOf('/') + 1);
+        return dir.replace(/\/+$/, '');
+      } catch {
+        return '';
+      }
+    }
+    let apiBase = storeGet(API_BASE_KEY) || defaultApiBase();
     let apiAvailable = false;
     let apiUser = null;
 

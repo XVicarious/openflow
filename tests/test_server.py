@@ -471,3 +471,31 @@ def test_server_passkey_endpoints_and_challenge_lifecycle(monkeypatch) -> None:
     assert client.delete(f"/api/auth/passkeys/{cred_id}").status_code == 200
     assert client.get("/api/auth/passkeys").json()["passkeys"] == []
     assert client.delete(f"/api/auth/passkeys/{cred_id}").status_code == 404
+
+
+def test_server_base_path_mounting(tmp_path) -> None:
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from openflow_server.app import _normalize_base_path, create_app
+
+    assert _normalize_base_path(None) == ""
+    assert _normalize_base_path("/") == ""
+    assert _normalize_base_path("openflow") == "/openflow"
+    assert _normalize_base_path("/openflow/") == "/openflow"
+
+    (tmp_path / "flow_player.html").write_text("<html>player</html>", encoding="utf-8")
+
+    # Default root path serves at /
+    root_client = TestClient(create_app(store=_FakeStore(), static_dir=tmp_path))
+    assert root_client.get("/api/health").status_code == 200
+    assert root_client.get("/").status_code == 200
+
+    # Custom base_path mounts everything under /openflow
+    sub_client = TestClient(create_app(store=_FakeStore(), static_dir=tmp_path, base_path="/openflow"))
+    assert sub_client.get("/api/health").status_code == 404
+    assert sub_client.get("/openflow/api/health").status_code == 200
+    assert sub_client.get("/openflow/").status_code == 200
+    reg = sub_client.post("/openflow/api/auth/register", json={"username": "bob", "password": "secretpassword"})
+    assert reg.status_code == 200
+    assert "path=/openflow" in reg.headers.get("set-cookie", "").lower()
