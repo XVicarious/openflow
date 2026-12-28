@@ -298,17 +298,22 @@
               <input id="authUser" type="text" placeholder="username" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-indigo-500" />
               <input id="authPass" type="password" placeholder="password" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-indigo-500" />
             </div>
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
               <button id="btnAuthLogin" class="px-2.5 py-1 text-[10px] font-mono rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Sign In</button>
               <button id="btnAuthRegister" class="px-2.5 py-1 text-[10px] font-mono rounded-lg bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Register</button>
+              <button id="btnAuthPasskey" class="hidden px-2.5 py-1 text-[10px] font-mono rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 cursor-pointer">Passkey</button>
             </div>
           </div>
-          <div id="authSignedIn" class="hidden items-center justify-between gap-2">
-            <span id="authUserLabel" class="text-[11px] font-mono text-emerald-300"></span>
-            <div class="flex items-center gap-1.5">
-              <button id="btnSyncNow" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 cursor-pointer">Sync</button>
-              <button id="btnAuthLogout" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Out</button>
+          <div id="authSignedIn" class="hidden flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span id="authUserLabel" class="text-[11px] font-mono text-emerald-300"></span>
+              <div class="flex items-center gap-1.5">
+                <button id="btnAddPasskey" class="hidden px-2 py-0.5 text-[10px] font-mono rounded-md bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 cursor-pointer">+ Passkey</button>
+                <button id="btnSyncNow" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 cursor-pointer">Sync</button>
+                <button id="btnAuthLogout" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Out</button>
+              </div>
             </div>
+            <div id="passkeyList" class="hidden space-y-1"></div>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap pt-1">
             <button data-lb="solved" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer">Top Solved</button>
@@ -5884,17 +5889,134 @@
       if (!sec) return;
       if (!apiAvailable) { sec.classList.add('hidden'); return; }
       sec.classList.remove('hidden');
+      const hasPasskeyApi = typeof window.PublicKeyCredential === 'function';
+      if ($('btnAuthPasskey')) $('btnAuthPasskey').classList.toggle('hidden', !hasPasskeyApi);
+      if ($('btnAddPasskey')) $('btnAddPasskey').classList.toggle('hidden', !hasPasskeyApi);
       if (apiUser) {
         $('authForms').classList.add('hidden');
         $('authSignedIn').classList.remove('hidden');
         $('authSignedIn').classList.add('flex');
         $('authUserLabel').textContent = apiUser.display_name || apiUser.username;
         $('syncStatus').textContent = 'Synced';
+        if (hasPasskeyApi) refreshPasskeyList();
       } else {
         $('authForms').classList.remove('hidden');
         $('authSignedIn').classList.add('hidden');
         $('authSignedIn').classList.remove('flex');
         $('syncStatus').textContent = 'Guest';
+        if ($('passkeyList')) { $('passkeyList').innerHTML = ''; $('passkeyList').classList.add('hidden'); }
+      }
+    }
+
+    function b64urlToBuf(str) {
+      const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+      const raw = atob(str.replace(/-/g, '+').replace(/_/g, '/') + pad);
+      const out = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+      return out.buffer;
+    }
+
+    function bufToB64url(buf) {
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    }
+
+    async function refreshPasskeyList() {
+      const el = $('passkeyList');
+      if (!el || !apiAvailable || !apiUser) return;
+      try {
+        const d = await apiFetch('/api/auth/passkeys');
+        const list = d.passkeys || [];
+        if (!list.length) { el.innerHTML = ''; el.classList.add('hidden'); return; }
+        el.classList.remove('hidden');
+        el.innerHTML = list.map((pk) => {
+          const safeName = String(pk.nickname || 'Passkey').replace(/[<>&"]/g, '');
+          const safeId = String(pk.credential_id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+          return `<div class="flex items-center justify-between px-2 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-[10px] font-mono text-zinc-300"><span>${safeName}</span><button data-del-pk="${safeId}" class="text-rose-400 hover:text-rose-300 cursor-pointer">remove</button></div>`;
+        }).join('');
+        el.querySelectorAll('button[data-del-pk]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            try {
+              await apiFetch(`/api/auth/passkeys/${encodeURIComponent(btn.dataset.delPk)}`, { method: 'DELETE' });
+              showToast('Passkey removed');
+              refreshPasskeyList();
+            } catch (err) { showToast(err.message, true); }
+          });
+        });
+      } catch {}
+    }
+
+    async function registerPasskey() {
+      try {
+        const start = await apiFetch('/api/auth/passkey/register/options', { method: 'POST', body: '{}' });
+        const o = start.options;
+        const pubKey = {
+          ...o,
+          challenge: b64urlToBuf(o.challenge),
+          user: { ...o.user, id: b64urlToBuf(o.user.id) },
+          excludeCredentials: (o.excludeCredentials || []).map((c) => ({ ...c, id: b64urlToBuf(c.id) })),
+        };
+        const cred = await navigator.credentials.create({ publicKey: pubKey });
+        if (!cred) return;
+        const payload = {
+          challenge_id: start.challenge_id,
+          nickname: (navigator.platform || 'Passkey').slice(0, 40),
+          credential: {
+            id: cred.id,
+            rawId: bufToB64url(cred.rawId),
+            type: cred.type,
+            response: {
+              attestationObject: bufToB64url(cred.response.attestationObject),
+              clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+              transports: typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : [],
+            },
+          },
+        };
+        await apiFetch('/api/auth/passkey/register/verify', { method: 'POST', body: JSON.stringify(payload) });
+        showToast('Passkey added!');
+        refreshPasskeyList();
+      } catch (err) {
+        if (err && err.name !== 'AbortError' && err.name !== 'NotAllowedError') showToast(err.message, true);
+      }
+    }
+
+    async function loginWithPasskey() {
+      try {
+        const uname = ($('authUser')?.value || '').trim();
+        const start = await apiFetch('/api/auth/passkey/login/options', {
+          method: 'POST',
+          body: JSON.stringify(uname ? { username: uname } : {}),
+        });
+        const o = start.options;
+        const pubKey = {
+          ...o,
+          challenge: b64urlToBuf(o.challenge),
+          allowCredentials: (o.allowCredentials || []).map((c) => ({ ...c, id: b64urlToBuf(c.id) })),
+        };
+        const cred = await navigator.credentials.get({ publicKey: pubKey });
+        if (!cred) return;
+        const payload = {
+          challenge_id: start.challenge_id,
+          credential: {
+            id: cred.id,
+            rawId: bufToB64url(cred.rawId),
+            type: cred.type,
+            response: {
+              authenticatorData: bufToB64url(cred.response.authenticatorData),
+              clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+              signature: bufToB64url(cred.response.signature),
+              userHandle: cred.response.userHandle ? bufToB64url(cred.response.userHandle) : null,
+            },
+          },
+        };
+        const d = await apiFetch('/api/auth/passkey/login/verify', { method: 'POST', body: JSON.stringify(payload) });
+        apiUser = d.player;
+        updateAuthUI();
+        await runCloudSync();
+      } catch (err) {
+        if (err && err.name !== 'AbortError' && err.name !== 'NotAllowedError') showToast(err.message, true);
       }
     }
 
@@ -5983,6 +6105,8 @@
       apiUser = null;
       updateAuthUI();
     });
+    if ($('btnAuthPasskey')) $('btnAuthPasskey').addEventListener('click', loginWithPasskey);
+    if ($('btnAddPasskey')) $('btnAddPasskey').addEventListener('click', registerPasskey);
     $('btnSyncNow').addEventListener('click', runCloudSync);
     document.querySelectorAll('#serverSyncSection button[data-lb]').forEach((btn) => {
       btn.addEventListener('click', async () => {

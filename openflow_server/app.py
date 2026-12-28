@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -16,6 +18,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,6 +40,21 @@ class RegisterReq(BaseModel):
 class LoginReq(BaseModel):
     username: str
     password: str
+
+
+class PasskeyRegisterVerifyReq(BaseModel):
+    challenge_id: str = Field(min_length=8, max_length=128)
+    credential: dict[str, Any]
+    nickname: str = Field(default="Passkey", max_length=40)
+
+
+class PasskeyLoginOptionsReq(BaseModel):
+    username: str | None = Field(default=None, max_length=32)
+
+
+class PasskeyLoginVerifyReq(BaseModel):
+    challenge_id: str = Field(min_length=8, max_length=128)
+    credential: dict[str, Any]
 
 
 class ProgressReq(BaseModel):
@@ -328,6 +346,212 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     @app.get("/api/auth/me")
     def me(player: dict[str, Any] | None = Depends(current_player)) -> dict[str, Any]:
         return {"player": player}
+
+    def _webauthn_rp(request: Request) -> tuple[str, str, list[str]]:
+        rp_name = os.environ.get("WEBAUTHN_RP_NAME", "OpenFlow").strip() or "OpenFlow"
+        origin_hdr = request.headers.get("origin", "").strip()
+        host_hdr = request.headers.get("host", "").strip()
+        raw_origins = os.environ.get("WEBAUTHN_ORIGINS", "").strip()
+        if raw_origins:
+            origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
+        elif origin_hdr:
+            origins = [origin_hdr.rstrip("/")]
+        elif host_hdr:
+            scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+            origins = [f"{scheme}://{host_hdr}"]
+        else:
+            origins = ["http://localhost:8000"]
+        rp_id = os.environ.get("WEBAUTHN_RP_ID", "").strip()
+        if not rp_id:
+            parsed = urlparse(origins[0])
+            rp_id = parsed.hostname or "localhost"
+        return rp_id, rp_name, origins
+
+    @app.post("/api/auth/passkey/register/options")
+    def passkey_register_options(
+        request: Request,
+        player: dict[str, Any] = Depends(require_player),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        try:
+            from webauthn import generate_registration_options, options_to_json
+            from webauthn.helpers import base64url_to_bytes
+            from webauthn.helpers.structs import (
+                AuthenticatorSelectionCriteria,
+                PublicKeyCredentialDescriptor,
+                ResidentKeyRequirement,
+                UserVerificationRequirement,
+            )
+        except ImportError as exc:
+            raise HTTPException(status_code=501, detail="Passkey support requires the 'webauthn' package") from exc
+
+        rp_id, rp_name, _origins = _webauthn_rp(request)
+        existing = db.list_passkey_credentials(player["id"])
+        exclude_creds = [
+            PublicKeyCredentialDescriptor(id=base64url_to_bytes(c["credential_id"]))
+            for c in existing
+        ]
+        opts = generate_registration_options(
+            rp_id=rp_id,
+            rp_name=rp_name,
+            user_id=str(player["id"]).encode("utf-8"),
+            user_name=player["username"],
+            user_display_name=player["display_name"] or player["username"],
+            exclude_credentials=exclude_creds,
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.PREFERRED,
+                user_verification=UserVerificationRequirement.PREFERRED,
+            ),
+        )
+        challenge_id = secrets.token_urlsafe(24)
+        db.save_webauthn_challenge(challenge_id, opts.challenge, "register", player_id=player["id"])
+        return {"challenge_id": challenge_id, "options": json.loads(options_to_json(opts))}
+
+    @app.post("/api/auth/passkey/register/verify")
+    def passkey_register_verify(
+        req: PasskeyRegisterVerifyReq,
+        request: Request,
+        player: dict[str, Any] = Depends(require_player),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        try:
+            from webauthn import verify_registration_response
+            from webauthn.helpers import bytes_to_base64url
+        except ImportError as exc:
+            raise HTTPException(status_code=501, detail="Passkey support requires the 'webauthn' package") from exc
+
+        rec = db.consume_webauthn_challenge(req.challenge_id, "register")
+        if rec is None:
+            raise HTTPException(status_code=400, detail="Invalid or expired passkey challenge")
+        challenge, ch_player_id = rec
+        if ch_player_id != player["id"]:
+            raise HTTPException(status_code=403, detail="Challenge does not match active user")
+
+        rp_id, _rp_name, origins = _webauthn_rp(request)
+        try:
+            verified = verify_registration_response(
+                credential=req.credential,
+                expected_challenge=challenge,
+                expected_rp_id=rp_id,
+                expected_origin=origins,
+                require_user_verification=False,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Passkey registration failed: {exc}") from exc
+
+        cred_id = bytes_to_base64url(verified.credential_id)
+        transports_raw = (req.credential.get("response") or {}).get("transports") or []
+        transports = [str(t)[:24] for t in transports_raw if isinstance(t, str)][:8]
+        try:
+            db.add_passkey_credential(
+                player["id"],
+                cred_id,
+                verified.credential_public_key,
+                verified.sign_count,
+                transports=transports,
+                nickname=req.nickname,
+            )
+        except Exception as exc:
+            if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
+                raise HTTPException(status_code=409, detail="Passkey already registered") from exc
+            raise
+        return {"ok": True, "credential_id": cred_id, "passkeys": db.list_passkey_credentials(player["id"])}
+
+    @app.post("/api/auth/passkey/login/options")
+    def passkey_login_options(
+        request: Request,
+        req: PasskeyLoginOptionsReq | None = None,
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        try:
+            from webauthn import generate_authentication_options, options_to_json
+            from webauthn.helpers import base64url_to_bytes
+            from webauthn.helpers.structs import (
+                PublicKeyCredentialDescriptor,
+                UserVerificationRequirement,
+            )
+        except ImportError as exc:
+            raise HTTPException(status_code=501, detail="Passkey support requires the 'webauthn' package") from exc
+
+        rp_id, _rp_name, _origins = _webauthn_rp(request)
+        allow_creds: list[PublicKeyCredentialDescriptor] | None = None
+        if req and req.username and req.username.strip():
+            found = db.list_passkey_ids_for_username(req.username)
+            if not found:
+                raise HTTPException(status_code=404, detail="No passkeys registered for that user")
+            allow_creds = [
+                PublicKeyCredentialDescriptor(id=base64url_to_bytes(cid))
+                for cid, _transports in found
+            ]
+        opts = generate_authentication_options(
+            rp_id=rp_id,
+            allow_credentials=allow_creds,
+            user_verification=UserVerificationRequirement.PREFERRED,
+        )
+        challenge_id = secrets.token_urlsafe(24)
+        db.save_webauthn_challenge(challenge_id, opts.challenge, "authenticate", player_id=None)
+        return {"challenge_id": challenge_id, "options": json.loads(options_to_json(opts))}
+
+    @app.post("/api/auth/passkey/login/verify")
+    def passkey_login_verify(
+        req: PasskeyLoginVerifyReq,
+        request: Request,
+        response: Response,
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        try:
+            from webauthn import verify_authentication_response
+        except ImportError as exc:
+            raise HTTPException(status_code=501, detail="Passkey support requires the 'webauthn' package") from exc
+
+        rec = db.consume_webauthn_challenge(req.challenge_id, "authenticate")
+        if rec is None:
+            raise HTTPException(status_code=400, detail="Invalid or expired passkey challenge")
+        challenge, _ = rec
+
+        cred_id = str(req.credential.get("id") or "")
+        if not cred_id:
+            raise HTTPException(status_code=400, detail="Missing credential id")
+        stored = db.get_passkey_with_player(cred_id)
+        if stored is None:
+            raise HTTPException(status_code=401, detail="Unknown passkey")
+
+        rp_id, _rp_name, origins = _webauthn_rp(request)
+        try:
+            verified = verify_authentication_response(
+                credential=req.credential,
+                expected_challenge=challenge,
+                expected_rp_id=rp_id,
+                expected_origin=origins,
+                credential_public_key=stored["public_key"],
+                credential_current_sign_count=stored["sign_count"],
+                require_user_verification=False,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail=f"Passkey verification failed: {exc}") from exc
+
+        db.touch_passkey_sign_count(cred_id, verified.new_sign_count)
+        player = stored["player"]
+        token = db.create_session(player["id"], days=session_days)
+        _set_session_cookie(response, token)
+        return {"player": player}
+
+    @app.get("/api/auth/passkeys")
+    def list_passkeys(
+        player: dict[str, Any] = Depends(require_player),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        return {"passkeys": db.list_passkey_credentials(player["id"])}
+
+    @app.delete("/api/auth/passkeys/{credential_id}")
+    def delete_passkey(
+        credential_id: str,
+        player: dict[str, Any] = Depends(require_player),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        if not db.delete_passkey_credential(player["id"], credential_id):
+            raise HTTPException(status_code=404, detail="Passkey not found")
+        return {"ok": True}
 
     @app.get("/api/sync")
     def get_sync(player: dict[str, Any] = Depends(require_player), db: Any = Depends(get_store)) -> dict[str, Any]:

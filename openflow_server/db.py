@@ -825,3 +825,149 @@ class PostgresStore:
                 deleted = cur.rowcount > 0
             conn.commit()
         return deleted
+
+    def save_webauthn_challenge(
+        self,
+        challenge_id: str,
+        challenge: bytes,
+        kind: str,
+        player_id: int | None = None,
+        ttl_s: int = 300,
+    ) -> None:
+        expires = datetime.now(timezone.utc) + timedelta(seconds=ttl_s)
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM webauthn_challenges WHERE expires_at <= NOW()")
+                cur.execute(
+                    """
+                    INSERT INTO webauthn_challenges (challenge_id, player_id, kind, challenge, expires_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (challenge_id, player_id, kind, challenge, expires),
+                )
+            conn.commit()
+
+    def consume_webauthn_challenge(self, challenge_id: str, kind: str) -> tuple[bytes, int | None] | None:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM webauthn_challenges
+                    WHERE challenge_id = %s AND kind = %s AND expires_at > NOW()
+                    RETURNING challenge, player_id
+                    """,
+                    (challenge_id, kind),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        if row is None:
+            return None
+        return bytes(row[0]), row[1]
+
+    def add_passkey_credential(
+        self,
+        player_id: int,
+        credential_id: str,
+        public_key: bytes,
+        sign_count: int,
+        transports: list[str] | None = None,
+        nickname: str = "Passkey",
+    ) -> None:
+        clean_name = (nickname or "Passkey").strip()[:40] or "Passkey"
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO passkey_credentials (credential_id, player_id, public_key, sign_count, transports, nickname)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (credential_id, player_id, public_key, int(sign_count), list(transports or []), clean_name),
+                )
+            conn.commit()
+
+    def list_passkey_credentials(self, player_id: int) -> list[dict[str, Any]]:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT credential_id, nickname, transports, sign_count, created_at, last_used_at
+                    FROM passkey_credentials
+                    WHERE player_id = %s
+                    ORDER BY created_at DESC
+                    """,
+                    (player_id,),
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "credential_id": r[0],
+                "nickname": r[1],
+                "transports": list(r[2] or []),
+                "sign_count": r[3],
+                "created_at": _iso(r[4]),
+                "last_used_at": _iso(r[5]),
+            }
+            for r in rows
+        ]
+
+    def list_passkey_ids_for_username(self, username: str) -> list[tuple[str, list[str]]]:
+        uname = username.strip().lower()
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT pc.credential_id, pc.transports
+                    FROM passkey_credentials pc
+                    JOIN players p ON p.id = pc.player_id
+                    WHERE p.username = %s
+                    """,
+                    (uname,),
+                )
+                return [(r[0], list(r[1] or [])) for r in cur.fetchall()]
+
+    def get_passkey_with_player(self, credential_id: str) -> dict[str, Any] | None:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT pc.credential_id, pc.public_key, pc.sign_count,
+                           p.id, p.username, p.display_name, p.is_admin
+                    FROM passkey_credentials pc
+                    JOIN players p ON p.id = pc.player_id
+                    WHERE pc.credential_id = %s
+                    """,
+                    (credential_id,),
+                )
+                row = cur.fetchone()
+        if row is None:
+            return None
+        return {
+            "credential_id": row[0],
+            "public_key": bytes(row[1]),
+            "sign_count": int(row[2]),
+            "player": {"id": row[3], "username": row[4], "display_name": row[5], "is_admin": bool(row[6])},
+        }
+
+    def touch_passkey_sign_count(self, credential_id: str, new_sign_count: int) -> None:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE passkey_credentials
+                    SET sign_count = %s, last_used_at = NOW()
+                    WHERE credential_id = %s
+                    """,
+                    (int(new_sign_count), credential_id),
+                )
+            conn.commit()
+
+    def delete_passkey_credential(self, player_id: int, credential_id: str) -> bool:
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM passkey_credentials WHERE player_id = %s AND credential_id = %s",
+                    (player_id, credential_id),
+                )
+                deleted = cur.rowcount > 0
+            conn.commit()
+        return deleted

@@ -63,6 +63,8 @@ class _FakeStore:
         self.players: dict[str, dict] = {}
         self.sessions: dict[str, dict] = {}
         self.progress: dict[tuple[int, str, int], dict] = {}
+        self.passkeys: dict[str, dict] = {}
+        self.challenges: dict[str, tuple[bytes, str, int | None]] = {}
         self._next_id = 1
 
     def register_player(self, username: str, password: str, display_name: str | None = None) -> dict:
@@ -116,6 +118,62 @@ class _FakeStore:
 
     def leaderboard_streaks(self, signed_in: bool, limit: int, me_id: int | None) -> dict:
         return {"entries": [], "me_rank": None, "detailed": signed_in}
+
+    def save_webauthn_challenge(self, challenge_id: str, challenge: bytes, kind: str, player_id: int | None = None, ttl_s: int = 300) -> None:
+        self.challenges[challenge_id] = (challenge, kind, player_id)
+
+    def consume_webauthn_challenge(self, challenge_id: str, kind: str) -> tuple[bytes, int | None] | None:
+        rec = self.challenges.pop(challenge_id, None)
+        if rec is None or rec[1] != kind:
+            return None
+        return rec[0], rec[2]
+
+    def add_passkey_credential(self, player_id: int, credential_id: str, public_key: bytes, sign_count: int, transports: list[str] | None = None, nickname: str = "Passkey") -> None:
+        self.passkeys[credential_id] = {
+            "credential_id": credential_id,
+            "player_id": player_id,
+            "public_key": public_key,
+            "sign_count": sign_count,
+            "transports": list(transports or []),
+            "nickname": nickname,
+            "created_at": "2026-12-28T00:00:00+00:00",
+            "last_used_at": None,
+        }
+
+    def list_passkey_credentials(self, player_id: int) -> list[dict]:
+        return [
+            {k: v for k, v in rec.items() if k not in ("public_key", "player_id")}
+            for rec in self.passkeys.values()
+            if rec["player_id"] == player_id
+        ]
+
+    def list_passkey_ids_for_username(self, username: str) -> list[tuple[str, list[str]]]:
+        p = self.players.get(username.lower())
+        if not p:
+            return []
+        return [(cid, rec["transports"]) for cid, rec in self.passkeys.items() if rec["player_id"] == p["id"]]
+
+    def get_passkey_with_player(self, credential_id: str) -> dict | None:
+        rec = self.passkeys.get(credential_id)
+        if not rec:
+            return None
+        p = next(v for v in self.players.values() if v["id"] == rec["player_id"])
+        return {
+            "credential_id": rec["credential_id"],
+            "public_key": rec["public_key"],
+            "sign_count": rec["sign_count"],
+            "player": {k: p[k] for k in ("id", "username", "display_name", "is_admin")},
+        }
+
+    def touch_passkey_sign_count(self, credential_id: str, new_sign_count: int) -> None:
+        self.passkeys[credential_id]["sign_count"] = new_sign_count
+
+    def delete_passkey_credential(self, player_id: int, credential_id: str) -> bool:
+        rec = self.passkeys.get(credential_id)
+        if not rec or rec["player_id"] != player_id:
+            return False
+        del self.passkeys[credential_id]
+        return True
 
 
 def test_server_api_auth_sync_and_leaderboard_visibility() -> None:
@@ -315,7 +373,7 @@ def test_alembic_migrations_offline_sql_and_heads() -> None:
     cfg.set_main_option("script_location", str(root / "openflow_server" / "migrations"))
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0002_indexes_and_player_stats"]
+    assert script.get_heads() == ["0003_passkeys"]
 
     up_buf = io.StringIO()
     cfg.output_buffer = up_buf
@@ -332,6 +390,8 @@ def test_alembic_migrations_offline_sql_and_heads() -> None:
         "achievements",
         "player_settings",
         "site_metrics_daily",
+        "passkey_credentials",
+        "webauthn_challenges",
     ):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in up_sql
 
@@ -340,3 +400,74 @@ def test_alembic_migrations_offline_sql_and_heads() -> None:
     command.downgrade(cfg, "0001_initial_schema:base", sql=True)
     down_sql = down_buf.getvalue()
     assert "DROP TABLE IF EXISTS players CASCADE" in down_sql
+
+
+def test_server_passkey_endpoints_and_challenge_lifecycle(monkeypatch) -> None:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("webauthn")
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from openflow_server.app import create_app
+
+    store = _FakeStore()
+    client = TestClient(create_app(store=store))
+
+    # Registration options require auth
+    assert client.post("/api/auth/passkey/register/options").status_code == 401
+
+    assert client.post("/api/auth/register", json={"username": "alice", "password": "secretpassword"}).status_code == 200
+    reg_opts = client.post("/api/auth/passkey/register/options", headers={"Origin": "http://localhost:8000"})
+    assert reg_opts.status_code == 200
+    data = reg_opts.json()
+    assert data["options"]["rp"]["id"] == "localhost"
+    ch_id = data["challenge_id"]
+
+    monkeypatch.setattr(
+        "webauthn.verify_registration_response",
+        lambda **kwargs: SimpleNamespace(credential_id=b"cred-1234", credential_public_key=b"pk-bytes", sign_count=1),
+    )
+    verify = client.post(
+        "/api/auth/passkey/register/verify",
+        headers={"Origin": "http://localhost:8000"},
+        json={"challenge_id": ch_id, "nickname": "Laptop", "credential": {"id": "Y3JlZC0xMjM0", "response": {"transports": ["internal"]}}},
+    )
+    assert verify.status_code == 200
+    cred_id = verify.json()["credential_id"]
+    assert len(verify.json()["passkeys"]) == 1
+
+    # Challenge cannot be replayed
+    replay = client.post(
+        "/api/auth/passkey/register/verify",
+        headers={"Origin": "http://localhost:8000"},
+        json={"challenge_id": ch_id, "nickname": "Laptop", "credential": {"id": cred_id, "response": {}}},
+    )
+    assert replay.status_code == 400
+
+    # Logout and sign in with passkey (username-scoped + unknown user rejected)
+    client.post("/api/auth/logout")
+    assert client.post("/api/auth/passkey/login/options", json={"username": "nobody"}).status_code == 404
+    login_opts = client.post("/api/auth/passkey/login/options", json={"username": "alice"})
+    assert login_opts.status_code == 200
+    assert len(login_opts.json()["options"]["allowCredentials"]) == 1
+    lch_id = login_opts.json()["challenge_id"]
+
+    monkeypatch.setattr(
+        "webauthn.verify_authentication_response",
+        lambda **kwargs: SimpleNamespace(new_sign_count=2),
+    )
+    login_verify = client.post(
+        "/api/auth/passkey/login/verify",
+        headers={"Origin": "http://localhost:8000"},
+        json={"challenge_id": lch_id, "credential": {"id": cred_id, "response": {}}},
+    )
+    assert login_verify.status_code == 200
+    assert login_verify.json()["player"]["username"] == "alice"
+    assert store.passkeys[cred_id]["sign_count"] == 2
+
+    # List & delete passkey
+    assert len(client.get("/api/auth/passkeys").json()["passkeys"]) == 1
+    assert client.delete(f"/api/auth/passkeys/{cred_id}").status_code == 200
+    assert client.get("/api/auth/passkeys").json()["passkeys"] == []
+    assert client.delete(f"/api/auth/passkeys/{cred_id}").status_code == 404

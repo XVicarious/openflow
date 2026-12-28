@@ -101,3 +101,24 @@ CREATE TABLE IF NOT EXISTS site_metrics_daily (
     guest_trials INT NOT NULL DEFAULT 0,
     user_trials  INT NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS passkey_credentials (
+    credential_id TEXT PRIMARY KEY,
+    player_id     BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    public_key    BYTEA NOT NULL,
+    sign_count    INT NOT NULL DEFAULT 0,
+    transports    TEXT[] NOT NULL DEFAULT '{}',
+    nickname      TEXT NOT NULL DEFAULT 'Passkey',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_player ON passkey_credentials(player_id);
+
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    challenge_id TEXT PRIMARY KEY,
+    player_id    BIGINT REFERENCES players(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,
+    challenge    BYTEA NOT NULL,
+    expires_at   TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges(expires_at);
