@@ -16,7 +16,7 @@ from openflow.geometry import (
     generate_warps,
     verify_solution_paths,
 )
-from openflow.solvers import sat_available, solve_puzzle, solve_puzzle_sat
+from openflow.solvers import sat_available, solve_puzzle, solve_puzzle_cpsat, solve_puzzle_sat
 
 
 def _partition_state_viable_flat(
@@ -1961,12 +1961,25 @@ def _solve_worker(
     links: list[WallEdge] | None = None,
     strict_unique: bool = True,
 ) -> dict:
+    use_cpsat = solver_backend == "cpsat"
     use_sat = solver_backend == "sat" or (
         solver_backend == "auto"
         and sat_available()
         and (rows * cols >= 49 or (not fill_all and rows * cols >= 36))
     )
-    if use_sat:
+    if use_cpsat:
+        sols, solve_nodes, solve_capped = solve_puzzle_cpsat(
+            rows=rows,
+            cols=cols,
+            endpoints=endpoints,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            max_solutions=max_solutions,
+            max_nodes=max_solver_nodes,
+            walls=walls,
+            warps=warps,
+        )
+    elif use_sat:
         sols, solve_nodes, solve_capped = solve_puzzle_sat(
             rows=rows,
             cols=cols,
@@ -2001,7 +2014,19 @@ def _solve_worker(
             verified_sols.append(sol)
     if strict_unique and forbid_self_touch and len(verified_sols) == 1 and not solve_capped:
         loose_max = max(2, max_solutions)
-        if use_sat:
+        if use_cpsat:
+            loose_sols, loose_nodes, loose_capped = solve_puzzle_cpsat(
+                rows=rows,
+                cols=cols,
+                endpoints=endpoints,
+                fill_all=fill_all,
+                forbid_self_touch=False,
+                max_solutions=loose_max,
+                max_nodes=max_solver_nodes,
+                walls=walls,
+                warps=warps,
+            )
+        elif use_sat:
             loose_sols, loose_nodes, loose_capped = solve_puzzle_sat(
                 rows=rows,
                 cols=cols,

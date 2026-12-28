@@ -98,7 +98,7 @@ class GenJobReq(BaseModel):
     warp_count: int | None = Field(default=None, ge=0, le=200)
     link_mode: str = Field(default="none", pattern=r"^(none|pairs|chain|loop|multi_loop|single_line)$")
     link_count: int | None = Field(default=None, ge=0, le=200)
-    solver: str = Field(default="auto", pattern=r"^(auto|backtrack|sat)$")
+    solver: str = Field(default="auto", pattern=r"^(auto|backtrack|sat|cpsat)$")
     seed: int | None = None
     max_seconds: int = Field(default=180, ge=5, le=1800)
     output_name: str = Field(default="staging-job", pattern=r"^[a-zA-Z0-9_.-]+$")

@@ -84,9 +84,11 @@ from openflow.geometry import (
 from openflow.solvers import (
     _at_least_k_clauses,
     _at_most_k_clauses,
+    cpsat_available,
     sat_available,
     solve_bridge_puzzle_sat,
     solve_puzzle,
+    solve_puzzle_cpsat,
     solve_puzzle_sat,
 )
 
@@ -121,6 +123,7 @@ __all__ = [
     "color_rules_key",
     "compute_level_metrics",
     "compute_scaled_budgets",
+    "cpsat_available",
     "endpoints_to_grid",
     "extract_links",
     "format_grid",
@@ -149,6 +152,7 @@ __all__ = [
     "should_skip_cached",
     "solve_bridge_puzzle_sat",
     "solve_puzzle",
+    "solve_puzzle_cpsat",
     "solve_puzzle_sat",
     "touches_own_path_illegally",
     "verify_bridge_solution",
@@ -293,6 +297,10 @@ def _parse_generation_config(cfg: dict) -> dict:
     if solver_backend == "sat" and not sat_available():
         raise RuntimeError(
             "solver='sat' requires python-sat. Install it with: uv sync --extra sat"
+        )
+    if solver_backend == "cpsat" and not cpsat_available():
+        raise RuntimeError(
+            "solver='cpsat' requires ortools. Install it with: uv sync --extra ortools"
         )
     max_gen_nodes, max_solver_nodes = compute_scaled_budgets(
         rows, cols, base_gen_nodes, base_solver_nodes, scale_budgets
@@ -1206,10 +1214,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_group.add_argument(
         "--solver",
-        choices=("auto", "dfs", "backtrack", "sat"),
+        choices=("auto", "dfs", "backtrack", "sat", "cpsat"),
         type=str.lower,
         default=_UNSET,
-        help="Override solver backend: 'auto', 'dfs' (or 'backtrack'), or 'sat' (requires python-sat) (solver).",
+        help="Override solver backend: 'auto', 'dfs' (or 'backtrack'), 'sat' (python-sat), or 'cpsat' (ortools) (solver).",
     )
 
     cache_group = parser.add_argument_group("Cache & Output")
@@ -1385,8 +1393,8 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
     solver_val = str(merged.get("solver", "auto")).lower()
     if solver_val == "backtrack":
         merged["solver"] = "dfs"
-    elif solver_val not in ("auto", "dfs", "sat"):
-        raise ValueError("solver must be one of: auto, dfs, backtrack, sat")
+    elif solver_val not in ("auto", "dfs", "sat", "cpsat"):
+        raise ValueError("solver must be one of: auto, dfs, backtrack, sat, cpsat")
 
     workers = merged.get("workers")
     if workers is not None and int(workers) < 1:

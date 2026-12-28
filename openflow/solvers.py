@@ -1,6 +1,8 @@
-"""Puzzle solvers: flat 1D DFS backtracking and optional python-sat CEGAR solver."""
+"""Puzzle solvers: flat 1D DFS backtracking, optional python-sat CEGAR, and optional OR-Tools CP-SAT."""
 
 from __future__ import annotations
+
+from typing import Any
 
 from openflow.geometry import (
     Coord,
@@ -728,5 +730,211 @@ def solve_bridge_puzzle_sat(
             sat.add_clause(block_clause)
     finally:
         sat.delete()
+
+    return solutions, conflicts, hit_limit
+
+
+def cpsat_available() -> bool:
+    """Return True if optional OR-Tools CP-SAT is installed and importable."""
+    try:
+        from ortools.sat.python import cp_model  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def solve_puzzle_cpsat(
+    rows: int,
+    cols: int,
+    endpoints: dict[int, tuple[Coord, Coord]],
+    fill_all: bool,
+    forbid_self_touch: bool,
+    max_solutions: int = 2,
+    max_nodes: int = 150000,
+    max_time_s: float = 0.0,
+    walls: object = None,
+    warps: object = None,
+    blocked: object = None,
+) -> tuple[list[list[list[int]]], int, bool]:
+    """Solve a Flow Free puzzle using OR-Tools CP-SAT with lazy cycle elimination."""
+    from ortools.sat.python import cp_model
+
+    total_cells = rows * cols
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
+    orig_colors = sorted(endpoints.keys())
+    num_colors = len(orig_colors)
+
+    if num_colors == 0:
+        return ([[[-1] * cols for _ in range(rows)]] if not fill_all else []), 0, False
+
+    ep_color: dict[int, int] = {}
+    for ci, orig_c in enumerate(orig_colors):
+        (sr, sc), (er, ec) = endpoints[orig_c]
+        ep_color[sr * cols + sc] = ci
+        ep_color[er * cols + ec] = ci
+
+    model = cp_model.CpModel()
+    x = [[model.new_bool_var(f"x_{i}_{c}") for c in range(num_colors)] for i in range(total_cells)]
+
+    edge_var: dict[tuple[int, int], Any] = {}
+    inc: list[list[Any]] = [[] for _ in range(total_cells)]
+    for r in range(rows):
+        for c in range(cols):
+            u = r * cols + c
+            if u in blocked_set:
+                continue
+            if r + 1 < rows:
+                v = u + cols
+                if v not in blocked_set and (u, v) not in wall_set:
+                    ev = model.new_bool_var(f"e_{u}_{v}")
+                    edge_var[(u, v)] = ev
+                    inc[u].append(ev)
+                    inc[v].append(ev)
+            if c + 1 < cols:
+                v = u + 1
+                if v not in blocked_set and (u, v) not in wall_set:
+                    ev = model.new_bool_var(f"e_{u}_{v}")
+                    edge_var[(u, v)] = ev
+                    inc[u].append(ev)
+                    inc[v].append(ev)
+    for u, v in sorted(warp_set):
+        if u in blocked_set or v in blocked_set:
+            continue
+        if (u, v) not in edge_var:
+            ev = model.new_bool_var(f"w_{u}_{v}")
+            edge_var[(u, v)] = ev
+            inc[u].append(ev)
+            inc[v].append(ev)
+
+    occ = None if fill_all else [model.new_bool_var(f"o_{i}") for i in range(total_cells)]
+
+    # 1. Color assignment per cell.
+    for i in range(total_cells):
+        xi = x[i]
+        if i in blocked_set:
+            for v in xi:
+                model.add(v == 0)
+            if occ is not None:
+                model.add(occ[i] == 0)
+            continue
+        fixed_c = ep_color.get(i)
+        if fixed_c is not None:
+            for c, v in enumerate(xi):
+                model.add(v == (1 if c == fixed_c else 0))
+            if occ is not None:
+                model.add(occ[i] == 1)
+        elif fill_all:
+            model.add(sum(xi) == 1)
+        else:
+            assert occ is not None
+            model.add(sum(xi) == occ[i])
+
+    # 2. Degree constraints on active edges.
+    for i in range(total_cells):
+        if i in blocked_set:
+            continue
+        ev_list = inc[i]
+        if i in ep_color:
+            model.add(sum(ev_list) == 1)
+        elif fill_all:
+            model.add(sum(ev_list) == 2)
+        else:
+            assert occ is not None
+            model.add(sum(ev_list) == 2 * occ[i])
+
+    # 3. Edge <-> same-color linking (and optional forbid_self_touch).
+    for (u, v), ev in edge_var.items():
+        xu = x[u]
+        xv = x[v]
+        for c in range(num_colors):
+            model.add(xu[c] == xv[c]).only_enforce_if(ev)
+            if forbid_self_touch:
+                model.add_bool_or([~xu[c], ~xv[c], ev])
+
+    edge_items = list(edge_var.items())
+    solutions: list[list[list[int]]] = []
+    seen_grids: set[tuple[int, ...]] = set()
+    conflicts = 0
+    hit_limit = False
+
+    while len(solutions) < max_solutions:
+        solver = cp_model.CpSolver()
+        solver.parameters.num_search_workers = 1
+        if max_time_s > 0:
+            solver.parameters.max_time_in_seconds = max_time_s
+        elif max_nodes > 0:
+            solver.parameters.max_time_in_seconds = max(2.0, min(60.0, max_nodes / 5000.0))
+
+        status = solver.solve(model)
+        conflicts += int(solver.num_conflicts)
+        if status == cp_model.UNKNOWN:
+            hit_limit = True
+            break
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            break
+
+        # Build adjacency from active edges and eliminate disconnected cycles lazily.
+        adj: list[list[tuple[int, Any]]] = [[] for _ in range(total_cells)]
+        for (u, v), ev in edge_items:
+            if solver.value(ev):
+                adj[u].append((v, ev))
+                adj[v].append((u, ev))
+
+        visited = bytearray(total_cells)
+        cycle_found = False
+        for start in range(total_cells):
+            if visited[start] or not adj[start]:
+                continue
+            comp_edges: list[Any] = []
+            seen_ev_ids: set[int] = set()
+            has_endpoint = False
+            stack = [start]
+            visited[start] = 1
+            while stack:
+                cur = stack.pop()
+                if cur in ep_color:
+                    has_endpoint = True
+                for nxt, ev in adj[cur]:
+                    if id(ev) not in seen_ev_ids:
+                        seen_ev_ids.add(id(ev))
+                        comp_edges.append(ev)
+                    if not visited[nxt]:
+                        visited[nxt] = 1
+                        stack.append(nxt)
+            if not has_endpoint and comp_edges:
+                model.add_bool_or([~ev for ev in comp_edges])
+                cycle_found = True
+
+        if cycle_found:
+            continue
+
+        # Valid cycle-free solution: extract color grid and add blocking clause.
+        flat_grid = [-1] * total_cells
+        block_lits: list[Any] = []
+        for i in range(total_cells):
+            xi = x[i]
+            assigned = -1
+            for c in range(num_colors):
+                if solver.value(xi[c]):
+                    assigned = c
+                    break
+            if assigned != -1:
+                flat_grid[i] = orig_colors[assigned]
+            if i not in ep_color and i not in blocked_set:
+                if assigned == -1:
+                    block_lits.extend(xi)
+                else:
+                    block_lits.append(~xi[assigned])
+
+        sig = tuple(flat_grid)
+        if sig not in seen_grids:
+            seen_grids.add(sig)
+            solutions.append([flat_grid[r * cols : (r + 1) * cols] for r in range(rows)])
+
+        if not block_lits:
+            break
+        model.add_bool_or(block_lits)
 
     return solutions, conflicts, hit_limit

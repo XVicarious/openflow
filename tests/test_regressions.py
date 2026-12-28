@@ -984,3 +984,50 @@ if (!threw) process.exit(2);
 """
     res = subprocess.run(["node", "-e", script, raw.hex()], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr
+
+
+def test_solver_cpsat_parity_if_installed() -> None:
+    pytest.importorskip("ortools")
+    import random
+
+    from openflow.generators import generate_partition, generate_walls_for_solution, generate_warps
+    from openflow.solvers import cpsat_available, solve_puzzle, solve_puzzle_cpsat
+
+    assert cpsat_available() is True
+
+    # 1. Standard 5x5 fill_all + forbid_self_touch
+    res, _, _ = generate_partition(5, 5, 4, True, True, 3, None, random.Random(11), max_nodes=40000)
+    assert res is not None
+    sol_grid, eps = res
+    s_dfs, _, _ = solve_puzzle(5, 5, eps, True, True, max_solutions=2)
+    s_cp, _, _ = solve_puzzle_cpsat(5, 5, eps, True, True, max_solutions=2)
+    assert len(s_cp) == len(s_dfs) >= 1
+    assert {tuple(tuple(r) for r in g) for g in s_cp} == {tuple(tuple(r) for r in g) for g in s_dfs}
+
+    # 2. With walls and warps
+    walls = generate_walls_for_solution(5, 5, "random", 4, sol_grid, random.Random(3))
+    s_dfs_w, _, _ = solve_puzzle(5, 5, eps, True, True, max_solutions=2, walls=walls)
+    s_cp_w, _, _ = solve_puzzle_cpsat(5, 5, eps, True, True, max_solutions=2, walls=walls)
+    assert len(s_cp_w) == len(s_dfs_w)
+
+    warps = generate_warps(5, 5, "horizontal", None, random.Random(4))
+    res_w, _, _ = generate_partition(5, 5, 4, True, True, 3, None, random.Random(21), max_nodes=40000, warps=set(warps))
+    assert res_w is not None
+    _, eps_w = res_w
+    s_dfs_wp, _, _ = solve_puzzle(5, 5, eps_w, True, True, max_solutions=2, warps=warps)
+    s_cp_wp, _, _ = solve_puzzle_cpsat(5, 5, eps_w, True, True, max_solutions=2, warps=warps)
+    assert len(s_cp_wp) == len(s_dfs_wp) >= 1
+
+    # 3. Partial fill (fill_all=False) + self-touch allowed + blocked corner
+    blocked = {(0, 0)}
+    eps_small = {0: ((0, 1), (2, 1)), 1: ((0, 2), (2, 2))}
+    s_dfs_p, _, _ = solve_puzzle(3, 3, eps_small, False, False, max_solutions=2, blocked=blocked)
+    s_cp_p, _, _ = solve_puzzle_cpsat(3, 3, eps_small, False, False, max_solutions=2, blocked=blocked)
+    assert len(s_cp_p) == len(s_dfs_p) >= 1
+
+    # 4. CLI accepts --solver cpsat
+    import flow_generator as fg
+
+    parser = fg.build_parser()
+    merged = fg.apply_cli_overrides({"rows": 5, "cols": 5}, parser.parse_args(["--solver", "cpsat"]))
+    assert merged["solver"] == "cpsat"
