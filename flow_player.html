@@ -285,7 +285,14 @@
           <button id="btnViewerMode" class="px-2.5 py-1 text-[11px] font-mono rounded-lg border transition cursor-pointer shrink-0">Off</button>
         </div>
         <div class="pt-2 border-t border-zinc-800 space-y-2">
-          <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Stats &amp; Achievements</div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Stats &amp; Achievements</div>
+            <div class="flex items-center gap-1.5">
+              <button id="btnExportSave" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Export Save</button>
+              <button id="btnImportSave" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Import Save</button>
+              <input id="importSaveInput" aria-label="Import save JSON file" type="file" accept=".json,application/json" class="hidden" />
+            </div>
+          </div>
           <div id="settingsStatsSummary" class="text-[11px] font-mono text-zinc-300"></div>
           <div id="settingsBadges" class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono"></div>
         </div>
@@ -6181,6 +6188,93 @@
     });
     if ($('btnAuthPasskey')) $('btnAuthPasskey').addEventListener('click', loginWithPasskey);
     if ($('btnAddPasskey')) $('btnAddPasskey').addEventListener('click', registerPasskey);
+    $('btnExportSave').addEventListener('click', () => {
+      const payload = {
+        format: 'openflow-save',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        ...collectLocalSyncPayload(),
+        trial_best: Number(storeGet(TRIAL_KEY) || 0),
+      };
+      const day = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `openflow-save-${day}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Save exported!');
+    });
+
+    function mergeImportedSave(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('Save file must be a JSON object');
+      }
+      if (raw.progress !== undefined && (typeof raw.progress !== 'object' || raw.progress === null || Array.isArray(raw.progress))) {
+        throw new Error('Invalid progress section in save file');
+      }
+      const prefix = `${STORAGE_PREFIX}id:`;
+      const mergedProg = {};
+      let importedCount = 0;
+      for (const [pid, levels] of Object.entries(raw.progress || {})) {
+        if (!levels || typeof levels !== 'object' || Array.isArray(levels)) continue;
+        const cur = Object.assign({}, storeGetObj(`${prefix}${pid}`) || {});
+        for (const [idxKey, rec] of Object.entries(levels)) {
+          if (!rec || typeof rec !== 'object' || !rec.solved) continue;
+          const prev = cur[idxKey];
+          const mv = Math.max(1, Number(rec.moves) || 1);
+          const st = typeof rec.strokes === 'number' && rec.strokes >= 0 ? Math.floor(rec.strokes) : null;
+          const perf = Boolean(rec.perfect);
+          if (!prev || !prev.solved) {
+            cur[idxKey] = { solved: true, moves: mv, strokes: st, perfect: perf };
+          } else {
+            const bestSt = prev.strokes == null ? st : (st == null ? prev.strokes : Math.min(prev.strokes, st));
+            cur[idxKey] = {
+              solved: true,
+              moves: Math.min(prev.moves ?? mv, mv),
+              strokes: bestSt,
+              perfect: Boolean(prev.perfect || perf),
+            };
+          }
+          importedCount++;
+        }
+        mergedProg[pid] = cur;
+      }
+      const curDaily = loadDailyState();
+      const rawDaily = raw.daily && typeof raw.daily === 'object' ? raw.daily : null;
+      const mergedDaily = rawDaily && rawDaily.lastDate ? {
+        streak: Math.max(curDaily.streak || 0, Number(rawDaily.streak) || 0),
+        bestStreak: Math.max(curDaily.bestStreak || 0, Number(rawDaily.bestStreak) || 0),
+        lastDate: curDaily.lastDate && curDaily.lastDate > rawDaily.lastDate ? curDaily.lastDate : rawDaily.lastDate,
+      } : null;
+      applyMergedSnapshot({
+        progress: mergedProg,
+        daily: mergedDaily,
+        weekly: Array.isArray(raw.weekly) ? raw.weekly : [],
+        trial_best: typeof raw.trial_best === 'number' ? raw.trial_best : undefined,
+      });
+      return importedCount;
+    }
+
+    $('btnImportSave').addEventListener('click', () => $('importSaveInput').click());
+    $('importSaveInput').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        const count = mergeImportedSave(data);
+        showToast(`Imported ${count} level record${count === 1 ? '' : 's'}!`);
+        if (apiAvailable && apiUser) await runCloudSync();
+      } catch (err) {
+        showToast('Import failed: ' + err.message, true);
+      }
+    });
+
     $('btnSyncNow').addEventListener('click', runCloudSync);
     document.querySelectorAll('#serverSyncSection button[data-lb]').forEach((btn) => {
       btn.addEventListener('click', async () => {
