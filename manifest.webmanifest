@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Flow Player",
-  "short_name": "Flow",
+  "name": "OpenFlow",
+  "short_name": "OpenFlow",
   "description": "Play a colorful collection of path-connecting puzzles.",
   "start_url": "./flow_player.html",
   "scope": "./",

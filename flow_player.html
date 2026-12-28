@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Flow Player</title>
+  <title>OpenFlow</title>
   <meta name="description" content="Play a colorful collection of path-connecting puzzles." />
+  <meta name="application-name" content="OpenFlow" />
   <meta name="theme-color" content="#09090b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Flow Player" />
+  <meta name="apple-mobile-web-app-title" content="OpenFlow" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
@@ -5963,7 +5964,7 @@
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./service-worker.js")
-          .catch((error) => console.warn("Flow Player service worker registration failed:", error));
+          .catch((error) => console.warn("OpenFlow service worker registration failed:", error));
       });
     }
 

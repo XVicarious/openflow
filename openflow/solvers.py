@@ -233,7 +233,7 @@ def solve_puzzle_sat(
     warps: object = None,
     blocked: object = None,
 ) -> tuple[list[list[list[int]]], int, bool]:
-    """Solve a Flow Free puzzle using python-sat with lazy cycle elimination."""
+    """Solve an OpenFlow puzzle using python-sat with lazy cycle elimination."""
     from pysat.solvers import Solver
 
     total_cells = rows * cols
@@ -756,7 +756,7 @@ def solve_puzzle_cpsat(
     warps: object = None,
     blocked: object = None,
 ) -> tuple[list[list[list[int]]], int, bool]:
-    """Solve a Flow Free puzzle using OR-Tools CP-SAT with lazy cycle elimination."""
+    """Solve an OpenFlow puzzle using OR-Tools CP-SAT with lazy cycle elimination."""
     from ortools.sat.python import cp_model
 
     total_cells = rows * cols

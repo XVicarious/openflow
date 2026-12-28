@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Configurable, parallel Flow Free / Numberlink level generator, solver, and auditor.
+Configurable, parallel OpenFlow level generator, solver, and auditor.
 Uses pure Python standard library (including sqlite3). All parameters live in config.json.
 """
 
@@ -1052,7 +1052,7 @@ def _parse_optional_str(raw: str) -> str | None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Configurable parallel Flow Free level generator. Any CLI option overrides the loaded JSON config."
+        description="Configurable parallel OpenFlow level generator. Any CLI option overrides the loaded JSON config."
     )
     parser.add_argument("--config", default="config.json", help="Path to JSON config file.")
     parser.add_argument(

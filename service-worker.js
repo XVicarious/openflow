@@ -13,7 +13,7 @@ async function cacheResponse(cache, request, response) {
   try {
     await cache.put(request, response.clone());
   } catch (error) {
-    console.warn("Flow Player could not cache a response:", error);
+    console.warn("OpenFlow could not cache a response:", error);
   }
 }
 

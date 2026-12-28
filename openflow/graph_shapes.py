@@ -1,4 +1,4 @@
-"""General graph/polygon board engine for Flow Free: Shapes-style non-grid puzzles.
+"""General graph/polygon board engine for non-grid path puzzles.
 
 Runtime is pure stdlib; optional `python-sat` is used only in `solve_graph_puzzle_sat`.
 """

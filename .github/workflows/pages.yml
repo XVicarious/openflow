@@ -1,4 +1,4 @@
-name: Deploy Flow Player to GitHub Pages
+name: Deploy OpenFlow to GitHub Pages
 
 on:
   push:
