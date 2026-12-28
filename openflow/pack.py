@@ -1251,8 +1251,60 @@ def _canon_d4_color(grid: list[list[int]], rows: int, cols: int) -> tuple[tuple[
 
 
 def _decode_pack_to_dicts(pack: dict) -> list[dict]:
-    """Convert a decoded FLPK pack dict into level dicts for audit/scoring."""
+    """Convert a decoded FLPK v1/v2 pack dict into level dicts for audit/scoring."""
     out: list[dict] = []
+    if pack.get("version") == VERSION_V2:
+        for rec in pack["levels"]:
+            is_graph = rec.get("board_kind") == "topology"
+            cells = rec["cells"]
+            rows = 1 if is_graph else int(rec["rows"])
+            cols = len(cells) if is_graph else int(rec["cols"])
+            puzzle = [[-1] * cols for _ in range(rows)]
+            sol = [[-1] * cols for _ in range(rows)]
+            blocked: list[list[int]] = []
+            for idx, b in enumerate(cells):
+                r, c = (0, idx) if is_graph else divmod(idx, cols)
+                if b == VOID_BYTE:
+                    blocked.append([r, c])
+                    continue
+                color = b & 0x7F
+                if color != EMPTY_BYTE:
+                    sol[r][c] = color
+                    if b & ENDPOINT_BIT:
+                        puzzle[r][c] = color
+            lvl: dict = {
+                "rows": rows,
+                "cols": cols,
+                "num_colors": int(rec["num_colors"]),
+                "fill_all": bool(rec.get("fill_all", pack["fill_all"])),
+                "forbid_self_touch": bool(rec.get("forbid_self_touch", pack["forbid_self_touch"])),
+                "puzzle": puzzle,
+                "solutions": [sol],
+            }
+            if is_graph:
+                lvl["board_kind"] = "topology"
+                lvl["topology_index"] = int(rec["topology_index"])
+            if blocked:
+                lvl["blocked"] = blocked
+            if rec.get("walls"):
+                lvl["walls"] = rec["walls"]
+            if rec.get("edge_walls"):
+                lvl["edge_walls"] = rec["edge_walls"]
+            if rec.get("warps"):
+                lvl["warps"] = rec["warps"]
+            if rec.get("links"):
+                lvl["links"] = rec["links"]
+            if rec.get("bridges"):
+                lvl["bridges"] = [[idx // cols, idx % cols] for idx, _, _ in rec["bridges"]]
+                lvl["bridge_colors"] = {f"{idx // cols},{idx % cols}": [hc, vc] for idx, hc, vc in rec["bridges"]}
+            if rec.get("graph_bridges"):
+                lvl["graph_bridges"] = rec["graph_bridges"]
+            for key in ("metrics", "par_moves", "target_time_s", "mode", "name"):
+                if key in rec:
+                    lvl[key] = rec[key]
+            out.append(lvl)
+        return out
+
     for rec in pack["levels"]:
         rows, cols, num_colors, cells = rec[0], rec[1], rec[2], rec[3]
         puzzle = [[-1] * cols for _ in range(rows)]
@@ -1264,7 +1316,7 @@ def _decode_pack_to_dicts(pack: dict) -> list[dict]:
                 sol[r][c] = color
                 if b & ENDPOINT_BIT:
                     puzzle[r][c] = color
-        lvl: dict = {
+        lvl = {
             "rows": rows,
             "cols": cols,
             "num_colors": num_colors,
@@ -1282,6 +1334,8 @@ def _decode_pack_to_dicts(pack: dict) -> list[dict]:
         if pack.get("has_bridges") and len(rec) > 7 and rec[7]:
             lvl["bridges"] = [[idx // cols, idx % cols] for idx, _, _ in rec[7]]
             lvl["bridge_colors"] = {f"{idx // cols},{idx % cols}": [hc, vc] for idx, hc, vc in rec[7]}
+        if pack.get("has_shapes") and len(rec) > 8 and rec[8]:
+            lvl["blocked"] = [[bi // cols, bi % cols] for bi in rec[8]]
         out.append(lvl)
     return out
 

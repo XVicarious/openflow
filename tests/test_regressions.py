@@ -1,0 +1,952 @@
+"""Deep regression test suite covering every OpenFlow subsystem and live pack."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import random
+import re
+import shutil
+import struct
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import flow_generator
+from openflow import cache, generators, geometry, graph_shapes, pack, solvers
+from openflow_server import achievements, db
+
+ROOT = Path(__file__).resolve().parent.parent
+PACKS_DIR = ROOT / "packs"
+HAS_NODE = shutil.which("node") is not None
+
+
+def _require_pysat() -> None:
+    pytest.importorskip("pysat", reason="python-sat optional extra not installed")
+
+
+def _load_pack_bytes(pf: Path) -> bytes:
+    raw = pf.read_bytes()
+    return gzip.decompress(raw) if pf.name.lower().endswith(".gz") else raw
+
+
+# =============================================================================
+# 1. LIVE PACK CORPUS (ALL 67 PACKS) & MANIFEST PARITY
+# =============================================================================
+
+
+def test_all_live_packs_decode_and_invariants() -> None:
+    pfiles = sorted(PACKS_DIR.glob("*.flp.gz"))
+    assert len(pfiles) == 67
+    total_levels = 0
+    for pf in pfiles:
+        dec = pack.decode_pack(_load_pack_bytes(pf))
+        assert dec["version"] in (1, 2), pf.name
+        assert dec["title"], pf.name
+        levels = dec["levels"]
+        assert levels, f"Empty pack: {pf.name}"
+        total_levels += len(levels)
+
+        if dec["version"] == 1:
+            for idx, rec in enumerate(levels):
+                rows, cols, num_colors, cells = rec[0], rec[1], rec[2], rec[3]
+                assert 1 <= rows <= 255 and 1 <= cols <= 255
+                assert 1 <= num_colors <= 127
+                assert len(cells) == rows * cols
+                ep_counts: dict[int, int] = {}
+                for b in cells:
+                    c = b & 0x7F
+                    if c != pack.EMPTY_BYTE:
+                        assert c < num_colors or dec.get("has_bridges"), f"{pf.name}[{idx}] color {c}>={num_colors}"
+                    if b & pack.ENDPOINT_BIT:
+                        ep_counts[c] = ep_counts.get(c, 0) + 1
+                assert all(v == 2 for v in ep_counts.values()), f"{pf.name}[{idx}] bad endpoints: {ep_counts}"
+        else:
+            topos = dec["topologies"]
+            for t in topos:
+                n = len(t["polygons"])
+                assert len(t["centers"]) == n
+                assert t["viewbox"][0] > 0 and t["viewbox"][1] > 0
+                for u, v in t["edges"]:
+                    assert 0 <= u < n and 0 <= v < n and u != v
+            for idx, lvl in enumerate(levels):
+                if lvl["board_kind"] == "grid":
+                    n = lvl["rows"] * lvl["cols"]
+                else:
+                    n = len(topos[lvl["topology_index"]]["polygons"])
+                assert len(lvl["cells"]) == n, f"{pf.name}[{idx}] cell length mismatch"
+                ep_counts = {}
+                for b in lvl["cells"]:
+                    if b == pack.VOID_BYTE or b == pack.EMPTY_BYTE:
+                        continue
+                    c = b & 0x7F
+                    if b & pack.ENDPOINT_BIT:
+                        ep_counts[c] = ep_counts.get(c, 0) + 1
+                assert all(v == 2 for v in ep_counts.values()), f"{pf.name}[{idx}] bad v2 endpoints: {ep_counts}"
+
+    assert total_levels >= 29000
+
+
+def test_manifest_matches_disk_exactly() -> None:
+    disk = json.loads((PACKS_DIR / "manifest.json").read_text(encoding="utf-8"))
+    built = pack.build_manifest(PACKS_DIR)
+    assert built["version"] == disk["version"]
+    assert {p["id"] for p in built["packs"]} == {p["id"] for p in disk["packs"]}
+    by_disk = {p["id"]: p for p in disk["packs"]}
+    for bp in built["packs"]:
+        assert bp == by_disk[bp["id"]], f"Manifest drift on {bp['id']}"
+
+
+# =============================================================================
+# 2. FLPK V1 / V2 FORMAT & AUDIT REGRESSIONS
+# =============================================================================
+
+
+def test_flpk_v1_all_features_roundtrip_and_limits() -> None:
+    lvl = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "puzzle": [[0, -1, 1], [-1, -1, -1], [0, -1, 1]],
+        "solutions": [[[0, 0, 1], [0, -1, 1], [0, -1, 1]]],
+        "walls": [[[0, 0], [0, 1]]],
+        "warps": [[[0, 0], [2, 2]]],
+        "links": [[[0, 0], [0, 2]]],
+        "bridges": [[1, 1]],
+        "bridge_colors": {"1,1": [0, 1]},
+        "blocked": [[2, 1]],
+    }
+    raw = pack.encode_pack([lvl], "AllFeat", fill_all=False, forbid_self_touch=True)
+    dec = pack.decode_pack(raw)
+    assert dec["version"] == 1
+    assert dec["title"] == "AllFeat"
+    assert dec["fill_all"] is False
+    assert dec["forbid_self_touch"] is True
+    assert all(dec[k] for k in ("has_walls", "has_warps", "has_links", "has_bridges", "has_shapes"))
+    rec = dec["levels"][0]
+    assert len(rec) == 9
+    assert rec[4] != b""
+    assert rec[5] == [[[0, 0], [2, 2]]]
+    assert rec[6] == [[[0, 0], [0, 2]]]
+    assert rec[7] == [(4, 0, 1)]
+    assert rec[8] == [7]
+
+    # Reject >= 128 colors (color 127 collides with EMPTY_BYTE 0x7F)
+    bad_sol128 = [[i for i in range(128)]]
+    with pytest.raises(ValueError, match="7-bit limit"):
+        pack.encode_pack([{"rows": 1, "cols": 128, "num_colors": 128, "solutions": [bad_sol128]}], "x", True, True)
+
+    # Error handling on corrupt v1 inputs
+    with pytest.raises(ValueError, match="too short"):
+        pack.decode_pack(b"FLPK")
+    with pytest.raises(ValueError, match="Bad magic"):
+        pack.decode_pack(b"NOPE" + b"\x00" * 16)
+    with pytest.raises(ValueError, match="Unsupported FLPK version"):
+        pack.decode_pack(struct.pack("<4sBBIHI", b"FLPK", 99, 0, 0, 0, 0))
+    with pytest.raises(ValueError, match="Trailing bytes"):
+        pack.decode_pack(raw + b"\x00")
+    with pytest.raises(ValueError, match="Truncated"):
+        pack.decode_pack(raw[:-2])
+
+
+def test_flpk_v2_all_tlvs_unknown_preservation_and_void() -> None:
+    board = graph_shapes.build_hex_board(2)
+    sol = [-1] * board.num_cells
+    sol[0], sol[1], sol[2] = 0, 0, 0
+    eps = {0: (0, 2)}
+    exported = graph_shapes.export_graph_pack("hex-v2", [(board, sol, eps)])
+    g_lvl = exported["levels"][0]
+    g_lvl["blocked"] = [board.num_cells - 1]
+    g_lvl["edge_walls"] = [0, 1]
+    g_lvl["warps"] = [[0, 3, 2]]
+    g_lvl["links"] = [[0, 2]]
+    g_lvl["graph_bridges"] = [(4, 0, 1, 2, 3, 0, 1)]
+    g_lvl["metrics"] = {"total_turns": 7, "solver_nodes": 123, "fun_score": 48.25}
+    g_lvl["par_moves"] = 5
+    g_lvl["target_time_s"] = 42
+    g_lvl["mode"] = "chain"
+    g_lvl["name"] = "Alpha"
+    g_lvl["extra_tlvs"] = [(0xFE, b"future-payload")]
+
+    grid_lvl = {
+        "rows": 2,
+        "cols": 2,
+        "num_colors": 1,
+        "fill_all": False,
+        "forbid_self_touch": False,
+        "puzzle": [[0, -1], [0, -1]],
+        "solutions": [[[0, 0], [0, -1]]],
+        "blocked": [[1, 1]],
+        "walls": [[[0, 0], [1, 0]]],
+        "warps": [[[0, 1], [1, 0], 3]],
+        "links": [[[0, 0], [1, 0]]],
+        "bridges": [[0, 1]],
+        "bridge_colors": {"0,1": [0, 0]},
+    }
+    raw = pack.encode_pack_v2(
+        [g_lvl, grid_lvl],
+        title="V2Full",
+        fill_all=True,
+        forbid_self_touch=True,
+        category="test-cat",
+        tags=["a", "b"],
+        author_notes={"k": "v"},
+        palette_hint="pastel",
+    )
+    dec = pack.decode_pack(raw)
+    assert dec["version"] == 2
+    assert dec["meta"] == {
+        "category": "test-cat",
+        "tags": ["a", "b"],
+        "author_notes": {"k": "v"},
+        "palette_hint": "pastel",
+    }
+    gl = dec["levels"][0]
+    assert gl["board_kind"] == "topology"
+    assert gl["cells"][-1] == pack.VOID_BYTE
+    assert gl["edge_walls"] == [0, 1]
+    assert gl["warps"] == [[0, 3, 2]]
+    assert gl["links"] == [[0, 2]]
+    assert gl["graph_bridges"] == [(4, 0, 1, 2, 3, 0, 1)]
+    assert gl["metrics"]["fun_score"] == 48.25
+    assert gl["metrics"]["difficulty_tier"] == 2
+    assert gl["par_moves"] == 5 and gl["target_time_s"] == 42
+    assert gl["mode"] == "chain" and gl["name"] == "Alpha"
+    assert gl["unknown_tlvs"] == [(0xFE, b"future-payload")]
+
+    rl = dec["levels"][1]
+    assert rl["board_kind"] == "grid"
+    assert rl["fill_all"] is False and rl["forbid_self_touch"] is False
+    assert rl["cells"][3] == pack.VOID_BYTE
+    assert rl["warps"] == [[[0, 1], [1, 0], 3]]
+    assert rl["bridges"] == [(1, 0, 0)]
+
+
+def test_difficulty_label_and_audit_d4_dedupe() -> None:
+    assert pack.difficulty_label(0.0) == "Easy"
+    assert pack.difficulty_label(34.99) == "Easy"
+    assert pack.difficulty_label(35.0) == "Medium"
+    assert pack.difficulty_label(44.99) == "Medium"
+    assert pack.difficulty_label(45.0) == "Hard"
+    assert pack.difficulty_label(54.99) == "Hard"
+    assert pack.difficulty_label(55.0) == "Expert"
+
+    base = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "puzzle": [[0, -1, 1], [-1, -1, -1], [0, -1, 1]],
+        "solutions": [[[0, -1, 1], [0, -1, 1], [0, -1, 1]]],
+    }
+    rot90 = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "puzzle": [[0, -1, 0], [-1, -1, -1], [1, -1, 1]],
+        "solutions": [[[0, 0, 0], [-1, -1, -1], [1, 1, 1]]],
+    }
+    relabeled = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "puzzle": [[1, -1, 0], [-1, -1, -1], [1, -1, 0]],
+        "solutions": [[[1, -1, 1], [1, -1, 0], [1, -1, 0]]],
+    }
+    res = pack.audit_levels([base, rot90, relabeled])
+    assert res["total"] == 3
+    assert res["unique_exact"] == 3
+    assert res["unique_color"] == 2
+    assert res["unique_d4"] == 1
+    assert res["dup_exact"] == 0
+    assert res["dup_color"] == 1
+    assert res["dup_d4"] == 1
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #18: encode_pack_v2 allows color 126 (0x7E), colliding with VOID_BYTE")
+def test_bug_flpk_v2_color_126_collides_with_void_byte() -> None:
+    lvl = {
+        "rows": 1,
+        "cols": 3,
+        "num_colors": 127,
+        "puzzle": [[126, -1, 126]],
+        "solutions": [[[126, 126, 126]]],
+    }
+    raw = pack.encode_pack_v2([lvl], "c126", True, True)
+    dec = pack.decode_pack(raw)
+    assert dec["levels"][0]["cells"][1] != pack.VOID_BYTE
+
+
+def test_decode_pack_to_dicts_v2_all_packs() -> None:
+    checked = 0
+    for pf in sorted(PACKS_DIR.glob("*.flp.gz")):
+        dec = pack.decode_pack(_load_pack_bytes(pf))
+        if dec["version"] != 2:
+            continue
+        dicts = pack._decode_pack_to_dicts(dec)
+        assert len(dicts) == len(dec["levels"]), pf.name
+        res = pack.audit_levels(dicts)
+        assert res["total"] == len(dicts), pf.name
+        checked += 1
+    assert checked == 16
+
+
+def test_decode_pack_to_dicts_v1_blocked_all_shape_packs() -> None:
+    checked = 0
+    for pf in sorted(PACKS_DIR.glob("*.flp.gz")):
+        dec = pack.decode_pack(_load_pack_bytes(pf))
+        if dec["version"] == 1 and dec.get("has_shapes"):
+            dicts = pack._decode_pack_to_dicts(dec)
+            assert dicts and dicts[0].get("blocked"), pf.name
+            checked += 1
+    assert checked == 5
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #6: build_manifest assigns avg_fun_score=0.0 to v2 graph/3D packs without TLV_METRICS")
+def test_bug_manifest_v2_graph_zero_fun_score() -> None:
+    manifest = pack.build_manifest(PACKS_DIR)
+    by_id = {p["id"]: p for p in manifest["packs"]}
+    assert by_id["shapes-hex-r3"]["avg_fun_score"] > 0.0
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #7: _topology_key collapses topologies sharing 2D geometry but differing in TLVs")
+def test_bug_topology_key_tlv_collision() -> None:
+    k1 = pack._topology_key({
+        "name": "same", "viewbox": [100, 100], "centers": [[10, 10]], "polygons": [[[0, 0]]],
+        "edges": [], "tlvs": [(pack.TLV_TOPO_LAYER_Z, b"\x00")],
+    })
+    k2 = pack._topology_key({
+        "name": "same", "viewbox": [100, 100], "centers": [[10, 10]], "polygons": [[[0, 0]]],
+        "edges": [], "tlvs": [(pack.TLV_TOPO_LAYER_Z, b"\x01")],
+    })
+    assert k1 != k2
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #8: decode_pack v1 lacks title bounds check")
+def test_bug_decode_pack_v1_title_bounds() -> None:
+    bad = struct.pack("<4sBBIHI", b"FLPK", 1, 0, 0, 100, 0) + b"abc"
+    with pytest.raises(ValueError, match="Truncated"):
+        pack.decode_pack(bad)
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #8: decode_pack_v2 raises struct.error instead of ValueError on short TLV payload")
+def test_bug_decode_pack_v2_short_tlv_payload() -> None:
+    body = struct.pack("<BBBBBH", 0, pack.V2_LVL_HAS_TLVS, 1, 2, 2, 1)
+    lvl_bytes = struct.pack("<BBBB", 0x80, 0x80, 0x7F, 0x7F)
+    # TLV_WARPS with truncated 1-byte payload (needs >= 2 bytes for count)
+    tlv = pack._pack_tlv(pack.TLV_WARPS, b"\x01")
+    hdr = pack.V2_HEADER_STRUCT.pack(pack.MAGIC, 2, 3, 1, 0, 0, 0, 0)
+    raw = hdr + body[:3] + body[3:5] + lvl_bytes + body[5:7] + tlv
+    with pytest.raises(ValueError):
+        pack.decode_pack(raw)
+
+
+# =============================================================================
+# 3. GEOMETRY, WARPS, SHAPES, VERIFICATION
+# =============================================================================
+
+
+@pytest.mark.parametrize("mode", ["horizontal", "vertical", "torus", "mobius", "klein", "edges"])
+def test_generate_warps_all_modes_valid(mode: str) -> None:
+    rng = random.Random(123)
+    warps = geometry.generate_warps(6, 6, mode, warp_count=4, rng=rng)
+    assert warps
+    for u, v in warps:
+        assert 0 <= u < 36 and 0 <= v < 36 and u < v
+    nbrs = geometry.build_grid_neighbors(6, 6, warps=warps)
+    for u, v in warps:
+        assert v in nbrs[u] and u in nbrs[v]
+
+
+def test_mobius_and_klein_twist_exact_mapping() -> None:
+    mob = set(geometry.generate_warps(4, 4, "mobius", 0, random.Random(0)))
+    # Top-left (0,0)=0 twists to bottom-right (3,3)=15 or left-right twist (0,3)=3 <-> (3,0)=12
+    assert len(mob) == 4
+    assert (0, 15) in mob or (3, 12) in mob
+    klein = set(geometry.generate_warps(4, 4, "klein", 0, random.Random(0)))
+    assert len(klein) == 8
+
+
+def test_shape_presets_and_amoeba_invariants() -> None:
+    for preset in geometry.SHAPE_PRESETS:
+        mask = geometry.generate_shape_mask(6, 6, preset)
+        assert geometry.normalize_blocked(geometry.blocked_to_json(mask, 6, 6), 6, 6) == sorted(set(mask))
+        assert len(mask) < 36
+    m1 = geometry.generate_amoeba_mask(8, 8, 0.70, random.Random(99))
+    m2 = geometry.generate_amoeba_mask(8, 8, 0.70, random.Random(99))
+    assert m1 == m2
+    ms = set(m1)
+    active = [u for u in range(64) if u not in ms]
+    nbrs = geometry.build_grid_neighbors(8, 8, blocked=ms)
+    seen = {active[0]}
+    st = [active[0]]
+    while st:
+        cur = st.pop()
+        for nx in nbrs[cur]:
+            if nx not in seen:
+                seen.add(nx)
+                st.append(nx)
+    assert seen == set(active)
+
+
+def test_canonical_board_key_d4_and_color_invariance() -> None:
+    grid = [[0, 0, 1], [2, 0, 1], [2, 2, 1]]
+    k0 = geometry.canonical_board_key(grid, 3, 3)
+    # 90 deg CW + swap colors 0<->2
+    rot = [[2, 2, 0], [2, 0, 0], [1, 1, 1]]
+    swap = {0: 2, 2: 0, 1: 1}
+    rot_swap = [[swap[v] for v in row] for row in rot]
+    assert geometry.canonical_board_key(rot_swap, 3, 3) == k0
+
+
+def test_normalize_helpers_and_color_range() -> None:
+    assert geometry.normalize_walls([[[0, 0], [0, 2]], [[0, 1], [0, 0]]], 3, 3) == [(0, 1)]
+    assert geometry.walls_to_json([(0, 1)], 3) == [[[0, 0], [0, 1]]]
+    assert geometry.normalize_bridges(3, 3, [[1, 1], 4, [9, 9]]) == [4]
+    assert geometry.bridges_to_json([4], 3) == [[1, 1]]
+    assert geometry.parse_color_range("auto", 5, 5, True, 3) == (4, 5)
+    assert geometry.parse_color_range("4-6", 6, 6, True, 3) == (4, 6)
+    assert geometry.parse_color_range("99", 5, 5, True, 3) == (8, 8)  # clamps to area // min_path_len
+    with pytest.raises(ValueError):
+        geometry.parse_color_range("not-a-range", 5, 5, True, 3)
+    k_a = geometry.color_rules_key(6, 6, 5, 5, True, True, "none", None, "none", None, "none", None)
+    k_b = geometry.color_rules_key(6, 6, 5, 5, True, True, "random", 4, "none", None, "none", None)
+    assert k_a != k_b
+
+
+def test_verify_solution_paths_and_bridge_verification() -> None:
+    puz = [[0, -1, 1], [-1, -1, -1], [0, -1, 1]]
+    sol_ok = [[0, 0, 1], [0, -1, 1], [0, -1, 1]]
+    assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, False, True)[0] is True
+    assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, True, True)[0] is False
+    # Blocked cell respected
+    assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, True, True, blocked=[[1, 1], [2, 1]])[0] is True
+    assert geometry.verify_solution_paths([[0, 0, 1], [0, 0, 1], [0, -1, 1]], puz, 3, 3, False, True, blocked=[[1, 1]])[0] is False
+    # Wall blocks path
+    assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, False, True, walls=[[[0, 0], [1, 0]]])[0] is False
+
+    # Simple 3x3 cross bridge: color 0 runs row 1 (1,0)-(1,1)-(1,2), color 1 runs col 1 (0,1)-(1,1)-(2,1)
+    bs = [[-1, 1, -1], [0, 0, 0], [-1, 1, -1]]
+    b_eps = {0: ((1, 0), (1, 2)), 1: ((0, 1), (2, 1))}
+    ok, msg = geometry.verify_bridge_solution(bs, {"1,1": [0, 1]}, b_eps, 3, 3, [4], fill_all=False, forbid_self_touch=True)
+    assert ok, msg
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #10: verify_solution_paths rejects valid self-touching path when forbid_self_touch=False")
+def test_bug_verify_solution_paths_allows_self_touch() -> None:
+    puz = [[0, -1], [0, -1]]
+    sol = [[0, 0], [0, 0]]
+    assert geometry.verify_solution_paths(sol, puz, 2, 2, True, False)[0] is True
+
+
+# =============================================================================
+# 4. GRID GENERATORS & SOLVERS (BACKTRACK vs SAT PARITY)
+# =============================================================================
+
+
+def test_generators_rem0_and_links_and_bridges() -> None:
+    rng = random.Random(42)
+    for rows, cols, colors, mode in [
+        (8, 8, 8, "none"),
+        (8, 8, 8, "torus"),
+        (7, 7, 7, "torus"),
+        (6, 6, 6, "mobius"),
+        (6, 6, 6, "klein"),
+    ]:
+        warps = geometry.generate_warps(rows, cols, mode, 0, random.Random(1)) if mode != "none" else None
+        res, _, _ = generators.generate_partition_rem0_scramble(rows, cols, colors, True, True, 3, None, rng, warps=warps)
+        assert res is not None, f"rem0 failed for {rows}x{cols} {mode}"
+        sol, eps = res
+        puz = geometry.endpoints_to_grid(rows, cols, eps)
+        ok, msg = geometry.verify_solution_paths(sol, puz, rows, cols, True, True, warps=warps)
+        assert ok, f"rem0 invalid for {rows}x{cols} {mode}: {msg}"
+
+    # Links generators
+    for fn in (
+        generators.generate_partition_links_loop,
+        generators.generate_partition_links_chain,
+        generators.generate_partition_links_single_line,
+        generators.generate_partition_links_multi_loop,
+    ):
+        found = None
+        for seed in range(10):
+            res = fn(6, 6, 4, True, True, 3, None, random.Random(seed))
+            if res[0] is not None:
+                found = res[0]
+                break
+        assert found is not None, f"{fn.__name__} failed"
+
+    # Bridges generator
+    b_out = None
+    for seed in range(10):
+        b_eps, b_list, b_pair = generators.generate_partition_bridges(6, 6, 5, 2, True, True, random.Random(seed))
+        if b_eps is not None and b_pair is not None:
+            b_out = (b_eps, b_list, b_pair[0], b_pair[1])
+            break
+    assert b_out is not None
+    b_eps, b_list, b_sol, b_colors = b_out
+    ok, msg = geometry.verify_bridge_solution(b_sol, b_colors, b_eps, 6, 6, b_list, True, True)
+    assert ok, msg
+
+
+def test_solver_backtrack_vs_sat_parity() -> None:
+    _require_pysat()
+    cases = [
+        # (rows, cols, eps, fill_all, no_touch, walls, warps, blocked)
+        (4, 4, {0: ((0, 0), (3, 0)), 1: ((0, 1), (3, 1)), 2: ((0, 2), (3, 3))}, True, True, None, None, None),
+        (4, 4, {0: ((0, 0), (0, 3)), 1: ((3, 0), (3, 3))}, False, True, None, None, None),
+        (3, 3, {0: ((0, 0), (2, 2)), 1: ((0, 2), (2, 0))}, True, True, None, None, None),  # unsolvable planar
+        (3, 3, {0: ((0, 0), (2, 0)), 1: ((0, 2), (2, 2))}, True, True, None, None, [[1, 1]]),
+        (3, 3, {0: ((0, 0), (0, 2))}, False, True, [[[0, 0], [0, 1]]], None, None),
+        (3, 3, {0: ((0, 0), (2, 2))}, False, True, None, [[[0, 0], [2, 2]]], None),
+        (2, 2, {0: ((0, 0), (1, 0))}, True, False, None, None, None),
+    ]
+    for idx, (r, c, eps, fa, nst, walls, warps, blocked) in enumerate(cases):
+        s_bt, _, cap_bt = solvers.solve_puzzle(r, c, eps, fa, nst, 2, 50000, True, walls=walls, warps=warps, blocked=blocked)
+        s_sat, _, cap_sat = solvers.solve_puzzle_sat(r, c, eps, fa, nst, 2, walls=walls, warps=warps, blocked=blocked)
+        assert not cap_bt and not cap_sat
+        assert len(s_bt) == len(s_sat), f"case {idx}: bt={len(s_bt)} sat={len(s_sat)}"
+
+
+def test_compute_scaled_budgets_monotonic() -> None:
+    g5, s5 = generators.compute_scaled_budgets(5, 5, 10000, 20000, True)
+    g10, s10 = generators.compute_scaled_budgets(10, 10, 10000, 20000, True)
+    assert g10 >= g5 and s10 >= s5
+    assert generators.compute_scaled_budgets(10, 10, 10000, 20000, False) == (10000, 20000)
+
+
+# =============================================================================
+# 5. GRAPH SHAPES, 3D BOARDS, D6 CANONICALIZATION, REQUIRED EDGES
+# =============================================================================
+
+
+def test_all_graph_board_builders_invariants() -> None:
+    assert len(graph_shapes.GRAPH_BOARD_BUILDERS) >= 24
+    for name, builder in graph_shapes.GRAPH_BOARD_BUILDERS.items():
+        b = builder()
+        n = b.num_cells
+        assert n > 0 and len(b.centers) == n and len(b.adj) == n, name
+        assert b.viewbox[0] > 0 and b.viewbox[1] > 0, name
+        assert len(b.edges) == len(set(b.edges)), f"Duplicate edge in {name}"
+        for u, v in b.edges:
+            assert 0 <= u < v < n, name
+            assert v in b.adj[u] and u in b.adj[v], name
+        for poly in b.polygons:
+            assert len(poly) >= 3, name
+        if b.face_ids is not None:
+            assert len(b.face_ids) == n, name
+        if b.edge_kinds is not None:
+            assert len(b.edge_kinds) == len(b.edges), name
+        if b.layer_z is not None:
+            assert len(b.layer_z) == n, name
+        if b.required_edges is not None:
+            assert all(0 <= ei < len(b.edges) for ei in b.required_edges), name
+        if b.mesh3d is not None:
+            assert len(b.mesh3d["polys3d"]) == n, name
+            for nx, ny, nz in b.mesh3d["normals3d"]:
+                mag = math.sqrt(nx * nx + ny * ny + nz * nz)
+                assert abs(mag - 1.0) < 1e-2, f"Bad normal magnitude in {name}: {mag}"
+
+
+def test_canon_hex_d6_full_12_symmetry_and_color_perm() -> None:
+    radius = 3
+    coords = graph_shapes.hex_axial_coords(radius)
+    idx_map = {qr: i for i, qr in enumerate(coords)}
+    hb = graph_shapes.build_hex_board(radius)
+    res = graph_shapes.generate_graph_puzzle(hb, 6, True, random.Random(1), min_path_len=3, max_nodes=40000)
+    assert res is not None
+    sol, _ = res
+    base_key = graph_shapes.canon_hex_d6(sol, radius)
+    max_c = max(sol)
+    for reflect in (False, True):
+        for rot in range(6):
+            transformed = []
+            for q, r in coords:
+                x, y, z = q, -q - r, r
+                if reflect:
+                    x, y = y, x
+                for _ in range(rot):
+                    x, y, z = -z, -x, -y
+                v = sol[idx_map[(x, z)]]
+                transformed.append((max_c - v) if v >= 0 else v)
+            assert graph_shapes.canon_hex_d6(transformed, radius) == base_key
+
+
+def test_graph_sat_required_edges_and_verification() -> None:
+    from dataclasses import replace
+
+    _require_pysat()
+    base = graph_shapes.build_trihex_board()
+    res = graph_shapes.generate_graph_puzzle(base, 2, True, random.Random(3), min_path_len=3, max_nodes=40000)
+    assert res is not None
+    sol, eps = res
+    # Pick an edge actually traversed by `sol` and mark it required.
+    req_idx = next(ei for ei, (u, v) in enumerate(base.edges) if sol[u] == sol[v])
+    b = replace(base, required_edges=(req_idx,))
+    assert graph_shapes.verify_graph_solution(b, sol, eps, True, True) == (True, "ok")
+    sat_sols, _ = graph_shapes.solve_graph_puzzle_sat(b, eps, True, True, max_solutions=2)
+    assert sat_sols
+    for s in sat_sols:
+        assert graph_shapes.verify_graph_solution(b, s, eps, True, True) == (True, "ok")
+    # Pick an edge NOT traversed by `sol` (if any) and confirm verifier rejects it.
+    unmet = [ei for ei, (u, v) in enumerate(base.edges) if sol[u] != sol[v]]
+    if unmet:
+        b_bad = replace(base, required_edges=(unmet[0],))
+        assert graph_shapes.verify_graph_solution(b_bad, sol, eps, True, True)[0] is False
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #10: verify_graph_solution ignores forbid_self_touch=False")
+def test_bug_verify_graph_solution_ignores_self_touch_flag() -> None:
+    b = graph_shapes.build_hex_board(1)
+    # Center cell 3 touches 0,1,2,4,5,6; color 0 uses all 7 cells with self-touches
+    sol = [0] * b.num_cells
+    assert graph_shapes.verify_graph_solution(b, sol, {0: (0, 6)}, True, False)[0] is True
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #11: expand_graph_bridges keeps unexpanded face_ids causing length mismatch")
+def test_bug_expand_graph_bridges_face_ids_mismatch() -> None:
+    b = graph_shapes.build_cube_board(2)
+    assert b.face_ids is not None
+    u = 0
+    ns = b.adj[u]
+    assert len(ns) >= 4
+    exp = graph_shapes.expand_graph_bridges(b, [(u, ns[0], ns[1], ns[2], ns[3])])
+    assert exp.face_ids is None or len(exp.face_ids) == exp.num_cells
+
+
+# =============================================================================
+# 6. SQLITE CACHE & DECISION TABLE
+# =============================================================================
+
+
+def test_sqlite_cache_persistence_and_file_formats(tmp_path: Path) -> None:
+    sample = [{"rows": 3, "cols": 3, "puzzle": [[0, -1, 0], [-1, -1, -1], [-1, -1, -1]], "solutions": [[[0, 0, 0], [-1, -1, -1], [-1, -1, -1]]]}]
+    for name in ("a.json", "a.jsonl", "a.json.gz", "a.jsonl.gz"):
+        p = tmp_path / name
+        cache.save_levels_file(p, sample)
+        assert cache.load_levels_file(p) == sample
+
+    dbp = tmp_path / "cache.db"
+    sc = cache.SQLiteCache(str(dbp))
+    rkey = "6x6|f1|n1"
+    assert sc.get_and_bump_run_count(rkey) == 0
+    assert sc.get_and_bump_run_count(rkey) == 1
+    sig1 = b"\x01" * 16
+    sig2 = b"\x02" * 16
+    sc.upsert_entry(rkey, sig1, "accepted", 1, False, 50000, True)
+    sc.upsert_entry(rkey, sig2, "unsolvable", 0, True, 10000, False)
+    sc.seed_emitted_keys(rkey, {"k1", "k2"})
+    assert sc.seed_emitted_keys(rkey, {"k2", "k3"}) == 1
+    sc.flush()
+    sc.close()
+
+    sc2 = cache.SQLiteCache(str(dbp))
+    assert sc2.count_entries(rkey) == 2
+    assert sc2.load_skippable_sigs(rkey, "unique", 50000) == {sig1}  # sig2 retries (capped & higher budget)
+    assert sc2.load_skippable_sigs(rkey, "unique", 10000) == {sig1, sig2}
+    assert sc2.load_skippable_sigs(rkey, "unique", 50000, ignore_accepted=True) == set()
+    assert sc2.has_emitted_key(rkey, "k1") and sc2.count_emitted_keys(rkey) == 3
+    sc2.close()
+
+
+def test_should_skip_cached_matrix() -> None:
+    assert cache.should_skip_cached({"status": "accepted", "emitted": True, "solutions_found": 1}, "unique", 50000)[0] is True
+    assert cache.should_skip_cached({"status": "accepted", "emitted": True, "solutions_found": 1}, "unique", 50000, ignore_accepted=True)[0] is False
+    assert cache.should_skip_cached({"status": "unsolvable", "capped": True, "max_solver_nodes": 1000}, "unique", 2000)[0] is False
+    assert cache.should_skip_cached({"status": "unsolvable", "capped": False, "max_solver_nodes": 1000}, "unique", 2000)[0] is True
+    assert cache.should_skip_cached({"status": "rejected_not_unique", "solutions_found": 2, "capped": False}, "multi", 1000)[0] is False
+    assert cache.should_skip_cached({"status": "rejected_not_unique", "solutions_found": 2, "capped": False}, "any", 1000)[0] is False
+    assert cache.should_skip_cached({"status": "rejected_not_multi", "solutions_found": 1, "capped": False}, "multi", 1000)[0] is True
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #12: should_skip_cached skips rejected_not_multi(sols=1) under uniqueness='unique'")
+def test_bug_should_skip_cached_unique_retries_rejected_not_multi() -> None:
+    skip, _ = cache.should_skip_cached(
+        {"status": "rejected_not_multi", "solutions_found": 1, "capped": False, "emitted": False},
+        "unique",
+        50000,
+    )
+    assert skip is False
+
+
+# =============================================================================
+# 7. FLOW_GENERATOR HELPERS & CLI CONTRACT
+# =============================================================================
+
+
+def test_flow_generator_pure_helpers() -> None:
+    assert flow_generator._classify_solve_status([], "unique") == "unsolvable"
+    assert flow_generator._classify_solve_status([1], "unique") == "accepted"
+    assert flow_generator._classify_solve_status([1, 2], "unique") == "rejected_not_unique"
+    assert flow_generator._classify_solve_status([1], "multi") == "rejected_not_multi"
+    assert flow_generator._classify_solve_status([1, 2], "multi") == "accepted"
+    assert flow_generator._classify_solve_status([1], "any") == "accepted"
+
+    assert flow_generator._streak_action(5, 10, 1, True, 0, 2) == "continue"
+    assert flow_generator._streak_action(10, 10, 1, True, 0, 2) == "rotate"
+    assert flow_generator._streak_action(10, 10, 1, True, 2, 2) == "stop"
+    assert flow_generator._streak_action(10, 0, 1, True, 0, 2) == "continue"
+
+    act, streak, rots, seed = flow_generator._advance_cache_streak(10, 10, 42, True, 0, 2)
+    assert (act, streak, rots, seed) == ("rotate", 0, 1, 43)
+
+    assert flow_generator._format_duration(0) == "0s"
+    assert flow_generator._format_duration(125) == "2m05s"
+    pc = flow_generator._parse_generation_config({"rows": 6, "cols": 6, "uniqueness": "unique", "max_solutions_to_find": 1})
+    assert pc["max_solutions"] == 2
+
+    parser = flow_generator.build_parser()
+    args = parser.parse_args(["--rows", "6", "--cols", "6", "--colors", "5", "--warp-mode", "mobius", "--link-mode", "single_line"])
+    merged = flow_generator.apply_cli_overrides({"rows": 5, "cols": 5}, args)
+    assert merged["rows"] == 6 and merged["warp_mode"] == "mobius" and merged["link_mode"] == "single_line"
+
+
+def test_admin_solver_backtrack_accepted_by_generator() -> None:
+    parser = flow_generator.build_parser()
+    args = parser.parse_args(["--solver", "backtrack"])
+    merged = flow_generator.apply_cli_overrides({"rows": 5, "cols": 5}, args)
+    assert merged["solver"] == "dfs"
+    pc = flow_generator._parse_generation_config({"rows": 5, "cols": 5, "solver": "backtrack"})
+    assert pc["solver_backend"] == "dfs"
+
+
+def test_cli_no_strict_unique_honored() -> None:
+    parser = flow_generator.build_parser()
+    args = parser.parse_args(["--no-strict-unique"])
+    merged = flow_generator.apply_cli_overrides({"rows": 5, "cols": 5, "strict_unique": True}, args)
+    assert merged["strict_unique"] is False
+
+
+# =============================================================================
+# 8. SERVER PURE HELPERS, ACHIEVEMENTS, SCHEMA & CONTRACTS
+# =============================================================================
+
+
+def test_server_password_tokens_and_achievements() -> None:
+    h1 = db.hash_password("s3cr3t-pass!")
+    h2 = db.hash_password("s3cr3t-pass!")
+    assert h1 != h2  # distinct salts
+    assert db.verify_password("s3cr3t-pass!", h1) is True
+    assert db.verify_password("wrong-pass!", h1) is False
+    for bad in ("", "nonsense", "bcrypt$1$2$3$aa$bb", "scrypt$x$8$1$aa$bb"):
+        assert db.verify_password("x", bad) is False
+
+    raw, hsh = db.new_session_token()
+    assert raw != hsh and db.hash_session_token(raw) == hsh
+
+    # Exact threshold boundaries for all 15 achievements
+    expected_codes = {a.code for a in achievements.CATALOG}
+    assert len(expected_codes) == 15
+    zero = achievements.evaluate_achievements(
+        total_solved=0, packs_touched=0, perfect_count=0, best_streak=0, weekly_count=0, best_trial_score=0
+    )
+    assert zero == []
+    just_below = achievements.evaluate_achievements(
+        total_solved=9, packs_touched=4, perfect_count=9, best_streak=2, weekly_count=0, best_trial_score=4
+    )
+    assert just_below == ["first_flow"]
+    all_hit = set(
+        achievements.evaluate_achievements(
+            total_solved=500, packs_touched=15, perfect_count=10, best_streak=30, weekly_count=4, best_trial_score=10
+        )
+    )
+    assert all_hit == expected_codes
+
+
+def test_schema_sql_and_admin_html_syntax() -> None:
+    sql = db.SCHEMA_PATH.read_text(encoding="utf-8")
+    for tbl in (
+        "players", "sessions", "packs", "level_progress", "daily_state",
+        "weekly_completions", "time_trial_runs", "achievements", "player_settings", "site_metrics_daily",
+    ):
+        assert f"CREATE TABLE IF NOT EXISTS {tbl}" in sql
+    if HAS_NODE:
+        admin_html = (ROOT / "openflow_server" / "static" / "admin.html").read_text(encoding="utf-8")
+        m = re.search(r"<script>([\s\S]*?)</script>", admin_html)
+        assert m is not None
+        res = subprocess.run(["node", "--check", "-"], input=m.group(1), text=True, capture_output=True)
+        assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="BUG #13: admin_promote_pack lacks pack_id path-containment guard")
+def test_bug_admin_promote_pack_containment_check() -> None:
+    app_src = (ROOT / "openflow_server" / "app.py").read_text(encoding="utf-8")
+    fn = app_src.split("def admin_promote_pack", 1)[1].split("\n    @app.", 1)[0]
+    assert "resolve()" in fn or "pattern" in fn
+
+
+# =============================================================================
+# 9. PLAYER JS ENGINE PARITY (ALL 67 PACKS + PURE MATH / HINTS / DATES)
+# =============================================================================
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_player_js_all_67_packs_and_pure_functions() -> None:
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const zlib = require('zlib');
+const path = require('path');
+
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+const src = scripts[scripts.length - 1];
+const stubEl = () => ({
+  textContent: '', innerHTML: '', value: '', checked: false, style: {},
+  classList: { add(){}, remove(){}, toggle(){}, contains(){ return false; } },
+  addEventListener(){}, setAttribute(){}, appendChild(){},
+  querySelector(){ return null; }, querySelectorAll(){ return []; },
+  getBoundingClientRect(){ return { left:0, top:0, width:600, height:600 }; },
+});
+const ctx = {
+  console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error,
+  Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite,
+  localStorage: { getItem(){ return null; }, setItem(){}, removeItem(){} },
+  location: { search: '', href: 'http://localhost/' },
+  document: { getElementById: stubEl, querySelector: stubEl, querySelectorAll: () => [], addEventListener(){}, createElement: stubEl, body: stubEl },
+  window: { addEventListener(){}, devicePixelRatio: 1, matchMedia: () => ({ matches: false, addEventListener(){} }) },
+  navigator: {}, URLSearchParams, fetch: async () => ({ ok: false }),
+  requestAnimationFrame(){}, setTimeout, clearTimeout, setInterval, clearInterval,
+};
+ctx.window.document = ctx.document;
+ctx.window.location = ctx.location;
+vm.createContext(ctx);
+// Stop before auto-boot side effects
+vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+
+// 1. Decode all 67 packs
+const packFiles = fs.readdirSync('packs').filter(f => f.endsWith('.flp.gz')).sort();
+if (packFiles.length !== 67) throw new Error('Expected 67 packs, got ' + packFiles.length);
+let totalLvls = 0;
+for (const pf of packFiles) {
+  const raw = zlib.gunzipSync(fs.readFileSync(path.join('packs', pf)));
+  const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  const p = ctx.decodeFlpk(ab);
+  if (!p.levels.length) throw new Error('Empty pack: ' + pf);
+  for (let i = 0; i < p.levels.length; i++) {
+    const l = p.levels[i];
+    if (l.sol.length !== l.rows * l.cols) throw new Error(pf + '[' + i + '] sol len mismatch');
+    for (const [ck, pair] of Object.entries(l.endpoints)) {
+      if (pair.length !== 2) throw new Error(pf + '[' + i + '] color ' + ck + ' ep len ' + pair.length);
+    }
+    if (l.linkPairs.length && Object.keys(l.linkPartner).length < 2) {
+      throw new Error(pf + '[' + i + '] missing linkPartner');
+    }
+    if (l.graph) {
+      const n = l.graph.polygons.length;
+      for (const [u, v] of l.graph.edges) {
+        if (!l.graph.adj[u].includes(v) || !l.graph.adj[v].includes(u)) {
+          throw new Error(pf + '[' + i + '] asym adj');
+        }
+      }
+      if (l.graph.mesh3d && l.graph.mesh3d.polys3d.length !== n) {
+        throw new Error(pf + '[' + i + '] mesh3d len mismatch');
+      }
+    }
+    totalLvls++;
+  }
+}
+
+// 2. 3D rotation matrix stability over 10k steps
+let m = ctx.makeRotMat(0.3, 0.2);
+const step = ctx.makeRotMat(0.013, 0.007);
+for (let i = 0; i < 10000; i++) m = ctx.orthoMat3(ctx.mulMat3(step, m));
+const det = m[0]*(m[4]*m[8]-m[5]*m[7]) - m[1]*(m[3]*m[8]-m[5]*m[6]) + m[2]*(m[3]*m[7]-m[4]*m[6]);
+if (Math.abs(det - 1.0) > 1e-12) throw new Error('3D rot drift: ' + det);
+
+// 3. pointInPolygon concave test
+const concave = [[0,0],[10,0],[10,10],[5,4],[0,10]];
+if (!ctx.pointInPolygon(5, 2, concave)) throw new Error('concave inside failed');
+if (ctx.pointInPolygon(5, 8, concave)) throw new Error('concave notch failed');
+
+// 4. dailyHash unsigned + full pack coverage over 365 days
+const seen = new Set();
+const baseMs = Date.UTC(2026, 0, 1);
+for (let d = 0; d < 365; d++) {
+  const key = new Date(baseMs + d * 86400000).toISOString().slice(0, 10);
+  const h = ctx.dailyHash('openflow:' + key);
+  if (h < 0 || h > 0xFFFFFFFF || !Number.isInteger(h)) throw new Error('bad dailyHash: ' + h);
+  seen.add(h % packFiles.length);
+}
+if (seen.size < 67) throw new Error('dailyHash coverage ' + seen.size + '/67');
+
+// 5. reconstructSolutionPath + computeNextStepHint on grid pack
+const gRaw = zlib.gunzipSync(fs.readFileSync('packs/kids-4x4.flp.gz'));
+const gPack = ctx.decodeFlpk(gRaw.buffer.slice(gRaw.byteOffset, gRaw.byteOffset + gRaw.byteLength));
+const lvl0 = gPack.levels[0];
+const c0 = Number(Object.keys(lvl0.endpoints)[0]);
+const sp = ctx.reconstructSolutionPath(lvl0, c0);
+if (!sp || sp.length < 2) throw new Error('grid reconstructSolutionPath failed');
+vm.runInContext('paths = {};', ctx);
+const hUnstarted = ctx.computeNextStepHint(lvl0);
+if (!hUnstarted || hUnstarted.started !== false) throw new Error('hint unstarted failed');
+vm.runInContext(`paths = { ${c0}: [${sp[0]}, ${sp[1]}] };`, ctx);
+const hFwd = ctx.computeNextStepHint(lvl0);
+if (!hFwd || hFwd.started !== true || hFwd.color !== c0 || hFwd.from !== sp[1]) throw new Error('hint fwd failed');
+const rev = sp.slice().reverse();
+vm.runInContext(`paths = { ${c0}: [${rev[0]}, ${rev[1]}] };`, ctx);
+const hRev = ctx.computeNextStepHint(lvl0);
+if (!hRev || hRev.started !== true || hRev.color !== c0 || hRev.from !== rev[1]) throw new Error('hint rev failed');
+
+// 6. isAdjacent grid & graph
+if (!ctx.isAdjacent(4, 0, 1) || ctx.isAdjacent(4, 3, 4)) throw new Error('isAdjacent grid failed');
+const hexRaw = zlib.gunzipSync(fs.readFileSync('packs/shapes-hex-r3.flp.gz'));
+const hexPack = ctx.decodeFlpk(hexRaw.buffer.slice(hexRaw.byteOffset, hexRaw.byteOffset + hexRaw.byteLength));
+const hl = hexPack.levels[0];
+const [hu, hv] = hl.graph.edges[0];
+if (!ctx.isAdjacent(hl, hu, hv)) throw new Error('isAdjacent graph failed');
+
+console.log(JSON.stringify({ ok: true, packs: packFiles.length, levels: totalLvls, det, coverage: seen.size }));
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr + res.stdout
+    info = json.loads(res.stdout.strip().splitlines()[-1])
+    assert info["ok"] is True and info["packs"] == 67 and info["coverage"] == 67
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_js_reconstruct_solution_path_graph_boards() -> None:
+    script = r"""
+const fs = require('fs'), vm = require('vm'), zlib = require('zlib');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+const stub = () => ({ textContent:'', innerHTML:'', value:'', style:{}, classList:{add(){},remove(){},toggle(){},contains(){return false;}}, addEventListener(){}, setAttribute(){}, appendChild(){}, querySelector(){return null;}, querySelectorAll(){return [];}, getBoundingClientRect(){return {left:0,top:0,width:600,height:600};} });
+const ctx = { console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error, Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite, localStorage:{getItem(){return null;},setItem(){},removeItem(){}}, location:{search:'',href:'http://localhost/'}, document:{getElementById:stub,querySelector:stub,querySelectorAll:()=>[],addEventListener(){},createElement:stub,body:stub}, window:{addEventListener(){},devicePixelRatio:1,matchMedia:()=>({matches:false,addEventListener(){}})}, navigator:{}, URLSearchParams, fetch:async()=>({ok:false}), requestAnimationFrame(){}, setTimeout, clearTimeout, setInterval, clearInterval };
+ctx.window.document = ctx.document; ctx.window.location = ctx.location;
+vm.createContext(ctx);
+vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+for (const pf of ['packs/shapes-hex-r3.flp.gz', 'packs/cube3d-sample.flp.gz', 'packs/torus3d-sample.flp.gz']) {
+  const raw = zlib.gunzipSync(fs.readFileSync(pf));
+  const lvl = ctx.decodeFlpk(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)).levels[0];
+  for (const c of Object.keys(lvl.endpoints)) {
+    const p = ctx.reconstructSolutionPath(lvl, Number(c));
+    if (!p || p.length < 2) { console.error('FAIL', pf, c, p); process.exit(1); }
+    for (let i = 1; i < p.length; i++) {
+      if (!ctx.isAdjacent(lvl, p[i - 1], p[i])) { console.error('NON-ADJ', pf, c, p[i - 1], p[i]); process.exit(1); }
+    }
+  }
+}
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+@pytest.mark.xfail(strict=True, reason="BUG #5: utcWeekKey rolls over mid-Saturday (00:00Z W01 vs 00:01Z W02)")
+def test_bug_js_utc_week_key_saturday_rollover() -> None:
+    script = r"""
+const fs = require('fs'), vm = require('vm');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+const m = src.match(/function utcWeekKey\(\)[\s\S]*?\n    \}/);
+const orig = Date;
+function wk(iso) {
+  const f = new orig(iso);
+  const ctx = { Date: class extends orig { constructor(...a){ return a.length ? new orig(...a) : new orig(f.getTime()); } static UTC(...a){ return orig.UTC(...a); } }, Math, String };
+  return vm.runInNewContext(m[0] + '\nutcWeekKey();', ctx);
+}
+if (wk('2026-01-03T00:00:00Z') !== wk('2026-01-03T00:01:00Z')) process.exit(1);
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr

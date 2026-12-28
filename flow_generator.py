@@ -288,6 +288,8 @@ def _parse_generation_config(cfg: dict) -> dict:
     base_solver_nodes = int(cfg.get("max_solver_nodes", 150000))
     scale_budgets = bool(cfg.get("scale_node_budgets", True))
     solver_backend = str(cfg.get("solver", "auto")).lower()
+    if solver_backend == "backtrack":
+        solver_backend = "dfs"
     if solver_backend == "sat" and not sat_available():
         raise RuntimeError(
             "solver='sat' requires python-sat. Install it with: uv sync --extra sat"
@@ -1204,10 +1206,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search_group.add_argument(
         "--solver",
-        choices=("auto", "dfs", "sat"),
+        choices=("auto", "dfs", "backtrack", "sat"),
         type=str.lower,
         default=_UNSET,
-        help="Override solver backend: 'auto', 'dfs', or 'sat' (requires python-sat) (solver).",
+        help="Override solver backend: 'auto', 'dfs' (or 'backtrack'), or 'sat' (requires python-sat) (solver).",
     )
 
     cache_group = parser.add_argument_group("Cache & Output")
@@ -1289,6 +1291,7 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
         "fill_all",
         "forbid_self_touch",
         "uniqueness",
+        "strict_unique",
         "min_path_len",
         "max_path_len",
         "wall_mode",
@@ -1379,8 +1382,11 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
     if merged.get("link_count") is not None and int(merged["link_count"]) < 0:
         raise ValueError("link_count must be >= 0 or null")
 
-    if str(merged.get("solver", "auto")).lower() not in ("auto", "dfs", "sat"):
-        raise ValueError("solver must be one of: auto, dfs, sat")
+    solver_val = str(merged.get("solver", "auto")).lower()
+    if solver_val == "backtrack":
+        merged["solver"] = "dfs"
+    elif solver_val not in ("auto", "dfs", "sat"):
+        raise ValueError("solver must be one of: auto, dfs, backtrack, sat")
 
     workers = merged.get("workers")
     if workers is not None and int(workers) < 1:
