@@ -26,9 +26,11 @@ def normalize_walls(
         if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
             u = int(a[0]) * cols + int(a[1])
             v = int(b[0]) * cols + int(b[1])
-        else:
+        elif not isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple)):
             u = int(a)
             v = int(b)
+        else:
+            continue
         r1, c1 = divmod(u, cols)
         r2, c2 = divmod(v, cols)
         if not (0 <= r1 < rows and 0 <= c1 < cols and 0 <= r2 < rows and 0 <= c2 < cols):
@@ -103,9 +105,11 @@ def normalize_warps(
         if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
             u = int(a[0]) * cols + int(a[1])
             v = int(b[0]) * cols + int(b[1])
-        else:
+        elif not isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple)):
             u = int(a)
             v = int(b)
+        else:
+            continue
         r1, c1 = divmod(u, cols)
         r2, c2 = divmod(v, cols)
         if not (0 <= r1 < rows and 0 <= c1 < cols and 0 <= r2 < rows and 0 <= c2 < cols):
@@ -278,9 +282,11 @@ def normalize_links(
         if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
             u = int(a[0]) * cols + int(a[1])
             v = int(b[0]) * cols + int(b[1])
-        else:
+        elif not isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple)):
             u = int(a)
             v = int(b)
+        else:
+            continue
         if u == v or not (0 <= u < rows * cols and 0 <= v < rows * cols):
             continue
         out.add((u, v) if u < v else (v, u))
@@ -1058,8 +1064,10 @@ def normalize_bridges(rows: int, cols: int, raw_bridges: object | None) -> list[
     for item in raw_bridges:  # type: ignore[union-attr]
         if isinstance(item, (list, tuple)) and len(item) == 2:
             r, c = int(item[0]), int(item[1])
-        else:
+        elif not isinstance(item, (list, tuple)):
             r, c = divmod(int(item), cols)
+        else:
+            continue
         if 0 < r < rows - 1 and 0 < c < cols - 1:
             out.add(r * cols + c)
     return sorted(out)

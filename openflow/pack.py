@@ -119,8 +119,10 @@ def _encode_edge_list(rows: int, cols: int, raw_edges: object) -> bytes:
             if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
                 u = int(a[0]) * cols + int(a[1])
                 v = int(b[0]) * cols + int(b[1])
-            else:
+            elif not isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple)):
                 u, v = int(a), int(b)
+            else:
+                continue
             if u == v or not (0 <= u < rows * cols and 0 <= v < rows * cols):
                 continue
             pair = (u, v) if u < v else (v, u)
@@ -174,9 +176,11 @@ def _encode_walls_bitmask(rows: int, cols: int, raw_walls: object) -> bytes:
         if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
             r1, c1 = int(a[0]), int(a[1])
             r2, c2 = int(b[0]), int(b[1])
-        else:
+        elif not isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple)):
             r1, c1 = divmod(int(a), cols)
             r2, c2 = divmod(int(b), cols)
+        else:
+            continue
         if (r1, c1) > (r2, c2):
             r1, c1, r2, c2 = r2, c2, r1, c1
         if r1 == r2 and c2 == c1 + 1 and 0 <= r1 < rows and 0 <= c1 < cols - 1:
@@ -343,8 +347,10 @@ def encode_pack(
             for item in raw_b:
                 if isinstance(item, (list, tuple)) and len(item) == 2:
                     br, bc = int(item[0]), int(item[1])
-                else:
+                elif not isinstance(item, (list, tuple)):
                     br, bc = divmod(int(item), cols)
+                else:
+                    continue
                 cell_idx = br * cols + bc
                 pair = b_colors.get(f"{br},{bc}") or [sol[br][bc], sol[br][bc]]
                 out.extend(BRIDGE_STRUCT.pack(cell_idx, int(pair[0]) & 0x7F, int(pair[1]) & 0x7F))
@@ -354,7 +360,7 @@ def encode_pack(
             for item in raw_blk:
                 if isinstance(item, (list, tuple)) and len(item) == 2:
                     blk_idx.append(int(item[0]) * cols + int(item[1]))
-                else:
+                elif not isinstance(item, (list, tuple)):
                     blk_idx.append(int(item))
             blk_sorted = sorted(set(blk_idx))
             out.extend(struct.pack("<H", len(blk_sorted)))
@@ -682,8 +688,10 @@ def _encode_grid_or_graph_warps(rows: int, cols: int, raw_warps: object) -> byte
             if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
                 u = int(a[0]) * cols + int(a[1])
                 v = int(b[0]) * cols + int(b[1])
-            else:
+            elif not isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple)):
                 u, v = int(a), int(b)
+            else:
+                continue
             if u == v or not (0 <= u < n_cells and 0 <= v < n_cells):
                 continue
             pair = (u, v) if u < v else (v, u)
@@ -862,7 +870,7 @@ def encode_pack_v2(
             for item in lvl.get("blocked") or []:
                 if isinstance(item, (list, tuple)) and len(item) == 2:
                     blocked_rc.add((int(item[0]), int(item[1])))
-                else:
+                elif not isinstance(item, (list, tuple)):
                     blocked_rc.add(divmod(int(item), cols))
             body.extend((rows, cols))
             for r in range(rows):
@@ -894,8 +902,10 @@ def encode_pack_v2(
                 for item in raw_b:
                     if isinstance(item, (list, tuple)) and len(item) == 2:
                         br, bc = int(item[0]), int(item[1])
-                    else:
+                    elif not isinstance(item, (list, tuple)):
                         br, bc = divmod(int(item), cols)
+                    else:
+                        continue
                     pair = b_colors.get(f"{br},{bc}") or [sol[br][bc], sol[br][bc]]
                     b_buf.extend(BRIDGE_STRUCT.pack(br * cols + bc, int(pair[0]) & 0x7F, int(pair[1]) & 0x7F))
                 tlvs.append((TLV_GRID_BRIDGES, bytes(b_buf)))

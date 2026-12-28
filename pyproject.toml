@@ -28,7 +28,15 @@ flow-server = "openflow_server.app:main"
 dev = [
     "pytest>=8",
     "ruff>=0.8",
+    "pyright>=1.1.390",
+    "hypothesis>=6.100",
 ]
+
+[tool.pyright]
+pythonVersion = "3.10"
+typeCheckingMode = "basic"
+include = ["openflow", "openflow_server", "flow_generator.py", "tests"]
+reportMissingImports = "warning"
 
 [tool.setuptools]
 packages = ["openflow", "openflow_server"]

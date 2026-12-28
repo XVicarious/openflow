@@ -383,7 +383,8 @@ def solve_puzzle_sat(
                 res = sat.solve()
 
             stats = sat.accum_stats()
-            conflicts = int(stats.get("conflicts", conflicts))
+            if stats:
+                conflicts = int(stats.get("conflicts", conflicts))
             if res is None:
                 hit_limit = True
                 break
@@ -642,7 +643,8 @@ def solve_bridge_puzzle_sat(
             else:
                 res = sat.solve()
             stats = sat.accum_stats()
-            conflicts = int(stats.get("conflicts", conflicts))
+            if stats:
+                conflicts = int(stats.get("conflicts", conflicts))
             if res is None:
                 hit_limit = True
                 break

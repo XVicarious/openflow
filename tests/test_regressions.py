@@ -350,7 +350,7 @@ def test_generate_warps_all_modes_valid(mode: str) -> None:
     assert warps
     for u, v in warps:
         assert 0 <= u < 36 and 0 <= v < 36 and u < v
-    nbrs = geometry.build_grid_neighbors(6, 6, warps=warps)
+    nbrs = geometry.build_grid_neighbors(6, 6, warps=set(warps))
     for u, v in warps:
         assert v in nbrs[u] and u in nbrs[v]
 
@@ -452,7 +452,7 @@ def test_generators_rem0_and_links_and_bridges() -> None:
         (6, 6, 6, "mobius"),
         (6, 6, 6, "klein"),
     ]:
-        warps = geometry.generate_warps(rows, cols, mode, 0, random.Random(1)) if mode != "none" else None
+        warps = set(geometry.generate_warps(rows, cols, mode, 0, random.Random(1))) if mode != "none" else None
         res, _, _ = generators.generate_partition_rem0_scramble(rows, cols, colors, True, True, 3, None, rng, warps=warps)
         assert res is not None, f"rem0 failed for {rows}x{cols} {mode}"
         sol, eps = res
