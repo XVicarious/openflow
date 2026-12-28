@@ -215,6 +215,11 @@
         </div>
       </div>
       <div id="levelsGrid" class="flex-1 p-3 overflow-y-auto grid grid-cols-5 gap-2 content-start"></div>
+      <div id="levelsPager" class="hidden px-3 py-1.5 border-t border-zinc-800 bg-zinc-950/60 items-center justify-between gap-2 text-[11px] font-mono text-zinc-300">
+        <button id="btnLevelsPrevPage" class="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 cursor-pointer">← Prev</button>
+        <span id="levelsPageInfo" class="text-zinc-400">1–200 / 200</span>
+        <button id="btnLevelsNextPage" class="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 cursor-pointer">Next →</button>
+      </div>
       <div id="levelsLegend" class="px-4 py-2 border-t border-zinc-800 bg-zinc-950/50 flex items-center justify-center gap-4 text-[10px] font-mono text-zinc-400">
         <span class="inline-flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-sm bg-emerald-500/40 border border-emerald-400"></span>Solved</span>
         <span class="inline-flex items-center gap-1"><span class="text-amber-300">★</span>Perfect (N moves)</span>
@@ -378,11 +383,193 @@
     const LOCK_DONE_KEY = 'flow_player_lock_done_v1';
     const VIEWER_MODE_KEY = 'flow_player_viewer_v1';
     const FLAGS_PREFIX = 'flow_player_flags_v1::';
+
+    // --- IndexedDB Key-Value Store (with automatic localStorage migration & fallback) ---
+    const IDB_NAME = 'openflow_player_v1';
+    const IDB_STORE = 'kv';
+    const IDB_MIGRATED_KEY = '__migrated_ls_v1';
+    let kvDb = null;
+    let kvReady = false;
+    const kvCache = new Map();
+    let kvWriteQueue = Promise.resolve();
+
+    function enqueueIdbOp(fn) {
+      if (!kvDb) return;
+      kvWriteQueue = kvWriteQueue.then(() => new Promise((resolve) => {
+        try {
+          const tx = kvDb.transaction(IDB_STORE, 'readwrite');
+          fn(tx.objectStore(IDB_STORE));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch {
+          resolve();
+        }
+      }));
+    }
+
+    function storeGet(key) {
+      if (kvCache.has(key)) {
+        const v = kvCache.get(key);
+        return v === undefined || v === null ? null : String(v);
+      }
+      if (!kvReady) {
+        try { return localStorage.getItem(key); } catch { return null; }
+      }
+      return null;
+    }
+
+    function storeSet(key, val) {
+      const s = String(val);
+      kvCache.set(key, s);
+      if (kvDb) {
+        enqueueIdbOp((store) => store.put(s, key));
+      } else {
+        try { localStorage.setItem(key, s); } catch {}
+      }
+    }
+
+    function storeGetObj(key) {
+      if (kvCache.has(key)) {
+        const v = kvCache.get(key);
+        if (v && typeof v === 'object') return v;
+        if (typeof v === 'string') {
+          try {
+            const parsed = JSON.parse(v);
+            if (parsed && typeof parsed === 'object') {
+              kvCache.set(key, parsed);
+              return parsed;
+            }
+          } catch {}
+        }
+        return null;
+      }
+      if (!kvReady) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+
+    function storeSetObj(key, obj) {
+      const clone = obj && typeof obj === 'object' ? Object.assign({}, obj) : {};
+      kvCache.set(key, clone);
+      if (kvDb) {
+        enqueueIdbOp((store) => store.put(clone, key));
+      } else {
+        try { localStorage.setItem(key, JSON.stringify(clone)); } catch {}
+      }
+    }
+
+    function storeRemove(key) {
+      kvCache.delete(key);
+      if (kvDb) {
+        enqueueIdbOp((store) => store.delete(key));
+      } else {
+        try { localStorage.removeItem(key); } catch {}
+      }
+    }
+
+    function storeKeysWithPrefix(prefix) {
+      const out = [];
+      if (kvReady) {
+        for (const k of kvCache.keys()) {
+          if (typeof k === 'string' && k.startsWith(prefix)) out.push(k);
+        }
+        return out;
+      }
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(prefix)) out.push(k);
+        }
+      } catch {}
+      return out;
+    }
+
+    function flushStorage() {
+      return kvWriteQueue;
+    }
+
+    async function initStorage() {
+      if (typeof indexedDB === 'undefined') return false;
+      try {
+        kvDb = await new Promise((resolve, reject) => {
+          const req = indexedDB.open(IDB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+        });
+        await new Promise((resolve) => {
+          const tx = kvDb.transaction(IDB_STORE, 'readonly');
+          const store = tx.objectStore(IDB_STORE);
+          const cursorReq = store.openCursor();
+          cursorReq.onsuccess = () => {
+            const cur = cursorReq.result;
+            if (cur) {
+              kvCache.set(String(cur.key), cur.value);
+              cur.continue();
+            } else {
+              resolve();
+            }
+          };
+          cursorReq.onerror = () => resolve();
+        });
+        if (!kvCache.has(IDB_MIGRATED_KEY)) {
+          const toMigrate = [];
+          try {
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (!k || (!k.startsWith('flow_player_') && !k.startsWith('openflow:'))) continue;
+              if (kvCache.has(k)) continue;
+              const raw = localStorage.getItem(k);
+              if (raw === null) continue;
+              let val = raw;
+              if (
+                k.startsWith(STORAGE_PREFIX) ||
+                k.startsWith(FLAGS_PREFIX) ||
+                k === DAILY_KEY ||
+                k === WEEKLY_KEY
+              ) {
+                try {
+                  const parsed = JSON.parse(raw);
+                  if (parsed && typeof parsed === 'object') val = parsed;
+                } catch {}
+              }
+              kvCache.set(k, val);
+              toMigrate.push([k, val]);
+            }
+          } catch {}
+          kvCache.set(IDB_MIGRATED_KEY, '1');
+          enqueueIdbOp((store) => {
+            for (const [k, val] of toMigrate) store.put(val, k);
+            store.put('1', IDB_MIGRATED_KEY);
+          });
+          await flushStorage();
+        }
+        kvReady = true;
+        return true;
+      } catch {
+        kvDb = null;
+        kvReady = false;
+        return false;
+      }
+    }
+
     let viewerMode = false;
-    try {
-      const savedViewer = localStorage.getItem(VIEWER_MODE_KEY);
+    {
+      const savedViewer = storeGet(VIEWER_MODE_KEY);
       if (savedViewer !== null) viewerMode = savedViewer === '1';
-    } catch {}
+    }
     let flags = {}; // levelIdx -> { invalid: true, reason: string, note: string }
     let dupSet = new Set(); // levelIdx set of duplicate puzzles in current pack
     let dupSetReady = false;
@@ -391,16 +578,19 @@
     let levelsRenderKey = '';
     let levelsCurrentIdx = -1;
     let levelsPackHasLinks = false;
+    const LEVELS_PAGE_SIZE = 200;
+    let levelsPage = 0;
+    let levelsFilteredIndices = [];
     let paletteId = 'default';
-    try {
-      const savedPal = localStorage.getItem(PALETTE_KEY);
+    {
+      const savedPal = storeGet(PALETTE_KEY);
       if (savedPal && PALETTES[savedPal]) paletteId = savedPal;
-    } catch {}
+    }
     let lockCompleted = false;
-    try {
-      const savedLock = localStorage.getItem(LOCK_DONE_KEY);
+    {
+      const savedLock = storeGet(LOCK_DONE_KEY);
       if (savedLock !== null) lockCompleted = savedLock === '1';
-    } catch {}
+    }
     let PALETTE = PALETTES[paletteId].colors;
     const FLAG_FILL_ALL = 1 << 0;
     const FLAG_FORBID_SELF_TOUCH = 1 << 1;
@@ -422,21 +612,21 @@
     const MANIFEST_URL = './packs/manifest.json';
 
     let showLabels = false;
-    try {
-      const savedLabels = localStorage.getItem(LABELS_KEY);
+    {
+      const savedLabels = storeGet(LABELS_KEY);
       if (savedLabels !== null) showLabels = savedLabels === '1';
-    } catch {}
+    }
 
     let flowCutMode = 'auto'; // 'auto' | 'on' | 'off'
-    try {
-      const savedCut = localStorage.getItem(CUT_KEY);
+    {
+      const savedCut = storeGet(CUT_KEY);
       if (savedCut === 'on' || savedCut === 'off' || savedCut === 'auto') flowCutMode = savedCut;
-    } catch {}
+    }
     let flowLinking = true;
-    try {
-      const savedLink = localStorage.getItem(LINK_KEY);
+    {
+      const savedLink = storeGet(LINK_KEY);
       if (savedLink !== null) flowLinking = savedLink !== '0';
-    } catch {}
+    }
 
     const linkIcon = (cls = 'w-3 h-3', strokeW = 2.5) =>
       `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`;
@@ -444,16 +634,16 @@
       `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
 
     let soundEnabled = true;
-    try {
-      const savedSound = localStorage.getItem(SOUND_KEY);
+    {
+      const savedSound = storeGet(SOUND_KEY);
       if (savedSound !== null) soundEnabled = savedSound !== '0';
-    } catch {}
+    }
     const hapticsSupported = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
     let hapticsEnabled = hapticsSupported;
-    try {
-      const savedHaptics = localStorage.getItem(HAPTICS_KEY);
+    {
+      const savedHaptics = storeGet(HAPTICS_KEY);
       if (savedHaptics !== null && hapticsSupported) hapticsEnabled = savedHaptics !== '0';
-    } catch {}
+    }
     let audioCtx = null;
 
     function triggerHaptic(kind) {
@@ -661,20 +851,18 @@
 
     function loadProgress() {
       try {
-        let raw = localStorage.getItem(progressKey());
-        if (!raw && currentPackId) {
-          raw = localStorage.getItem(legacyProgressKey(pack.title, pack.levels.length));
+        let obj = storeGetObj(progressKey());
+        if (!obj && currentPackId) {
+          obj = storeGetObj(legacyProgressKey(pack.title, pack.levels.length));
         }
-        progress = raw ? JSON.parse(raw) : {};
+        progress = obj ? Object.assign({}, obj) : {};
       } catch {
         progress = {};
       }
     }
 
     function saveProgress() {
-      try {
-        localStorage.setItem(progressKey(), JSON.stringify(progress));
-      } catch {}
+      storeSetObj(progressKey(), progress);
       const id = currentPackId || pack?.title;
       if (id) {
         packSolvedCache.set(id, Object.values(progress).filter((r) => r && r.solved).length);
@@ -1225,7 +1413,7 @@
       };
     }
 
-    async function decodePackBuffer(buf, fileName = '') {
+    async function decodePackBufferMain(buf, fileName = '') {
       const b = new Uint8Array(buf);
       // Detect gzip by magic bytes rather than filename because static hosts
       // (e.g. GitHub Pages / CDNs) may transparently decompress .gz responses.
@@ -1238,6 +1426,91 @@
         : decodeJsonLevels(raw, fileName.replace(/\.(json|jsonl)(\.gz)?$/i, '') || 'Imported JSON');
       if (!decoded.levels.length) throw new Error('Pack contains 0 levels');
       return decoded;
+    }
+
+    // --- Inline Blob Web Worker for offloading large pack decompression & decoding ---
+    const WORKER_DECODE_MIN_BYTES = 16 * 1024;
+    let packWorker = null;
+    let packWorkerUrl = null;
+    let packWorkerSeq = 0;
+    let workerDecodeCount = 0;
+    const packWorkerPending = new Map();
+
+    function getPackDecodeWorker() {
+      if (packWorker) return packWorker;
+      if (
+        typeof Worker === 'undefined' ||
+        typeof Blob === 'undefined' ||
+        typeof URL === 'undefined' ||
+        typeof URL.createObjectURL !== 'function'
+      ) {
+        return null;
+      }
+      try {
+        const src = [
+          `const FLAG_FILL_ALL = ${FLAG_FILL_ALL};`,
+          `const FLAG_FORBID_SELF_TOUCH = ${FLAG_FORBID_SELF_TOUCH};`,
+          `const FLAG_HAS_WALLS = ${FLAG_HAS_WALLS};`,
+          `const FLAG_HAS_WARPS = ${FLAG_HAS_WARPS};`,
+          `const FLAG_HAS_LINKS = ${FLAG_HAS_LINKS};`,
+          `const FLAG_HAS_BRIDGES = ${FLAG_HAS_BRIDGES};`,
+          `const FLAG_HAS_SHAPES = ${FLAG_HAS_SHAPES};`,
+          `const EMPTY_BYTE = ${EMPTY_BYTE};`,
+          `const ENDPOINT_BIT = ${ENDPOINT_BIT};`,
+          wallKey.toString(),
+          decompressGzip.toString(),
+          decodeFlpk.toString(),
+          decodeFlpkV2.toString(),
+          decodeJsonLevels.toString(),
+          decodePackBufferMain.toString(),
+          `self.onmessage = async (e) => {
+            const { id, buf, fileName } = e.data;
+            try {
+              const decoded = await decodePackBufferMain(buf, fileName);
+              self.postMessage({ id, ok: true, decoded });
+            } catch (err) {
+              self.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) });
+            }
+          };`,
+        ].join('\n');
+        packWorkerUrl = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+        const w = new Worker(packWorkerUrl);
+        w.onmessage = (e) => {
+          const { id, ok, decoded, error } = e.data || {};
+          const pending = packWorkerPending.get(id);
+          if (!pending) return;
+          packWorkerPending.delete(id);
+          if (ok) pending.resolve(decoded);
+          else pending.reject(new Error(error || 'Worker decode failed'));
+        };
+        w.onerror = (err) => {
+          const msg = err && err.message ? err.message : 'Worker error';
+          for (const pending of packWorkerPending.values()) pending.reject(new Error(msg));
+          packWorkerPending.clear();
+          try { w.terminate(); } catch {}
+          packWorker = null;
+        };
+        packWorker = w;
+        return packWorker;
+      } catch {
+        return null;
+      }
+    }
+
+    async function decodePackBuffer(buf, fileName = '') {
+      if (buf && buf.byteLength >= WORKER_DECODE_MIN_BYTES) {
+        const w = getPackDecodeWorker();
+        if (w) {
+          const id = ++packWorkerSeq;
+          const decoded = await new Promise((resolve, reject) => {
+            packWorkerPending.set(id, { resolve, reject });
+            w.postMessage({ id, buf, fileName }, [buf]);
+          });
+          workerDecodeCount++;
+          return decoded;
+        }
+      }
+      return await decodePackBufferMain(buf, fileName);
     }
 
     async function loadPackFile(file) {
@@ -1269,7 +1542,7 @@
       const decoded = await decodePackBuffer(buf);
       setPack(decoded, packId, initialLevel);
       if (packId) {
-        try { localStorage.setItem(LAST_PACK_KEY, packId); } catch {}
+        storeSet(LAST_PACK_KEY, packId);
       }
       if (!silent) showToast(`Loaded "${decoded.title}" (${decoded.levels.length} levels)`);
     }
@@ -1300,8 +1573,8 @@
 
     function loadFlags() {
       try {
-        const raw = localStorage.getItem(flagsKey());
-        flags = raw ? JSON.parse(raw) : {};
+        const obj = storeGetObj(flagsKey());
+        flags = obj ? Object.assign({}, obj) : {};
       } catch {
         flags = {};
       }
@@ -1322,9 +1595,7 @@
     }
 
     function saveFlags() {
-      try {
-        localStorage.setItem(flagsKey(), JSON.stringify(flags));
-      } catch {}
+      storeSetObj(flagsKey(), flags);
     }
 
     function updateViewerBar() {
@@ -1362,7 +1633,9 @@
       const firstUnsolved = p.levels.findIndex((_, i) => !progress[i]?.solved);
       loadLevel(hasValidReq ? initialLevel : (firstUnsolved >= 0 ? firstUnsolved : 0));
       renderPacksModal();
-      renderLevelsModal();
+      if (isDesktopLayout() || !$('levelsModal').classList.contains('hidden')) {
+        renderLevelsModal();
+      }
     }
 
     function clonePaths(src) {
@@ -2772,8 +3045,8 @@
       if (timeTrialActive) {
         timeTrialScore++;
         $('statTrialScore').textContent = String(timeTrialScore);
-        const best = Math.max(timeTrialScore, Number(localStorage.getItem(TRIAL_KEY) || 0));
-        localStorage.setItem(TRIAL_KEY, String(best));
+        const best = Math.max(timeTrialScore, Number(storeGet(TRIAL_KEY) || 0));
+        storeSet(TRIAL_KEY, String(best));
         setTimeout(() => { if (timeTrialActive) loadLevel(levelIdx + 1); }, 300);
       }
 
@@ -2945,7 +3218,7 @@
     }
 
     function computeLevelsRenderKey() {
-      return `${currentPackId || ''}|${pack.title}|${pack.levels.length}|${levelFilter}|${viewerMode ? 1 : 0}`;
+      return `${currentPackId || ''}|${pack.title}|${pack.levels.length}|${levelFilter}|${viewerMode ? 1 : 0}|${levelsPage}`;
     }
 
     function updateLevelTile(btn, i, linkSvg = null, checkSvg = null) {
@@ -3015,36 +3288,46 @@
     }
 
     function updateLevelsSelection() {
-      if (!pack || levelsRenderKey !== computeLevelsRenderKey()) {
+      if (!pack) return;
+      if (!isDesktopLayout() && $('levelsModal').classList.contains('hidden')) {
+        levelsRenderKey = '';
+        return;
+      }
+      if (levelsRenderKey !== computeLevelsRenderKey()) {
         renderLevelsModal();
         return;
       }
       const grid = $('levelsGrid');
+      const curBtn = grid.querySelector(`button[data-level-idx="${levelIdx}"]`);
+      if (!curBtn && levelsFilteredIndices.length > LEVELS_PAGE_SIZE) {
+        renderLevelsModal();
+        return;
+      }
       const prevIdx = levelsCurrentIdx;
       levelsCurrentIdx = levelIdx;
       if (prevIdx >= 0 && prevIdx !== levelIdx) {
         const prevBtn = grid.querySelector(`button[data-level-idx="${prevIdx}"]`);
         if (prevBtn) updateLevelTile(prevBtn, prevIdx);
       }
-      const curBtn = grid.querySelector(`button[data-level-idx="${levelIdx}"]`);
       if (curBtn) updateLevelTile(curBtn, levelIdx);
     }
 
-    function renderLevelsModal() {
+    function renderLevelsModal(targetPage = null) {
+      if (!pack) return;
       const grid = $('levelsGrid');
       grid.innerHTML = '';
       let doneCount = 0;
       let perfectCount = 0;
       let minLineCount = 0;
       let packHasLinks = false;
-      let shownCount = 0;
 
       const linkSvg = linkIcon('w-2.5 h-2.5', 2.75);
       const checkSvg = checkIcon('w-2.5 h-2.5', 3);
 
-      pack.levels.forEach((lvl) => {
-        if (lvl.linkPairs && lvl.linkPairs.length > 0) packHasLinks = true;
-      });
+      for (let i = 0; i < pack.levels.length; i++) {
+        const lp = pack.levels[i].linkPairs;
+        if (lp && lp.length > 0) { packHasLinks = true; break; }
+      }
       levelsPackHasLinks = packHasLinks;
       if (!packHasLinks && levelFilter === 'nolink') levelFilter = 'all';
       $('filterNoLinkBtn').classList.toggle('hidden', !packHasLinks);
@@ -3052,7 +3335,9 @@
         setFilterTabStyle(tab, tab.dataset.filter === levelFilter);
       }
 
-      pack.levels.forEach((lvl, i) => {
+      const filtered = [];
+      for (let i = 0; i < pack.levels.length; i++) {
+        const lvl = pack.levels[i];
         const rec = progress[i];
         const isDone = Boolean(rec?.solved);
         const isPerfect = isPerfectSolve(lvl, rec);
@@ -3062,26 +3347,54 @@
         if (isPerfect) perfectCount++;
         if (isMinLine) minLineCount++;
 
-        if (levelFilter === 'unsolved' && isDone) return;
-        if (levelFilter === 'noperfect' && isPerfect) return;
-        if (levelFilter === 'nolink' && (!hasLinks || isMinLine)) return;
-        shownCount++;
+        if (levelFilter === 'unsolved' && isDone) continue;
+        if (levelFilter === 'noperfect' && isPerfect) continue;
+        if (levelFilter === 'nolink' && (!hasLinks || isMinLine)) continue;
+        filtered.push(i);
+      }
+      levelsFilteredIndices = filtered;
 
-        const btn = document.createElement('button');
-        btn.dataset.levelIdx = String(i);
-        updateLevelTile(btn, i, linkSvg, checkSvg);
-        btn.addEventListener('click', () => {
-          hideOverlay($('levelsModal'));
-          loadLevel(i);
-        });
-        grid.appendChild(btn);
-      });
+      const totalPages = Math.max(1, Math.ceil(filtered.length / LEVELS_PAGE_SIZE));
+      if (targetPage === null) {
+        const pos = filtered.indexOf(levelIdx);
+        levelsPage = pos >= 0 ? Math.floor(pos / LEVELS_PAGE_SIZE) : 0;
+      } else {
+        levelsPage = Math.max(0, Math.min(totalPages - 1, targetPage));
+      }
 
-      if (shownCount === 0) {
+      if (filtered.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'col-span-5 text-xs text-zinc-400 text-center py-6 font-mono';
         empty.textContent = 'No levels match this filter.';
         grid.appendChild(empty);
+      } else {
+        const start = levelsPage * LEVELS_PAGE_SIZE;
+        const end = Math.min(filtered.length, start + LEVELS_PAGE_SIZE);
+        const frag = document.createDocumentFragment();
+        for (let fi = start; fi < end; fi++) {
+          const i = filtered[fi];
+          const btn = document.createElement('button');
+          btn.dataset.levelIdx = String(i);
+          updateLevelTile(btn, i, linkSvg, checkSvg);
+          frag.appendChild(btn);
+        }
+        grid.appendChild(frag);
+      }
+
+      const pager = $('levelsPager');
+      if (pager) {
+        if (totalPages > 1) {
+          const start = levelsPage * LEVELS_PAGE_SIZE;
+          const end = Math.min(filtered.length, start + LEVELS_PAGE_SIZE);
+          pager.classList.remove('hidden');
+          pager.classList.add('flex');
+          $('levelsPageInfo').textContent = `${start + 1}–${end} / ${filtered.length}`;
+          $('btnLevelsPrevPage').disabled = levelsPage <= 0;
+          $('btnLevelsNextPage').disabled = levelsPage >= totalPages - 1;
+        } else {
+          pager.classList.add('hidden');
+          pager.classList.remove('flex');
+        }
       }
 
       const stats = [`${doneCount} / ${pack.levels.length} solved`];
@@ -3154,11 +3467,11 @@
       const id = entry.id || entry.file;
       if (id && packSolvedCache.has(id)) return packSolvedCache.get(id);
       try {
-        let raw = id ? localStorage.getItem(`${STORAGE_PREFIX}id:${id}`) : null;
-        if (!raw) {
-          raw = localStorage.getItem(legacyProgressKey(entry.title || id, entry.levels));
+        let obj = id ? storeGetObj(`${STORAGE_PREFIX}id:${id}`) : null;
+        if (!obj) {
+          obj = storeGetObj(legacyProgressKey(entry.title || id, entry.levels));
         }
-        const count = raw ? Object.values(JSON.parse(raw)).filter((r) => r && r.solved).length : 0;
+        const count = obj ? Object.values(obj).filter((r) => r && r.solved).length : 0;
         if (id) packSolvedCache.set(id, count);
         return count;
       } catch {
@@ -3337,7 +3650,23 @@
       const btn = e.target.closest('button[data-filter]');
       if (!btn) return;
       levelFilter = btn.dataset.filter;
-      renderLevelsModal();
+      renderLevelsModal(0);
+    });
+    $('levelsGrid').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-level-idx]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.levelIdx);
+      if (!Number.isInteger(idx)) return;
+      hideOverlay($('levelsModal'));
+      loadLevel(idx);
+    });
+    $('btnLevelsPrevPage')?.addEventListener('click', () => {
+      renderLevelsModal(levelsPage - 1);
+      $('levelsGrid').scrollTop = 0;
+    });
+    $('btnLevelsNextPage')?.addEventListener('click', () => {
+      renderLevelsModal(levelsPage + 1);
+      $('levelsGrid').scrollTop = 0;
     });
     $('btnNextUnsolved').addEventListener('click', jumpToNextUnsolved);
     $('btnModalNextUnsolved').addEventListener('click', () => {
@@ -3407,8 +3736,48 @@
       }
     });
 
-    // Boot: load hosted packs manifest when served over HTTP(S), else sample pack.
+    function hydrateSettingsFromStore() {
+      const savedViewer = storeGet(VIEWER_MODE_KEY);
+      if (savedViewer !== null) viewerMode = savedViewer === '1';
+      const savedPal = storeGet(PALETTE_KEY);
+      if (savedPal && PALETTES[savedPal]) {
+        paletteId = savedPal;
+        PALETTE = PALETTES[paletteId].colors;
+      }
+      const savedLock = storeGet(LOCK_DONE_KEY);
+      if (savedLock !== null) lockCompleted = savedLock === '1';
+      const savedLabels = storeGet(LABELS_KEY);
+      if (savedLabels !== null) showLabels = savedLabels === '1';
+      const savedCut = storeGet(CUT_KEY);
+      if (savedCut === 'on' || savedCut === 'off' || savedCut === 'auto') flowCutMode = savedCut;
+      const savedLink = storeGet(LINK_KEY);
+      if (savedLink !== null) flowLinking = savedLink !== '0';
+      const savedSound = storeGet(SOUND_KEY);
+      if (savedSound !== null) soundEnabled = savedSound !== '0';
+      const savedHaptics = storeGet(HAPTICS_KEY);
+      if (savedHaptics !== null && hapticsSupported) hapticsEnabled = savedHaptics !== '0';
+      try {
+        const apiParam = new URLSearchParams(location.search).get('api');
+        if (apiParam !== null) {
+          const cleaned = (apiParam === 'none' || apiParam === '') ? '' : apiParam.replace(/\/+$/, '');
+          if (cleaned) storeSet(API_BASE_KEY, cleaned);
+          else storeRemove(API_BASE_KEY);
+        }
+        apiBase = storeGet(API_BASE_KEY) || '';
+      } catch {}
+      updateLabelsButton();
+      updateHapticsButton();
+      updateSoundButton();
+      updateDailyButton();
+      updateWeeklyButton();
+    }
+
+    // Boot: init IndexedDB, load hosted packs manifest when served over HTTP(S), else sample pack.
     async function boot() {
+      await initStorage();
+      hydrateSettingsFromStore();
+      packSolvedCache.clear();
+      probeServer();
       manifestPacks = await fetchManifest();
       renderPacksModal();
       const params = new URLSearchParams(location.search);
@@ -3437,8 +3806,7 @@
         }
       }
       if (manifestPacks.length) {
-        let lastId = null;
-        try { lastId = localStorage.getItem(LAST_PACK_KEY); } catch {}
+        const lastId = storeGet(LAST_PACK_KEY);
         const target =
           manifestPacks.find((p) => (p.id || p.file) === lastId) ||
           manifestPacks.find((p) => p.default) ||
@@ -3480,7 +3848,7 @@
         btn.addEventListener('click', () => {
           paletteId = id;
           PALETTE = PALETTES[id].colors;
-          try { localStorage.setItem(PALETTE_KEY, id); } catch {}
+          storeSet(PALETTE_KEY, id);
           renderSettingsModal();
           renderBoard();
         });
@@ -3568,12 +3936,12 @@
     });
     $('btnLockDone').addEventListener('click', () => {
       lockCompleted = !lockCompleted;
-      try { localStorage.setItem(LOCK_DONE_KEY, lockCompleted ? '1' : '0'); } catch {}
+      storeSet(LOCK_DONE_KEY, lockCompleted ? '1' : '0');
       renderSettingsModal();
     });
     $('btnViewerMode').addEventListener('click', () => {
       viewerMode = !viewerMode;
-      try { localStorage.setItem(VIEWER_MODE_KEY, viewerMode ? '1' : '0'); } catch {}
+      storeSet(VIEWER_MODE_KEY, viewerMode ? '1' : '0');
       renderSettingsModal();
       updateViewerBar();
       renderLevelsModal();
@@ -3664,10 +4032,10 @@
       return new Date().toISOString().slice(0, 10);
     }
     function loadDailyState() {
-      try { return JSON.parse(localStorage.getItem(DAILY_KEY) || '{}'); } catch { return {}; }
+      return Object.assign({}, storeGetObj(DAILY_KEY) || {});
     }
     function saveDailyState(st) {
-      try { localStorage.setItem(DAILY_KEY, JSON.stringify(st)); } catch {}
+      storeSetObj(DAILY_KEY, st);
     }
     function dailyHash(str) {
       let h = 2166136261;
@@ -3679,9 +4047,7 @@
     }
     function recordDailySolveIfMatch() {
       if (weeklyTarget && currentPackId === weeklyTarget.packId && levelIdx === weeklyTarget.levelIdx) {
-        try {
-          localStorage.setItem(WEEKLY_KEY, JSON.stringify({ lastWeek: weeklyTarget.week }));
-        } catch {}
+        storeSetObj(WEEKLY_KEY, { lastWeek: weeklyTarget.week });
         updateWeeklyButton();
         if (typeof syncPostWeekly === 'function') syncPostWeekly(weeklyTarget.week);
       }
@@ -3733,10 +4099,8 @@
       return `${isoYear}-W${String(week).padStart(2, '0')}`;
     }
     function updateWeeklyButton() {
-      try {
-        const st = JSON.parse(localStorage.getItem(WEEKLY_KEY) || '{}');
-        $('btnWeekly').textContent = st.lastWeek === utcWeekKey() ? 'Weekly ✓' : 'Weekly';
-      } catch {}
+      const st = storeGetObj(WEEKLY_KEY) || {};
+      $('btnWeekly').textContent = st.lastWeek === utcWeekKey() ? 'Weekly ✓' : 'Weekly';
     }
     async function startWeeklyPuzzle() {
       if (!manifestPacks.length) return;
@@ -3765,7 +4129,7 @@
       $('btnTimeTrial').textContent = 'Trial: 90s';
       $('statTimerWrap').classList.add('hidden');
       if (finished) {
-        const best = Number(localStorage.getItem(TRIAL_KEY) || 0);
+        const best = Number(storeGet(TRIAL_KEY) || 0);
         $('btnTimeTrial').textContent = `Trial Best: ${best}`;
         if (typeof syncPostTrial === 'function' && currentPackId) syncPostTrial(currentPackId, timeTrialScore, 90);
       }
@@ -3789,11 +4153,9 @@
 
     function renderStatsPanel() {
       let totalSolved = 0, packsTouched = 0;
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k || !k.startsWith('openflow:progress:')) continue;
+      for (const k of storeKeysWithPrefix(STORAGE_PREFIX)) {
         try {
-          const obj = JSON.parse(localStorage.getItem(k) || '{}');
+          const obj = storeGetObj(k) || {};
           let cnt = 0;
           for (const rec of Object.values(obj)) {
             if (rec && rec.solved) cnt++;
@@ -3803,7 +4165,7 @@
       }
       const daily = loadDailyState();
       const streak = Number(daily.streak || 0);
-      const trialBest = Number(localStorage.getItem(TRIAL_KEY) || 0);
+      const trialBest = Number(storeGet(TRIAL_KEY) || 0);
       $('settingsStatsSummary').textContent = `Solved: ${totalSolved} · Packs: ${packsTouched} · Streak: ${streak} · Trial Best: ${trialBest}`;
       const badges = [
         ['First Flow', totalSolved >= 1],
@@ -3990,7 +4352,7 @@
 
     $('btnSound').addEventListener('click', () => {
       soundEnabled = !soundEnabled;
-      try { localStorage.setItem(SOUND_KEY, soundEnabled ? '1' : '0'); } catch {}
+      storeSet(SOUND_KEY, soundEnabled ? '1' : '0');
       updateSoundButton();
       if (soundEnabled) playPlop('connect', 2);
     });
@@ -4006,26 +4368,26 @@
     }
     $('btnLabels').addEventListener('click', () => {
       showLabels = !showLabels;
-      try { localStorage.setItem(LABELS_KEY, showLabels ? '1' : '0'); } catch {}
+      storeSet(LABELS_KEY, showLabels ? '1' : '0');
       updateLabelsButton();
       renderBoard();
     });
     updateLabelsButton();
     $('btnCutMode').addEventListener('click', () => {
       flowCutMode = flowCutMode === 'auto' ? 'on' : (flowCutMode === 'on' ? 'off' : 'auto');
-      try { localStorage.setItem(CUT_KEY, flowCutMode); } catch {}
+      storeSet(CUT_KEY, flowCutMode);
       const lvl = pack ? currentLevel() : null;
       updateModeButtons(Boolean(lvl && lvl.linkPairs && lvl.linkPairs.length > 0));
     });
     $('btnLinkMode').addEventListener('click', () => {
       flowLinking = !flowLinking;
-      try { localStorage.setItem(LINK_KEY, flowLinking ? '1' : '0'); } catch {}
+      storeSet(LINK_KEY, flowLinking ? '1' : '0');
       const lvl = pack ? currentLevel() : null;
       updateModeButtons(Boolean(lvl && lvl.linkPairs && lvl.linkPairs.length > 0));
     });
     $('btnHaptics').addEventListener('click', () => {
       hapticsEnabled = !hapticsEnabled;
-      try { localStorage.setItem(HAPTICS_KEY, hapticsEnabled ? '1' : '0'); } catch {}
+      storeSet(HAPTICS_KEY, hapticsEnabled ? '1' : '0');
       updateHapticsButton();
       if (hapticsEnabled) triggerHaptic('connect');
     });
@@ -4037,32 +4399,19 @@
 
     // --- Optional Backend Cloud Sync (auto-detected via /api/health or ?api=<url>) ---
     const API_BASE_KEY = 'openflow:api_base_v1';
-    let apiBase = '';
-    try {
-      const apiParam = new URLSearchParams(location.search).get('api');
-      if (apiParam !== null) {
-        const cleaned = (apiParam === 'none' || apiParam === '') ? '' : apiParam.replace(/\/+$/, '');
-        if (cleaned) localStorage.setItem(API_BASE_KEY, cleaned);
-        else localStorage.removeItem(API_BASE_KEY);
-      }
-      apiBase = localStorage.getItem(API_BASE_KEY) || '';
-    } catch {}
+    let apiBase = storeGet(API_BASE_KEY) || '';
     let apiAvailable = false;
     let apiUser = null;
 
     function collectLocalSyncPayload() {
       const prog = {};
       const prefix = `${STORAGE_PREFIX}id:`;
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k || !k.startsWith(prefix)) continue;
-        try { prog[k.slice(prefix.length)] = JSON.parse(localStorage.getItem(k) || '{}'); } catch {}
+      for (const k of storeKeysWithPrefix(prefix)) {
+        const obj = storeGetObj(k);
+        if (obj) prog[k.slice(prefix.length)] = obj;
       }
-      let weekly = [];
-      try {
-        const w = JSON.parse(localStorage.getItem(WEEKLY_KEY) || '{}');
-        if (w.lastWeek) weekly = [w.lastWeek];
-      } catch {}
+      const w = storeGetObj(WEEKLY_KEY) || {};
+      const weekly = w.lastWeek ? [w.lastWeek] : [];
       return {
         progress: prog,
         daily: loadDailyState(),
@@ -4075,16 +4424,17 @@
       if (!snap) return;
       const prefix = `${STORAGE_PREFIX}id:`;
       for (const [pid, levels] of Object.entries(snap.progress || {})) {
-        try { localStorage.setItem(`${prefix}${pid}`, JSON.stringify(levels)); } catch {}
-        if (pid === currentPackId) { progress = levels; renderLevelsModal(); }
+        storeSetObj(`${prefix}${pid}`, levels);
+        packSolvedCache.set(pid, Object.values(levels || {}).filter((r) => r && r.solved).length);
+        if (pid === currentPackId) { progress = Object.assign({}, levels); renderLevelsModal(); }
       }
       if (snap.daily && snap.daily.lastDate) saveDailyState(snap.daily);
       if (Array.isArray(snap.weekly) && snap.weekly.length) {
-        try { localStorage.setItem(WEEKLY_KEY, JSON.stringify({ lastWeek: snap.weekly[snap.weekly.length - 1] })); } catch {}
+        storeSetObj(WEEKLY_KEY, { lastWeek: snap.weekly[snap.weekly.length - 1] });
       }
       if (typeof snap.trial_best === 'number') {
-        const cur = Number(localStorage.getItem(TRIAL_KEY) || 0);
-        if (snap.trial_best > cur) try { localStorage.setItem(TRIAL_KEY, String(snap.trial_best)); } catch {}
+        const cur = Number(storeGet(TRIAL_KEY) || 0);
+        if (snap.trial_best > cur) storeSet(TRIAL_KEY, String(snap.trial_best));
       }
       updateDailyButton();
       updateWeeklyButton();
@@ -4214,7 +4564,6 @@
     });
 
     boot();
-    probeServer();
   </script>
 </body>
 </html>

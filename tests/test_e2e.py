@@ -230,3 +230,77 @@ def test_e2e_admin_renders_and_blocks_xss(browser: Any, static_server_url: str) 
         assert errors == []
     finally:
         page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_mega_pack_worker_and_pagination(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=mega-5x5.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=15000)
+        info = page.evaluate(
+            """() => ({
+                levels: pack.levels.length,
+                workerDecodes: workerDecodeCount,
+            })"""
+        )
+        assert info["levels"] >= 20000
+        assert info["workerDecodes"] >= 1
+        page.click("#btnToggleLevels")
+        page.wait_for_function("() => document.querySelectorAll('#levelsGrid button').length === 200", timeout=5000)
+        assert page.evaluate("() => !document.getElementById('levelsPager').classList.contains('hidden')")
+        page1_info = page.locator("#levelsPageInfo").text_content() or ""
+        assert page1_info.startswith("1–200 /")
+        page.click("#btnLevelsNextPage")
+        page2_info = page.locator("#levelsPageInfo").text_content() or ""
+        assert page2_info.startswith("201–400 /")
+        page.locator("#levelsGrid button").first.click()
+        assert page.evaluate("() => levelIdx") == 200
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_indexeddb_persistence_and_migration(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        # Seed legacy localStorage progress before first boot so IndexedDB migrates it.
+        page.goto(f"{static_server_url}/flow_player.html", wait_until="domcontentloaded")
+        page.evaluate(
+            """async () => {
+                await new Promise((res) => {
+                    const req = indexedDB.deleteDatabase('openflow_player_v1');
+                    req.onsuccess = req.onerror = req.onblocked = () => res();
+                });
+                localStorage.clear();
+                localStorage.setItem(
+                    'flow_player_progress_v1::id:kids-4x4',
+                    JSON.stringify({ 0: { solved: true, moves: 3, strokes: 3 } })
+                );
+            }"""
+        )
+        page.goto(f"{static_server_url}/flow_player.html?pack=kids-4x4.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => kvReady && pack && currentPackId === 'kids-4x4'", timeout=10000)
+        # Migrated level 0 solved -> player auto-advances to level 1 (first unsolved).
+        assert page.evaluate("() => Boolean(progress[0]?.solved) && levelIdx === 1")
+
+        # Solve level 1 via Hint and flush IndexedDB write queue.
+        for _ in range(20):
+            if page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')"):
+                break
+            page.click("#btnHint")
+            page.wait_for_timeout(40)
+        assert page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')")
+        page.evaluate("async () => { await flushStorage(); localStorage.clear(); }")
+
+        # Reload with empty localStorage: both solved levels must reload from IndexedDB.
+        page.goto(f"{static_server_url}/flow_player.html?pack=kids-4x4.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => kvReady && pack && currentPackId === 'kids-4x4'", timeout=10000)
+        assert page.evaluate("() => Boolean(progress[0]?.solved) && Boolean(progress[1]?.solved)")
+        page.click("#btnSettings")
+        stats_text = page.locator("#settingsStatsSummary").text_content() or ""
+        assert "Solved: 2" in stats_text
+        assert errors == []
+    finally:
+        page.context.close()
