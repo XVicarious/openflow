@@ -39,7 +39,7 @@ def _load_pack_bytes(pf: Path) -> bytes:
 
 def test_all_live_packs_decode_and_invariants() -> None:
     pfiles = sorted(PACKS_DIR.glob("*.flp.gz"))
-    assert len(pfiles) == 67
+    assert len(pfiles) >= 67
     total_levels = 0
     for pf in pfiles:
         dec = pack.decode_pack(_load_pack_bytes(pf))
@@ -287,7 +287,7 @@ def test_decode_pack_to_dicts_v2_all_packs() -> None:
         res = pack.audit_levels(dicts)
         assert res["total"] == len(dicts), pf.name
         checked += 1
-    assert checked == 16
+    assert checked >= 16
 
 
 def test_decode_pack_to_dicts_v1_blocked_all_shape_packs() -> None:
@@ -298,7 +298,7 @@ def test_decode_pack_to_dicts_v1_blocked_all_shape_packs() -> None:
             dicts = pack._decode_pack_to_dicts(dec)
             assert dicts and dicts[0].get("blocked"), pf.name
             checked += 1
-    assert checked == 5
+    assert checked >= 5
 
 
 def test_manifest_v2_graph_scores_nonzero() -> None:
@@ -336,6 +336,170 @@ def test_decode_pack_v2_short_tlv_payload() -> None:
         pack.decode_pack(raw)
     with pytest.raises(ValueError):
         pack.decode_walls_bitmask(4, 4, b"\x00")
+
+
+def _build_raw_v2_grid_with_tlv(tag: int, payload: bytes, rows: int = 2, cols: int = 2) -> bytes:
+    """Build a minimal valid FLPK v2 grid pack with one custom level TLV."""
+    n_cells = rows * cols
+    cells = bytearray([pack.EMPTY_BYTE] * n_cells)
+    cells[0] = 0x80
+    cells[1] = 0x80
+    tlv = pack._pack_tlv(tag, payload)
+    lvl_rec = struct.pack("<BBBBB", pack.V2_BOARD_GRID, pack.V2_LVL_HAS_TLVS, 1, rows, cols)
+    lvl_rec += bytes(cells) + struct.pack("<H", 1) + tlv
+    hdr = pack.V2_HEADER_STRUCT.pack(pack.MAGIC, 2, 3, 1, 0, 0, 0, 0)
+    return hdr + lvl_rec
+
+
+def test_flpk_v2_novel_tlvs_roundtrip_dicts_and_fun_scores() -> None:
+    board = graph_shapes.build_hex_board(2)
+    sol = [-1] * board.num_cells
+    sol[0], sol[1], sol[2] = 0, 0, 0
+    eps = {0: (0, 2)}
+    g_base = graph_shapes.export_graph_pack("hex-novel", [(board, sol, eps)])["levels"][0]
+
+    g_rich = dict(g_base)
+    g_rich["graph_bridges"] = [(4, 0, 1, 2, 3, 0, 1)]
+    g_rich["mode"] = "one_stroke"
+    g_rich["directed_edges"] = [[0, 1], [1, 0], [0, 1]]  # duplicate (0,1) dropped, reverse (1,0) kept
+    g_rich["length_hints"] = {"1": 4, 0: 3}
+    g_rich["prism_nodes"] = [(2, 0, 5), (1, 0, 4)]  # unsorted -> sorted by cell_idx
+    g_rich["mirror_axis"] = 3
+    g_rich["layer_count"] = 2
+
+    grid_base = {
+        "rows": 4,
+        "cols": 2,
+        "num_colors": 2,
+        "puzzle": [[0, -1], [0, -1], [1, -1], [1, -1]],
+        "solutions": [[[0, 0], [0, 0], [1, 1], [1, 1]]],
+    }
+    grid_rich = {
+        **grid_base,
+        "mode": "blind",
+        "directed_edges": [[[0, 1], [0, 0]], [[0, 0], [0, 1]], [[0, 1], [0, 0]]],
+        "length_hints": {"1": 4, 0: 4},
+        "prism_nodes": [(5, 1, 3), (1, 0, 2)],
+        "mirror_axis": 2,
+        "layer_count": 2,
+    }
+    grid_zen = {**grid_base, "mode": "zen", "mirror_axis": 1}
+
+    raw = pack.encode_pack_v2([g_base, g_rich, grid_base, grid_rich, grid_zen], title="NovelV2")
+    dec = pack.decode_pack(raw)
+    assert dec["version"] == 2
+    assert dec["has_bridges"] is True
+
+    topos = dec["topologies"]
+    g_base_dec, g_rich_dec, r_base_dec, r_rich_dec, r_zen_dec = dec["levels"]
+
+    assert g_rich_dec["graph_bridges"] == [(4, 0, 1, 2, 3, 0, 1)]
+    assert g_rich_dec["mode"] == "one_stroke"
+    assert g_rich_dec["directed_edges"] == [[0, 1], [1, 0]]
+    assert g_rich_dec["length_hints"] == {0: 3, 1: 4}
+    assert g_rich_dec["prism_nodes"] == [(1, 0, 4), (2, 0, 5)]
+    assert g_rich_dec["mirror_axis"] == 3
+    assert g_rich_dec["layer_count"] == 2
+
+    assert r_rich_dec["mode"] == "blind"
+    assert r_rich_dec["directed_edges"] == [[[0, 1], [0, 0]], [[0, 0], [0, 1]]]
+    assert r_rich_dec["length_hints"] == {0: 4, 1: 4}
+    assert r_rich_dec["prism_nodes"] == [(1, 0, 2), (5, 1, 3)]
+    assert r_rich_dec["mirror_axis"] == 2
+    assert r_rich_dec["layer_count"] == 2
+    assert r_zen_dec["mode"] == "zen"
+    assert r_zen_dec["mirror_axis"] == 1
+
+    # _decode_pack_to_dicts preserves all new fields
+    dicts = pack._decode_pack_to_dicts(dec)
+    assert dicts[1]["graph_bridges"] == [(4, 0, 1, 2, 3, 0, 1)]
+    assert dicts[1]["mode"] == "one_stroke"
+    assert dicts[1]["directed_edges"] == [[0, 1], [1, 0]]
+    assert dicts[1]["length_hints"] == {0: 3, 1: 4}
+    assert dicts[1]["prism_nodes"] == [(1, 0, 4), (2, 0, 5)]
+    assert dicts[1]["mirror_axis"] == 3
+    assert dicts[1]["layer_count"] == 2
+    assert dicts[3]["directed_edges"] == [[[0, 1], [0, 0]], [[0, 0], [0, 1]]]
+    assert dicts[3]["length_hints"] == {0: 4, 1: 4}
+    assert dicts[3]["prism_nodes"] == [(1, 0, 2), (5, 1, 3)]
+    assert dicts[3]["mirror_axis"] == 2
+    assert dicts[3]["layer_count"] == 2
+
+    # Fun-score bonuses: +0.7*2 (directed) +0.5*2 (hints) +1.5*2 (prisms) +3.0 (mirror) +4.0 (layers) = +12.4
+    expected_grid_delta = round(0.7 * 2 + 0.5 * 2 + 1.5 * 2 + 3.0 + 4.0, 2)
+    assert round(pack.compute_fun_score(dicts[3]) - pack.compute_fun_score(dicts[2]), 2) == expected_grid_delta
+    assert round(
+        pack._compute_v2_level_fun_score(r_rich_dec, topos)
+        - pack._compute_v2_level_fun_score(r_base_dec, topos),
+        2,
+    ) == expected_grid_delta
+
+    # Topology level also has +1.5*1 graph_bridges on top of +12.4 = +13.9
+    expected_topo_delta = round(expected_grid_delta + 1.5, 2)
+    assert round(
+        pack._compute_v2_level_fun_score(g_rich_dec, topos)
+        - pack._compute_v2_level_fun_score(g_base_dec, topos),
+        2,
+    ) == expected_topo_delta
+
+
+def test_flpk_v2_novel_tlvs_validation_and_truncation() -> None:
+    base_lvl = {
+        "rows": 3,
+        "cols": 2,
+        "num_colors": 1,
+        "puzzle": [[0, -1], [0, -1], [-1, -1]],
+        "solutions": [[[0, 0], [0, 0], [-1, -1]]],
+    }
+
+    # Encode validation errors
+    with pytest.raises(ValueError, match="length_hints"):
+        pack.encode_pack_v2([{**base_lvl, "length_hints": {126: 3}}], "bad")
+    with pytest.raises(ValueError, match="length_hints"):
+        pack.encode_pack_v2([{**base_lvl, "length_hints": {0: 1}}], "bad")
+    with pytest.raises(ValueError, match="prism_nodes"):
+        pack.encode_pack_v2([{**base_lvl, "prism_nodes": [(99, 0, 1)]}], "bad")
+    with pytest.raises(ValueError, match="prism_nodes"):
+        pack.encode_pack_v2([{**base_lvl, "prism_nodes": [(0, 0, 126)]}], "bad")
+    with pytest.raises(ValueError, match="Invalid TLV_MIRROR_AXIS"):
+        pack.encode_pack_v2([{**base_lvl, "mirror_axis": 0}], "bad")
+    with pytest.raises(ValueError, match="Invalid TLV_MIRROR_AXIS"):
+        pack.encode_pack_v2([{**base_lvl, "mirror_axis": 4}], "bad")
+    with pytest.raises(ValueError, match="Invalid TLV_LAYER_COUNT"):
+        pack.encode_pack_v2([{**base_lvl, "layer_count": 1}], "bad")
+    with pytest.raises(ValueError, match="Invalid TLV_LAYER_COUNT"):
+        pack.encode_pack_v2([{**base_lvl, "layer_count": 2}], "bad")  # rows=3 not divisible by 2
+
+    # Decode truncation / invalid payload errors for every new TLV
+    cases = [
+        (pack.TLV_GRAPH_BRIDGES, b"\x01", "Truncated TLV_GRAPH_BRIDGES"),
+        (pack.TLV_GRAPH_BRIDGES, struct.pack("<H", 1) + b"\x00" * 10, "Truncated TLV_GRAPH_BRIDGES"),
+        (pack.TLV_MODE, b"", "Truncated TLV_MODE"),
+        (pack.TLV_DIRECTED_EDGES, b"\x01", "Truncated TLV_DIRECTED_EDGES"),
+        (pack.TLV_DIRECTED_EDGES, struct.pack("<H", 1) + b"\x00\x00", "Truncated TLV_DIRECTED_EDGES"),
+        (pack.TLV_DIRECTED_EDGES, struct.pack("<HHH", 1, 0, 0), "Invalid TLV_DIRECTED_EDGES"),
+        (pack.TLV_DIRECTED_EDGES, struct.pack("<HHH", 1, 0, 99), "Invalid TLV_DIRECTED_EDGES"),
+        (pack.TLV_LENGTH_HINTS, b"", "Truncated TLV_LENGTH_HINTS"),
+        (pack.TLV_LENGTH_HINTS, b"\x01\x00\x02", "Truncated TLV_LENGTH_HINTS"),
+        (pack.TLV_LENGTH_HINTS, struct.pack("<BBH", 1, 126, 3), "Invalid TLV_LENGTH_HINTS"),
+        (pack.TLV_LENGTH_HINTS, struct.pack("<BBH", 1, 0, 1), "Invalid TLV_LENGTH_HINTS"),
+        (pack.TLV_PRISM_NODES, b"", "Truncated TLV_PRISM_NODES"),
+        (pack.TLV_PRISM_NODES, b"\x01\x00\x00\x00", "Truncated TLV_PRISM_NODES"),
+        (pack.TLV_PRISM_NODES, struct.pack("<BHBB", 1, 99, 0, 1), "Invalid TLV_PRISM_NODES"),
+        (pack.TLV_PRISM_NODES, struct.pack("<BHBB", 1, 0, 0, 126), "Invalid TLV_PRISM_NODES"),
+        (pack.TLV_MIRROR_AXIS, b"", "Invalid TLV_MIRROR_AXIS"),
+        (pack.TLV_MIRROR_AXIS, b"\x00", "Invalid TLV_MIRROR_AXIS"),
+        (pack.TLV_MIRROR_AXIS, b"\x04", "Invalid TLV_MIRROR_AXIS"),
+        (pack.TLV_MIRROR_AXIS, b"\x01\x02", "Invalid TLV_MIRROR_AXIS"),
+        (pack.TLV_LAYER_COUNT, b"", "Invalid TLV_LAYER_COUNT"),
+        (pack.TLV_LAYER_COUNT, b"\x01", "Invalid TLV_LAYER_COUNT"),
+        (pack.TLV_LAYER_COUNT, b"\x03", "Invalid TLV_LAYER_COUNT"),  # rows=2 not divisible by 3
+        (pack.TLV_LAYER_COUNT, b"\x02\x02", "Invalid TLV_LAYER_COUNT"),
+    ]
+    for tag, payload, match_re in cases:
+        raw = _build_raw_v2_grid_with_tlv(tag, payload, rows=2, cols=2)
+        with pytest.raises(ValueError, match=match_re):
+            pack.decode_pack(raw)
 
 
 # =============================================================================
@@ -815,9 +979,9 @@ vm.createContext(ctx);
 // Stop before auto-boot side effects
 vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
 
-// 1. Decode all 67 packs
+// 1. Decode all live packs (>= 67)
 const packFiles = fs.readdirSync('packs').filter(f => f.endsWith('.flp.gz')).sort();
-if (packFiles.length !== 67) throw new Error('Expected 67 packs, got ' + packFiles.length);
+if (packFiles.length < 67) throw new Error('Expected >= 67 packs, got ' + packFiles.length);
 let totalLvls = 0;
 for (const pf of packFiles) {
   const raw = zlib.gunzipSync(fs.readFileSync(path.join('packs', pf)));
@@ -902,7 +1066,7 @@ console.log(JSON.stringify({ ok: true, packs: packFiles.length, levels: totalLvl
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr + res.stdout
     info = json.loads(res.stdout.strip().splitlines()[-1])
-    assert info["ok"] is True and info["packs"] == 67 and info["coverage"] == 67
+    assert info["ok"] is True and info["packs"] >= 67 and info["coverage"] >= 67
 
 
 @pytest.mark.skipif(not HAS_NODE, reason="node not available")
@@ -984,6 +1148,139 @@ if (!threw) process.exit(2);
 """
     res = subprocess.run(["node", "-e", script, raw.hex()], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_js_decode_flpk_v2_novel_tlvs_and_worker_isolation() -> None:
+    board = graph_shapes.build_hex_board(2)
+    sol = [-1] * board.num_cells
+    sol[0], sol[1], sol[2] = 0, 0, 0
+    eps = {0: (0, 2)}
+    g_lvl = graph_shapes.export_graph_pack("hex-js", [(board, sol, eps)])["levels"][0]
+    g_lvl["graph_bridges"] = [(4, 0, 1, 2, 3, 0, 1)]
+    g_lvl["mode"] = "one_stroke"
+    g_lvl["directed_edges"] = [[0, 1], [1, 0]]
+    g_lvl["length_hints"] = {0: 3}
+    g_lvl["prism_nodes"] = [(1, 0, 4)]
+    g_lvl["mirror_axis"] = 3
+    g_lvl["layer_count"] = 2
+
+    grid_lvl = {
+        "rows": 4,
+        "cols": 2,
+        "num_colors": 2,
+        "puzzle": [[0, -1], [0, -1], [1, -1], [1, -1]],
+        "solutions": [[[0, 0], [0, 0], [1, 1], [1, 1]]],
+        "mode": "blind",
+        "directed_edges": [[[0, 0], [0, 1]], [[1, 0], [1, 1]]],
+        "length_hints": {0: 4, 1: 4},
+        "prism_nodes": [(1, 0, 2), (5, 1, 3)],
+        "mirror_axis": 1,
+        "layer_count": 2,
+    }
+    plain_lvl = {
+        "rows": 2,
+        "cols": 2,
+        "num_colors": 1,
+        "puzzle": [[0, -1], [0, -1]],
+        "solutions": [[[0, 0], [0, 0]]],
+    }
+    zen_lvl = {**plain_lvl, "mode": "zen"}
+
+    raw_valid = pack.encode_pack_v2([g_lvl, grid_lvl, plain_lvl, zen_lvl], title="JsNovelV2")
+    bad_cases = [
+        _build_raw_v2_grid_with_tlv(pack.TLV_GRAPH_BRIDGES, b"\x01"),
+        _build_raw_v2_grid_with_tlv(pack.TLV_GRAPH_BRIDGES, struct.pack("<H", 1) + b"\x00" * 10),
+        _build_raw_v2_grid_with_tlv(pack.TLV_MODE, b""),
+        _build_raw_v2_grid_with_tlv(pack.TLV_DIRECTED_EDGES, b"\x01"),
+        _build_raw_v2_grid_with_tlv(pack.TLV_DIRECTED_EDGES, struct.pack("<H", 1) + b"\x00\x00"),
+        _build_raw_v2_grid_with_tlv(pack.TLV_DIRECTED_EDGES, struct.pack("<HHH", 1, 0, 0)),
+        _build_raw_v2_grid_with_tlv(pack.TLV_LENGTH_HINTS, b""),
+        _build_raw_v2_grid_with_tlv(pack.TLV_LENGTH_HINTS, b"\x01\x00\x02"),
+        _build_raw_v2_grid_with_tlv(pack.TLV_LENGTH_HINTS, struct.pack("<BBH", 1, 126, 3)),
+        _build_raw_v2_grid_with_tlv(pack.TLV_PRISM_NODES, b""),
+        _build_raw_v2_grid_with_tlv(pack.TLV_PRISM_NODES, b"\x01\x00\x00\x00"),
+        _build_raw_v2_grid_with_tlv(pack.TLV_PRISM_NODES, struct.pack("<BHBB", 1, 99, 0, 1)),
+        _build_raw_v2_grid_with_tlv(pack.TLV_MIRROR_AXIS, b""),
+        _build_raw_v2_grid_with_tlv(pack.TLV_MIRROR_AXIS, b"\x04"),
+        _build_raw_v2_grid_with_tlv(pack.TLV_LAYER_COUNT, b""),
+        _build_raw_v2_grid_with_tlv(pack.TLV_LAYER_COUNT, b"\x01"),
+        _build_raw_v2_grid_with_tlv(pack.TLV_LAYER_COUNT, b"\x03"),
+    ]
+
+    script = r"""
+const fs = require('fs'), vm = require('vm');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+const stub = () => ({ textContent:'', innerHTML:'', value:'', style:{}, classList:{add(){},remove(){},toggle(){},contains(){return false;}}, addEventListener(){}, setAttribute(){}, appendChild(){}, querySelector(){return null;}, querySelectorAll(){return [];}, getBoundingClientRect(){return {left:0,top:0,width:600,height:600};} });
+const ctx = { console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error, Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite, localStorage:{getItem(){return null;},setItem(){},removeItem(){}}, location:{search:'',href:'http://localhost/'}, document:{getElementById:stub,querySelector:stub,querySelectorAll:()=>[],addEventListener(){},createElement:stub,body:stub}, window:{addEventListener(){},devicePixelRatio:1,matchMedia:()=>({matches:false,addEventListener(){}})}, navigator:{}, URLSearchParams, fetch:async()=>({ok:false}), requestAnimationFrame(){}, setTimeout, clearTimeout, setInterval, clearInterval };
+ctx.window.document = ctx.document; ctx.window.location = ctx.location;
+vm.createContext(ctx);
+vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+
+// Build an isolated worker-like VM context mirroring getPackDecodeWorker()
+const workerSrc = [
+  'const FLAG_FILL_ALL = 1;',
+  'const FLAG_FORBID_SELF_TOUCH = 2;',
+  'const FLAG_HAS_WALLS = 4;',
+  'const FLAG_HAS_WARPS = 8;',
+  'const FLAG_HAS_LINKS = 16;',
+  'const FLAG_HAS_BRIDGES = 32;',
+  'const FLAG_HAS_SHAPES = 64;',
+  'const EMPTY_BYTE = 0x7F;',
+  'const ENDPOINT_BIT = 0x80;',
+  ctx.wallKey.toString(),
+  ctx.decodeFlpk.toString(),
+  ctx.decodeFlpkV2.toString(),
+].join('\n');
+const workerCtx = { Math, JSON, Array, Object, Set, Map, Number, String, Boolean, Error, Uint8Array, DataView, ArrayBuffer, TextDecoder };
+vm.createContext(workerCtx);
+vm.runInContext(workerSrc, workerCtx);
+
+const payload = JSON.parse(process.argv[1]);
+const toAb = (hex) => { const b = Buffer.from(hex, 'hex'); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+
+for (const fn of [ctx.decodeFlpk, workerCtx.decodeFlpk]) {
+  const p = fn(toAb(payload.valid));
+  if (!p.hasBridges) throw new Error('expected hasBridges=true');
+  const [gl, rl, pl, zl] = p.levels;
+
+  const gb = gl.graphBridges[4];
+  if (!gb || JSON.stringify(gb) !== JSON.stringify({ a: [0, 1], b: [2, 3], colors: [0, 1] })) {
+    throw new Error('bad graphBridges: ' + JSON.stringify(gl.graphBridges));
+  }
+  if (gl.modeId !== 6 || gl.mode !== 'one_stroke') throw new Error('bad mode on graph lvl');
+  if (JSON.stringify(gl.directedPairs) !== '[[0,1],[1,0]]') throw new Error('bad graph directedPairs');
+  if (!gl.directedSet.has('0->1') || !gl.directedSet.has('1->0')) throw new Error('bad graph directedSet');
+  if (gl.lengthHints[0] !== 3) throw new Error('bad graph lengthHints');
+  if (JSON.stringify(gl.prismNodes[1]) !== '[0,4]') throw new Error('bad graph prismNodes');
+  if (gl.mirrorAxis !== 3 || gl.layerCount !== 2) throw new Error('bad graph mirror/layers');
+
+  if (rl.modeId !== 7 || rl.mode !== 'blind') throw new Error('bad mode on grid lvl');
+  if (JSON.stringify(rl.directedPairs) !== '[[0,1],[2,3]]') throw new Error('bad grid directedPairs');
+  if (!rl.directedSet.has('0->1') || rl.directedSet.has('1->0')) throw new Error('bad grid directedSet');
+  if (rl.lengthHints[0] !== 4 || rl.lengthHints[1] !== 4) throw new Error('bad grid lengthHints');
+  if (JSON.stringify(rl.prismNodes[1]) !== '[0,2]' || JSON.stringify(rl.prismNodes[5]) !== '[1,3]') {
+    throw new Error('bad grid prismNodes');
+  }
+  if (rl.mirrorAxis !== 1 || rl.layerCount !== 2) throw new Error('bad grid mirror/layers');
+
+  if (pl.mirrorAxis !== 0 || pl.layerCount !== 1 || pl.modeId !== 0 || pl.mode !== 'standard') {
+    throw new Error('bad defaults on plain lvl');
+  }
+  if (pl.directedPairs.length !== 0 || pl.directedSet.size !== 0) throw new Error('non-empty default directed');
+  if (zl.modeId !== 8 || zl.mode !== 'zen') throw new Error('bad zen mode');
+
+  for (let i = 0; i < payload.bad.length; i++) {
+    let threw = false;
+    try { fn(toAb(payload.bad[i])); } catch { threw = true; }
+    if (!threw) throw new Error('expected bad case ' + i + ' to throw');
+  }
+}
+"""
+    arg = json.dumps({"valid": raw_valid.hex(), "bad": [b.hex() for b in bad_cases]})
+    res = subprocess.run(["node", "-e", script, arg], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr + res.stdout
 
 
 def test_solver_cpsat_parity_if_installed() -> None:

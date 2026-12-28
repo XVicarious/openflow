@@ -1048,6 +1048,7 @@
     function decodeFlpkV2(bytes, view) {
       if (bytes.length < 20) throw new Error('File too short for FLPK v2 header');
       const VOID_BYTE = 0x7E;
+      const MODE_NAMES = ['standard', 'chain', 'loop', 'single_line', 'multi_loop', 'amoeba', 'one_stroke', 'blind', 'zen'];
       const td = new TextDecoder('utf-8');
       const packFlags = bytes[5];
       const defaultFillAll = Boolean(packFlags & 1);
@@ -1200,6 +1201,14 @@
         const warps = new Set(), warpPairs = [];
         const linkPairs = [], linkPartner = {};
         const bridges = new Set(), bridgeColors = {};
+        const graphBridges = {};
+        const directedPairs = [], directedSet = new Set();
+        const lengthHints = {};
+        const prismNodes = {};
+        let mirrorAxis = 0;
+        let layerCount = 1;
+        let modeId = 0;
+        let mode = 'standard';
         if (lFlags & 8) {
           need(2, `level ${i + 1} TLV count`);
           const tlvCnt = view.getUint16(pos, true);
@@ -1269,11 +1278,84 @@
                 bridges.add(cellIdx);
                 bridgeColors[cellIdx] = [bytes[p0 + 4 + bi * 4], bytes[p0 + 5 + bi * 4]];
               }
+            } else if (tag === 0x85) {
+              hasBridges = true;
+              if (len < 2) throw new Error(`Truncated FLPK v2 level ${i + 1} graph bridges`);
+              const cnt = view.getUint16(p0, true);
+              if (2 + cnt * 12 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} graph bridges`);
+              for (let bi = 0; bi < cnt; bi++) {
+                const off = p0 + 2 + bi * 12;
+                const u = view.getUint16(off, true);
+                const a1 = view.getUint16(off + 2, true);
+                const a2 = view.getUint16(off + 4, true);
+                const b1 = view.getUint16(off + 6, true);
+                const b2 = view.getUint16(off + 8, true);
+                const ca = bytes[off + 10];
+                const cb = bytes[off + 11];
+                graphBridges[u] = { a: [a1, a2], b: [b1, b2], colors: [ca, cb] };
+              }
+            } else if (tag === 0x89) {
+              if (len < 1) throw new Error(`Truncated FLPK v2 level ${i + 1} mode`);
+              modeId = bytes[p0];
+              mode = MODE_NAMES[modeId] !== undefined ? MODE_NAMES[modeId] : String(modeId);
+            } else if (tag === 0x8B) {
+              if (len < 2) throw new Error(`Truncated FLPK v2 level ${i + 1} directed edges`);
+              const cnt = view.getUint16(p0, true);
+              if (2 + cnt * 4 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} directed edges`);
+              for (let di = 0; di < cnt; di++) {
+                const u = view.getUint16(p0 + 2 + di * 4, true);
+                const v = view.getUint16(p0 + 4 + di * 4, true);
+                if (u === v || u >= nCells || v >= nCells) {
+                  throw new Error(`Invalid FLPK v2 level ${i + 1} directed edge`);
+                }
+                const dk = `${u}->${v}`;
+                if (!directedSet.has(dk)) {
+                  directedSet.add(dk);
+                  directedPairs.push([u, v]);
+                }
+              }
+            } else if (tag === 0x8C) {
+              if (len < 1) throw new Error(`Truncated FLPK v2 level ${i + 1} length hints`);
+              const cnt = bytes[p0];
+              if (1 + cnt * 3 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} length hints`);
+              for (let li = 0; li < cnt; li++) {
+                const off = p0 + 1 + li * 3;
+                const cid = bytes[off];
+                const tlen = view.getUint16(off + 1, true);
+                if (cid >= VOID_BYTE || tlen < 2) {
+                  throw new Error(`Invalid FLPK v2 level ${i + 1} length hint`);
+                }
+                lengthHints[cid] = tlen;
+              }
+            } else if (tag === 0x8D) {
+              if (len < 1) throw new Error(`Truncated FLPK v2 level ${i + 1} prism nodes`);
+              const cnt = bytes[p0];
+              if (1 + cnt * 4 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} prism nodes`);
+              for (let pi = 0; pi < cnt; pi++) {
+                const off = p0 + 1 + pi * 4;
+                const cellIdx = view.getUint16(off, true);
+                const ca = bytes[off + 2];
+                const cb = bytes[off + 3];
+                if (cellIdx >= nCells || ca >= VOID_BYTE || cb >= VOID_BYTE) {
+                  throw new Error(`Invalid FLPK v2 level ${i + 1} prism node`);
+                }
+                prismNodes[cellIdx] = [ca, cb];
+              }
+            } else if (tag === 0x8E) {
+              if (len !== 1 || bytes[p0] < 1 || bytes[p0] > 3) {
+                throw new Error(`Invalid FLPK v2 level ${i + 1} mirror axis`);
+              }
+              mirrorAxis = bytes[p0];
+            } else if (tag === 0x8F) {
+              if (len !== 1 || bytes[p0] < 2 || (boardKind === 0 && rows % bytes[p0] !== 0)) {
+                throw new Error(`Invalid FLPK v2 level ${i + 1} layer count`);
+              }
+              layerCount = bytes[p0];
             }
             pos = p0 + len;
           }
         }
-        const lvl = { rows, cols, numColors, fillAll: lvlFillAll, forbidSelfTouch: lvlNoTouch, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked };
+        const lvl = { rows, cols, numColors, fillAll: lvlFillAll, forbidSelfTouch: lvlNoTouch, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, graphBridges, blocked, directedPairs, directedSet, lengthHints, prismNodes, mirrorAxis, layerCount, modeId, mode };
         if (graph) lvl.graph = graph;
         levels.push(lvl);
       }

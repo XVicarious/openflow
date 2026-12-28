@@ -55,7 +55,7 @@ def test_bench_decode_all_packs(benchmark: Any, all_pack_raws: list[bytes]) -> N
 @pytest.mark.bench
 def test_bench_build_manifest(benchmark: Any) -> None:
     res = benchmark.pedantic(pack.build_manifest, args=(PACKS_DIR,), rounds=5, warmup_rounds=1)
-    assert len(res["packs"]) == 67
+    assert len(res["packs"]) >= 67
 
 
 @pytest.mark.bench

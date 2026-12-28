@@ -88,7 +88,7 @@ TLV_METRICS = 0x87
 TLV_PAR_TIME = 0x88
 TLV_MODE = 0x89
 TLV_NAME = 0x8A
-# Reserved level TLV tags for planned novel modes (not yet encoded/decoded)
+# Novel mode level TLV tags
 TLV_DIRECTED_EDGES = 0x8B
 TLV_LENGTH_HINTS = 0x8C
 TLV_PRISM_NODES = 0x8D
@@ -102,11 +102,16 @@ V2_MODE_IDS = {
     "single_line": 3,
     "multi_loop": 4,
     "amoeba": 5,
+    "one_stroke": 6,
+    "blind": 7,
+    "zen": 8,
 }
 V2_MODE_NAMES = {v: k for k, v in V2_MODE_IDS.items()}
 V2_METRICS_STRUCT = struct.Struct("<HIHB")
 V2_PAR_TIME_STRUCT = struct.Struct("<HH")
 V2_GRAPH_BRIDGE_STRUCT = struct.Struct("<HHHHHBB")
+V2_LENGTH_HINT_STRUCT = struct.Struct("<BH")
+V2_PRISM_NODE_STRUCT = struct.Struct("<HBB")
 
 
 def _encode_edge_list(rows: int, cols: int, raw_edges: object) -> bytes:
@@ -705,6 +710,45 @@ def _encode_grid_or_graph_warps(rows: int, cols: int, raw_warps: object) -> byte
     return bytes(out)
 
 
+def _encode_directed_edges(
+    n_cells: int,
+    raw_edges: object,
+    rows: int | None = None,
+    cols: int | None = None,
+) -> bytes:
+    """Encode ordered directed cell pairs as <H count + count * <HH (from_cell, to_cell)."""
+    pairs: list[tuple[int, int]] = []
+    if isinstance(raw_edges, (list, tuple)):
+        seen: set[tuple[int, int]] = set()
+        for item in raw_edges:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            a, b = item
+            if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+                if rows is None or cols is None or len(a) != 2 or len(b) != 2:
+                    continue
+                r1, c1 = int(a[0]), int(a[1])
+                r2, c2 = int(b[0]), int(b[1])
+                if not (0 <= r1 < rows and 0 <= c1 < cols and 0 <= r2 < rows and 0 <= c2 < cols):
+                    continue
+                u = r1 * cols + c1
+                v = r2 * cols + c2
+            elif not isinstance(a, (list, tuple)) and not isinstance(b, (list, tuple)):
+                u, v = int(a), int(b)
+            else:
+                continue
+            if u == v or not (0 <= u < n_cells and 0 <= v < n_cells):
+                continue
+            pair = (u, v)
+            if pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    out = bytearray(struct.pack("<H", len(pairs)))
+    for u, v in pairs:
+        out.extend(struct.pack("<HH", u, v))
+    return bytes(out)
+
+
 def encode_pack_v2(
     levels: list[dict],
     title: str,
@@ -764,6 +808,9 @@ def encode_pack_v2(
 
         tlvs: list[tuple[int, bytes]] = []
         body = bytearray()
+        rows = 0
+        cols = 0
+        n_cells = 0
 
         if is_graph:
             if "topology_index" in lvl:
@@ -852,6 +899,7 @@ def encode_pack_v2(
             cols = int(lvl["cols"])
             if not (1 <= rows <= 255 and 1 <= cols <= 255):
                 raise ValueError(f"Level index {idx}: rows/cols out of byte range ({rows}x{cols})")
+            n_cells = rows * cols
             sols = lvl.get("solutions") or []
             has_sol = bool(sols)
             if has_sol:
@@ -910,6 +958,72 @@ def encode_pack_v2(
                     b_buf.extend(BRIDGE_STRUCT.pack(br * cols + bc, int(pair[0]) & 0x7F, int(pair[1]) & 0x7F))
                 tlvs.append((TLV_GRID_BRIDGES, bytes(b_buf)))
 
+        if lvl.get("directed_edges"):
+            de_payload = _encode_directed_edges(
+                n_cells,
+                lvl["directed_edges"],
+                rows=None if is_graph else rows,
+                cols=None if is_graph else cols,
+            )
+            if struct.unpack_from("<H", de_payload, 0)[0] > 0:
+                tlvs.append((TLV_DIRECTED_EDGES, de_payload))
+        if lvl.get("length_hints"):
+            raw_hints = lvl["length_hints"]
+            if not isinstance(raw_hints, dict):
+                raise ValueError(f"Level index {idx}: length_hints must be a dict")
+            hint_map: dict[int, int] = {}
+            for k, v in raw_hints.items():
+                cid = int(k)
+                tlen = int(v)
+                if not (0 <= cid < VOID_BYTE):
+                    raise ValueError(f"Level index {idx}: invalid length_hints color_id {cid}")
+                if not (2 <= tlen <= 65535):
+                    raise ValueError(f"Level index {idx}: invalid length_hints target_cell_count {tlen}")
+                hint_map[cid] = tlen
+            hint_items = sorted(hint_map.items())
+            if len(hint_items) > 255:
+                raise ValueError(f"Level index {idx}: length_hints count exceeds 255")
+            lh_buf = bytearray((len(hint_items),))
+            for cid, tlen in hint_items:
+                lh_buf.extend(V2_LENGTH_HINT_STRUCT.pack(cid, tlen))
+            tlvs.append((TLV_LENGTH_HINTS, bytes(lh_buf)))
+        if lvl.get("prism_nodes"):
+            raw_prisms = lvl["prism_nodes"]
+            prism_items: list[tuple[int, int, int]] = []
+            for entry in raw_prisms:
+                cell_raw, ca_raw, cb_raw = entry
+                if isinstance(cell_raw, (list, tuple)):
+                    if is_graph or len(cell_raw) != 2:
+                        raise ValueError(f"Level index {idx}: invalid prism_nodes cell {cell_raw!r}")
+                    pr, pc = int(cell_raw[0]), int(cell_raw[1])
+                    if not (0 <= pr < rows and 0 <= pc < cols):
+                        raise ValueError(f"Level index {idx}: prism_nodes cell out of range ({pr}, {pc})")
+                    ci = pr * cols + pc
+                else:
+                    ci = int(cell_raw)
+                ca, cb = int(ca_raw), int(cb_raw)
+                if not (0 <= ci < n_cells):
+                    raise ValueError(f"Level index {idx}: prism_nodes cell_idx {ci} out of range")
+                if not (0 <= ca < VOID_BYTE and 0 <= cb < VOID_BYTE):
+                    raise ValueError(f"Level index {idx}: prism_nodes colors ({ca}, {cb}) out of range")
+                prism_items.append((ci, ca, cb))
+            prism_items.sort(key=lambda item: item[0])
+            if len(prism_items) > 255:
+                raise ValueError(f"Level index {idx}: prism_nodes count exceeds 255")
+            pn_buf = bytearray((len(prism_items),))
+            for ci, ca, cb in prism_items:
+                pn_buf.extend(V2_PRISM_NODE_STRUCT.pack(ci, ca, cb))
+            tlvs.append((TLV_PRISM_NODES, bytes(pn_buf)))
+        if lvl.get("mirror_axis") is not None:
+            axis = int(lvl["mirror_axis"])
+            if axis not in (1, 2, 3):
+                raise ValueError("Invalid TLV_MIRROR_AXIS")
+            tlvs.append((TLV_MIRROR_AXIS, bytes((axis,))))
+        if lvl.get("layer_count") is not None:
+            layers = int(lvl["layer_count"])
+            if not (2 <= layers <= 255) or (not is_graph and rows % layers != 0):
+                raise ValueError("Invalid TLV_LAYER_COUNT")
+            tlvs.append((TLV_LAYER_COUNT, bytes((layers,))))
         if lvl.get("metrics") and isinstance(lvl["metrics"], dict):
             m = lvl["metrics"]
             turns = min(65535, int(m.get("total_turns", 0)))
@@ -1153,10 +1267,72 @@ def decode_pack_v2(data: bytes) -> dict:
                     par_moves, target_time_s = V2_PAR_TIME_STRUCT.unpack(payload)
                     lvl["par_moves"] = par_moves
                     lvl["target_time_s"] = target_time_s
-                elif tag == TLV_MODE and payload:
+                elif tag == TLV_MODE:
+                    if len(payload) < 1:
+                        raise ValueError("Truncated TLV_MODE")
                     lvl["mode"] = V2_MODE_NAMES.get(payload[0], payload[0])
                 elif tag == TLV_NAME:
                     lvl["name"] = payload.decode("utf-8")
+                elif tag == TLV_DIRECTED_EDGES:
+                    if len(payload) < 2:
+                        raise ValueError("Truncated TLV_DIRECTED_EDGES count")
+                    (cnt,) = struct.unpack_from("<H", payload, 0)
+                    if 2 + cnt * 4 > len(payload):
+                        raise ValueError("Truncated TLV_DIRECTED_EDGES entries")
+                    directed: list[list] = []
+                    seen_dir: set[tuple[int, int]] = set()
+                    for i in range(cnt):
+                        u, v = struct.unpack_from("<HH", payload, 2 + i * 4)
+                        if u == v or not (0 <= u < n_cells and 0 <= v < n_cells):
+                            raise ValueError(f"Invalid TLV_DIRECTED_EDGES pair ({u}, {v})")
+                        if (u, v) in seen_dir:
+                            continue
+                        seen_dir.add((u, v))
+                        if board_kind == V2_BOARD_GRID:
+                            r1, c1 = divmod(u, cols)
+                            r2, c2 = divmod(v, cols)
+                            directed.append([[r1, c1], [r2, c2]])
+                        else:
+                            directed.append([u, v])
+                    lvl["directed_edges"] = directed
+                elif tag == TLV_LENGTH_HINTS:
+                    if len(payload) < 1:
+                        raise ValueError("Truncated TLV_LENGTH_HINTS count")
+                    cnt = payload[0]
+                    if 1 + cnt * V2_LENGTH_HINT_STRUCT.size > len(payload):
+                        raise ValueError("Truncated TLV_LENGTH_HINTS entries")
+                    hints: dict[int, int] = {}
+                    for i in range(cnt):
+                        cid, tlen = V2_LENGTH_HINT_STRUCT.unpack_from(
+                            payload, 1 + i * V2_LENGTH_HINT_STRUCT.size
+                        )
+                        if not (0 <= cid < VOID_BYTE) or tlen < 2:
+                            raise ValueError(f"Invalid TLV_LENGTH_HINTS entry ({cid}, {tlen})")
+                        hints[cid] = tlen
+                    lvl["length_hints"] = hints
+                elif tag == TLV_PRISM_NODES:
+                    if len(payload) < 1:
+                        raise ValueError("Truncated TLV_PRISM_NODES count")
+                    cnt = payload[0]
+                    if 1 + cnt * V2_PRISM_NODE_STRUCT.size > len(payload):
+                        raise ValueError("Truncated TLV_PRISM_NODES entries")
+                    prisms: list[tuple[int, int, int]] = []
+                    for i in range(cnt):
+                        ci, ca, cb = V2_PRISM_NODE_STRUCT.unpack_from(
+                            payload, 1 + i * V2_PRISM_NODE_STRUCT.size
+                        )
+                        if not (0 <= ci < n_cells) or not (0 <= ca < VOID_BYTE and 0 <= cb < VOID_BYTE):
+                            raise ValueError(f"Invalid TLV_PRISM_NODES entry ({ci}, {ca}, {cb})")
+                        prisms.append((ci, ca, cb))
+                    lvl["prism_nodes"] = prisms
+                elif tag == TLV_MIRROR_AXIS:
+                    if len(payload) != 1 or payload[0] not in (1, 2, 3):
+                        raise ValueError("Invalid TLV_MIRROR_AXIS")
+                    lvl["mirror_axis"] = payload[0]
+                elif tag == TLV_LAYER_COUNT:
+                    if len(payload) != 1 or payload[0] < 2 or (board_kind == V2_BOARD_GRID and rows % payload[0] != 0):
+                        raise ValueError("Invalid TLV_LAYER_COUNT")
+                    lvl["layer_count"] = payload[0]
                 else:
                     unknown_tlvs.append((tag, payload))
             if unknown_tlvs:
@@ -1373,7 +1549,18 @@ def _decode_pack_to_dicts(pack: dict) -> list[dict]:
                 lvl["bridge_colors"] = {f"{idx // cols},{idx % cols}": [hc, vc] for idx, hc, vc in rec["bridges"]}
             if rec.get("graph_bridges"):
                 lvl["graph_bridges"] = rec["graph_bridges"]
-            for key in ("metrics", "par_moves", "target_time_s", "mode", "name"):
+            for key in (
+                "directed_edges",
+                "length_hints",
+                "prism_nodes",
+                "mirror_axis",
+                "layer_count",
+                "metrics",
+                "par_moves",
+                "target_time_s",
+                "mode",
+                "name",
+            ):
                 if key in rec:
                     lvl[key] = rec[key]
             out.append(lvl)
@@ -1598,6 +1785,11 @@ def _compute_v2_level_fun_score(lvl: dict, topologies: list[dict]) -> float:
             "warps": lvl.get("warps") or [],
             "links": lvl.get("links") or [],
             "bridges": lvl.get("bridges") or [],
+            "directed_edges": lvl.get("directed_edges") or [],
+            "length_hints": lvl.get("length_hints") or {},
+            "prism_nodes": lvl.get("prism_nodes") or [],
+            "mirror_axis": lvl.get("mirror_axis"),
+            "layer_count": lvl.get("layer_count"),
         }
         return compute_fun_score(tmp)
 
@@ -1644,6 +1836,11 @@ def _compute_v2_level_fun_score(lvl: dict, topologies: list[dict]) -> float:
         + len(lvl.get("warps") or []) * 0.6
         + len(lvl.get("links") or []) * 0.8
         + len(lvl.get("graph_bridges") or []) * 1.5
+        + len(lvl.get("directed_edges") or []) * 0.7
+        + len(lvl.get("length_hints") or {}) * 0.5
+        + len(lvl.get("prism_nodes") or []) * 1.5
+        + (3.0 if lvl.get("mirror_axis") else 0.0)
+        + (4.0 if (lvl.get("layer_count") or 1) >= 2 else 0.0)
         + topo_bonus
     )
     return round((turns / area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
@@ -1689,6 +1886,11 @@ def compute_fun_score(lvl: dict) -> float:
         + len(lvl.get("warps") or []) * 0.6
         + len(lvl.get("links") or []) * 0.8
         + len(lvl.get("bridges") or []) * 1.5
+        + len(lvl.get("directed_edges") or []) * 0.7
+        + len(lvl.get("length_hints") or {}) * 0.5
+        + len(lvl.get("prism_nodes") or []) * 1.5
+        + (3.0 if lvl.get("mirror_axis") else 0.0)
+        + (4.0 if (lvl.get("layer_count") or 1) >= 2 else 0.0)
     )
     return round((turns / area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
 
