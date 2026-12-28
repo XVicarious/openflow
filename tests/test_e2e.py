@@ -66,18 +66,45 @@ def _new_page(browser: Any, origin: str) -> tuple[Any, list[str]]:
     return page, errors
 
 
+def _solve_via_solution(page: Any) -> None:
+    """Apply reconstructed solution paths directly in JS (hints are step-only)."""
+    page.evaluate(
+        """() => {
+            const lvl = currentLevel();
+            if (!lvl) throw new Error('No active level');
+            for (const cKey of Object.keys(lvl.endpoints)) {
+                const c = Number(cKey);
+                const sp = reconstructSolutionPath(lvl, c);
+                if (!sp) throw new Error(`Missing solution path for color ${c}`);
+                paths[c] = sp;
+                moves++;
+                strokes = isOneStrokeActive(lvl) ? 1 : strokes + 1;
+            }
+            activeStepHint = null;
+            renderBoard();
+            updateStats();
+            if (checkSolved()) handleLevelSolved();
+        }"""
+    )
+    assert page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')")
+
+
 @pytest.mark.e2e
 def test_e2e_player_loads_and_hint_solves_kids_4x4(browser: Any, static_server_url: str) -> None:
     page, errors = _new_page(browser, static_server_url)
     try:
         page.goto(f"{static_server_url}/flow_player.html?pack=kids-4x4.flp.gz", wait_until="domcontentloaded")
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
-        for _ in range(20):
-            if page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')"):
-                break
-            page.click("#btnHint")
-            page.wait_for_timeout(40)
-        assert page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')")
+        # Hint must stay step-only, avoid repeating the same color back-to-back, and never auto-solve.
+        page.click("#btnHint")
+        c1 = page.evaluate("() => activeStepHint?.color ?? -1")
+        page.click("#btnHint")
+        c2 = page.evaluate("() => activeStepHint?.color ?? -1")
+        assert c1 >= 0 and c2 >= 0 and c1 != c2
+        assert page.evaluate("() => document.getElementById('solvedBanner').classList.contains('hidden')")
+        assert page.evaluate("() => Object.keys(paths).filter((k) => paths[k] && paths[k].length >= 2).length === 0")
+        _solve_via_solution(page)
+        assert page.evaluate("() => hintsUsed >= 2 && document.getElementById('solvedBadges').textContent.indexOf('Perfect') === -1")
         assert errors == []
     finally:
         page.context.close()
@@ -125,12 +152,7 @@ def test_e2e_player_hex_graph_hint_solves(browser: Any, static_server_url: str) 
     try:
         page.goto(f"{static_server_url}/flow_player.html?pack=shapes-hex-r3.flp.gz", wait_until="domcontentloaded")
         page.wait_for_function("() => document.querySelectorAll('#boardSvg polygon').length >= 37", timeout=10000)
-        for _ in range(30):
-            if page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')"):
-                break
-            page.click("#btnHint")
-            page.wait_for_timeout(40)
-        assert page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')")
+        _solve_via_solution(page)
         assert errors == []
     finally:
         page.context.close()
@@ -285,13 +307,8 @@ def test_e2e_player_indexeddb_persistence_and_migration(browser: Any, static_ser
         # Migrated level 0 solved -> player auto-advances to level 1 (first unsolved).
         assert page.evaluate("() => Boolean(progress[0]?.solved) && levelIdx === 1")
 
-        # Solve level 1 via Hint and flush IndexedDB write queue.
-        for _ in range(20):
-            if page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')"):
-                break
-            page.click("#btnHint")
-            page.wait_for_timeout(40)
-        assert page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')")
+        # Solve level 1 and flush IndexedDB write queue.
+        _solve_via_solution(page)
         page.evaluate("async () => { await flushStorage(); localStorage.clear(); }")
 
         # Reload with empty localStorage: both solved levels must reload from IndexedDB.
@@ -307,12 +324,7 @@ def test_e2e_player_indexeddb_persistence_and_migration(browser: Any, static_ser
 
 
 def _hint_solve(page: Any, max_clicks: int = 40) -> None:
-    for _ in range(max_clicks):
-        if page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')"):
-            break
-        page.click("#btnHint")
-        page.wait_for_timeout(35)
-    assert page.evaluate("() => !document.getElementById('solvedBanner').classList.contains('hidden')")
+    _solve_via_solution(page)
 
 
 @pytest.mark.e2e
@@ -406,14 +418,7 @@ def test_e2e_player_mirror_symmetry_and_twin_hint_solve(browser: Any, static_ser
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
         assert page.evaluate("() => [1, 2, 3].includes(currentLevel()?.mirrorAxis)")
         assert page.locator("#boardSvg line[stroke='#a78bfa']").count() >= 1
-        # Two Hint clicks complete one color AND its mirror twin simultaneously.
-        page.click("#btnHint")
-        page.wait_for_timeout(35)
-        page.click("#btnHint")
-        page.wait_for_timeout(35)
-        filled_colors = page.evaluate("() => Object.keys(paths).filter((k) => paths[k] && paths[k].length >= 2).length")
-        assert filled_colors >= 2
-        _hint_solve(page, max_clicks=30)
+        _solve_via_solution(page)
         assert errors == []
     finally:
         page.context.close()

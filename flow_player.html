@@ -848,6 +848,8 @@
     let draggingColor = -1;
     let isPeeking = false;
     let activeStepHint = null; // { color, from, to }
+    let lastHintColor = -1;
+    let hintsUsed = 0;
     let solved = false;
     let progress = {};      // levelIdx -> { solved: true, moves: number, strokes?: number }
     let levelFilter = 'all';
@@ -1939,6 +1941,8 @@
       draggingColor = -1;
       isPeeking = false;
       activeStepHint = null;
+      lastHintColor = -1;
+      hintsUsed = 0;
       solved = false;
       resetBoardZoom();
       $('btnPeek').textContent = 'Peek';
@@ -2857,6 +2861,9 @@
       let bridgeOverOut = '';
       let overDyn = '';
       if (isPeeking) {
+        let peekLineOut = '';
+        let peekOverLineOut = '';
+        let peekBridgeLineOut = '';
         for (let i = 0; i < n; i++) {
           if (!isVis(i)) continue;
           if (hasGraphBridges && lvl.graphBridges[i]) continue;
@@ -2885,19 +2892,22 @@
           if (edgeColor >= 0) {
             if (g.mesh3d) {
               for (const pts of ribbon3D(u, v, 0.30)) {
-                out += `<polygon points="${pts}" fill="${colorHex(edgeColor)}" fill-opacity="0.72" pointer-events="none" />`;
+                peekLineOut += `<polygon points="${pts}" fill="${colorHex(edgeColor)}" pointer-events="none" />`;
               }
             } else {
               const d = segPath(u, v);
               if (d) {
-                const snippet = `<path d="${d}" fill="none" stroke="${colorHex(edgeColor)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" stroke-linejoin="round" opacity="${overBridge ? '0.88' : '0.7'}" />`;
-                if (overBridge) bridgeOverOut += snippet;
-                else if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) overDyn += snippet;
-                else out += snippet;
+                const snippet = `<path d="${d}" fill="none" stroke="${colorHex(edgeColor)}" stroke-width="${cellScale * 0.36}" stroke-linecap="round" stroke-linejoin="round" />`;
+                if (overBridge) peekBridgeLineOut += snippet;
+                else if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) peekOverLineOut += snippet;
+                else peekLineOut += snippet;
               }
             }
           }
         }
+        if (peekLineOut) out += `<g opacity="${g.mesh3d ? '0.72' : '0.7'}" pointer-events="none">${peekLineOut}</g>`;
+        if (peekOverLineOut) overDyn += `<g opacity="0.7" pointer-events="none">${peekOverLineOut}</g>`;
+        if (peekBridgeLineOut) bridgeOverOut += `<g opacity="0.88" pointer-events="none">${peekBridgeLineOut}</g>`;
       } else {
         for (const cKey of Object.keys(paths)) {
           const c = Number(cKey);
@@ -3307,14 +3317,16 @@
           }
         }
         // Render solution preview (including two-layer bridge crossings and voxel slices)
+        let peekLineOut = '';
+        let peekBridgeOut = '';
         for (let i = 0; i < rows * cols; i++) {
           if (lvl.bridges && lvl.bridges.has(i) && lvl.bridgeColors[i]) {
             const [hc, vc] = lvl.bridgeColors[i];
             const hCol = colorHex(hc), vCol = colorHex(vc);
             // Under (vertical) + dark gap + over (horizontal)
-            out += `<line x1="${cx(i)}" y1="${cy(i) - cell / 2}" x2="${cx(i)}" y2="${cy(i) + cell / 2}" stroke="${vCol}" stroke-width="${cell * 0.34}" stroke-linecap="butt" opacity="0.7" />`;
-            out += `<rect x="${cx(i) - cell * 0.44}" y="${cy(i) - cell * 0.24}" width="${cell * 0.88}" height="${cell * 0.48}" rx="6" fill="#09090b" opacity="0.88" />`;
-            out += `<line x1="${cx(i) - cell / 2}" y1="${cy(i)}" x2="${cx(i) + cell / 2}" y2="${cy(i)}" stroke="${hCol}" stroke-width="${cell * 0.36}" stroke-linecap="butt" opacity="0.8" />`;
+            peekBridgeOut += `<line x1="${cx(i)}" y1="${cy(i) - cell / 2}" x2="${cx(i)}" y2="${cy(i) + cell / 2}" stroke="${vCol}" stroke-width="${cell * 0.34}" stroke-linecap="butt" opacity="0.7" />`;
+            peekBridgeOut += `<rect x="${cx(i) - cell * 0.44}" y="${cy(i) - cell * 0.24}" width="${cell * 0.88}" height="${cell * 0.48}" rx="6" fill="#09090b" opacity="0.88" />`;
+            peekBridgeOut += `<line x1="${cx(i) - cell / 2}" y1="${cy(i)}" x2="${cx(i) + cell / 2}" y2="${cy(i)}" stroke="${hCol}" stroke-width="${cell * 0.36}" stroke-linecap="butt" opacity="0.8" />`;
             continue;
           }
           const v = lvl.sol[i];
@@ -3325,10 +3337,10 @@
           if (voxel) {
             const [z, r, c] = voxelCoords(lvl, i);
             if (c + 1 < vl.W && !isWallBetween(lvl, i, i + 1) && lvl.sol[i + 1] === v) {
-              out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+              peekLineOut += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
             }
             if (r + 1 < vl.H && !isWallBetween(lvl, i, i + vl.W) && lvl.sol[i + vl.W] === v) {
-              out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + vl.W)}" y2="${cy(i + vl.W)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+              peekLineOut += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + vl.W)}" y2="${cy(i + vl.W)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
             }
             if (z + 1 < vl.L) {
               const upIdx = i + vl.H * vl.W;
@@ -3345,7 +3357,7 @@
                 const segCol = peekCellColor.has(i + 1) && peekCellColor.get(i + 1) !== peekCellColor.get(i)
                   ? colorHex(peekCellColor.get(i + 1))
                   : col;
-                out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${segCol}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+                peekLineOut += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + 1)}" y2="${cy(i + 1)}" stroke="${segCol}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
               }
             }
             if (r + 1 < rows && !isWallBetween(lvl, i, i + cols)) {
@@ -3354,11 +3366,13 @@
                 const segCol = peekCellColor.has(i + cols) && peekCellColor.get(i + cols) !== peekCellColor.get(i)
                   ? colorHex(peekCellColor.get(i + cols))
                   : col;
-                out += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + cols)}" y2="${cy(i + cols)}" stroke="${segCol}" stroke-width="${cell * 0.36}" stroke-linecap="round" opacity="0.65" />`;
+                peekLineOut += `<line x1="${cx(i)}" y1="${cy(i)}" x2="${cx(i + cols)}" y2="${cy(i + cols)}" stroke="${segCol}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
               }
             }
           }
         }
+        if (peekLineOut) out += `<g opacity="0.65">${peekLineOut}</g>`;
+        if (peekBridgeOut) out += peekBridgeOut;
       } else {
         // Cell highlight tints for user paths
         for (const cKey of Object.keys(paths)) {
@@ -4111,7 +4125,7 @@
 
       const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
       const minLines = hasLinks ? countLinkComponents(lvl) : 0;
-      const perfectNow = moves <= levelColorCount(lvl);
+      const perfectNow = hintsUsed === 0 && moves <= levelColorCount(lvl);
       const minLineNow = hasLinks && strokes <= minLines;
       playPlop('solve', perfectNow || minLineNow ? 1 : 0);
       const isNewBest = !prev || moves < prev.moves || (hasLinks && prev.strokes != null && strokes < prev.strokes);
@@ -4272,7 +4286,7 @@
       return null;
     }
 
-    function computeNextStepHint(lvl) {
+    function computeNextStepHint(lvl, excludeColor = -1) {
       const unsolved = Object.keys(lvl.endpoints).map(Number).filter((c) => !isColorComplete(lvl, c));
       if (!unsolved.length) return null;
       const cands = [];
@@ -4305,60 +4319,24 @@
         cands.push({ color: c, from: solPath[0], to: solPath[1], len: solPath.length, started: false });
       }
       if (!cands.length) return null;
+      const alt = excludeColor >= 0 ? cands.filter((x) => x.color !== excludeColor) : cands;
+      const pool = alt.length ? alt : cands;
       // Prefer a color the player already started correctly, then shortest unsolved path.
-      cands.sort((a, b) => (b.started - a.started) || (a.len - b.len) || (a.color - b.color));
-      return cands[0];
+      pool.sort((a, b) => (b.started - a.started) || (a.len - b.len) || (a.color - b.color));
+      return pool[0];
     }
 
     function giveHint() {
       if (solved) return;
       const lvl = currentLevel();
-      const step = computeNextStepHint(lvl);
+      const step = computeNextStepHint(lvl, lastHintColor);
       if (!step) return;
-      // First press shows a non-destructive single-step guide; second press fills that color.
-      if (!activeStepHint || activeStepHint.color !== step.color || activeStepHint.to !== step.to) {
-        activeStepHint = { color: step.color, from: step.from, to: step.to };
-        isPeeking = false;
-        $('btnPeek').textContent = 'Peek';
-        renderBoard();
-        return;
-      }
-      const pick = step.color;
-      const solPath = reconstructSolutionPath(lvl, pick);
-      if (!solPath) return;
-      activeStepHint = null;
-      history.push(clonePaths(paths));
-      const trimAlong = (cid, seq) => {
-        for (let si = 0; si < seq.length; si++) {
-          let tr = null;
-          if (si > 0) {
-            tr = (lvl.graphBridges && lvl.graphBridges[seq[si]])
-              ? graphBridgeTrack(lvl, seq[si], seq[si - 1])
-              : (lvl.graph ? null : moveAxis(lvl.cols, seq[si - 1], seq[si]));
-          }
-          trimOtherColorsAt(cid, seq[si], tr);
-        }
-      };
-      trimAlong(pick, solPath);
-      paths[pick] = solPath;
-      if (lvl.mirrorAxis) {
-        const partners = getMirrorPartners(lvl);
-        const twin = partners && partners[pick] !== undefined ? partners[pick] : -1;
-        if (twin >= 0) {
-          const twinPath = solPath.map((u) => mirrorCellIdx(lvl, u));
-          trimAlong(twin, twinPath);
-          paths[twin] = twinPath;
-        }
-      }
-      if (isOneStrokeActive(lvl)) strokes = 1;
-      else strokes++;
-      moves++;
-      lastColor = pick;
+      activeStepHint = { color: step.color, from: step.from, to: step.to };
+      lastHintColor = step.color;
+      hintsUsed++;
       isPeeking = false;
       $('btnPeek').textContent = 'Peek';
       renderBoard();
-      updateStats();
-      if (checkSolved()) handleLevelSolved();
     }
 
     function setFilterTabStyle(btn, active) {
