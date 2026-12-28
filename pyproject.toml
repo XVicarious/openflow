@@ -31,6 +31,7 @@ dev = [
     "pyright>=1.1.390",
     "hypothesis>=6.100",
     "pytest-benchmark>=4.0",
+    "playwright>=1.48",
 ]
 
 [tool.pyright]
@@ -49,8 +50,11 @@ openflow_server = ["schema.sql", "static/*.html"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["bench: reproducible performance benchmarks (run with: uv run pytest -m bench --benchmark-only)"]
-addopts = "-m 'not bench'"
+markers = [
+    "bench: reproducible performance benchmarks (run with: uv run pytest -m bench --benchmark-only)",
+    "e2e: headless Chromium browser tests (run with: uv run pytest -m e2e)",
+]
+addopts = "-m 'not bench and not e2e'"
 
 [tool.ruff]
 target-version = "py310"
