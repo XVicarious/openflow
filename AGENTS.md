@@ -1,7 +1,7 @@
 # OpenFlow Workspace Rules
 
 ## Git Commit Workflow
-- Keep each change minimal and focused on a single commit.
+- Make atomic changes: keep each change minimal, self-contained, and focused on a single logical commit.
 - After making and verifying a change, stage the relevant files with `git add`.
 - Do NOT run `git commit` automatically. Summarize the staged changes and prompt the user to review and explicitly approve before committing.
 - Repository uses branch `master` and SHA-256 object format.
