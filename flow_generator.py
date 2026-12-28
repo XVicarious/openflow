@@ -1374,11 +1374,11 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
     if merged.get("wall_count") is not None and int(merged["wall_count"]) < 0:
         raise ValueError("wall_count must be >= 0 or null")
     if str(merged.get("warp_mode", "none")).lower() not in ("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges"):
-        raise ValueError("warp_mode must be one of: none, horizontal, vertical, torus, edges")
+        raise ValueError("warp_mode must be one of: none, horizontal, vertical, torus, mobius, klein, edges")
     if merged.get("warp_count") is not None and int(merged["warp_count"]) < 0:
         raise ValueError("warp_count must be >= 0 or null")
     if str(merged.get("link_mode", "none")).lower() not in ("none", "pairs", "chain", "loop", "multi_loop", "single_line"):
-        raise ValueError("link_mode must be one of: none, pairs, chain, loop")
+        raise ValueError("link_mode must be one of: none, pairs, chain, loop, multi_loop, single_line")
     if merged.get("link_count") is not None and int(merged["link_count"]) < 0:
         raise ValueError("link_count must be >= 0 or null")
 

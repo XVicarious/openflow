@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -225,7 +226,7 @@ class PostgresStore:
                 cur.execute("SELECT streak, best_streak, last_date FROM daily_state WHERE player_id = %s", (player_id,))
                 row = cur.fetchone()
                 streak, best_streak, last_date = row if row else (0, 0, None)
-                if last_date != date_key:
+                if last_date != date_key and (last_date is None or date_key > last_date):
                     try:
                         yest = (datetime.strptime(date_key, "%Y-%m-%d").date() - timedelta(days=1)).isoformat()
                     except ValueError:
@@ -338,13 +339,20 @@ class PostgresStore:
                     for idx_s, rec in levels.items():
                         if not isinstance(rec, dict) or not rec.get("solved"):
                             continue
+                        if isinstance(idx_s, bool):
+                            continue
                         try:
                             li = int(idx_s)
-                            mv = max(1, int(rec.get("moves", 1)))
+                            mv_raw = rec.get("moves", 1)
+                            if isinstance(mv_raw, bool):
+                                continue
+                            mv = max(1, int(mv_raw))
                         except (TypeError, ValueError):
                             continue
+                        if li < 0 or li > 10000:
+                            continue
                         st_raw = rec.get("strokes")
-                        st = int(st_raw) if isinstance(st_raw, (int, float)) else None
+                        st = int(st_raw) if isinstance(st_raw, (int, float)) and not isinstance(st_raw, bool) and st_raw >= 0 else None
                         perf = bool(rec.get("perfect", False))
                         cur.execute(
                             """
@@ -362,7 +370,12 @@ class PostgresStore:
                             (player_id, str(pack_id)[:120], li, mv, st, perf),
                         )
                 raw_daily = payload.get("daily") or {}
-                if isinstance(raw_daily, dict) and raw_daily.get("lastDate"):
+                raw_last_date = str(raw_daily.get("lastDate") or "") if isinstance(raw_daily, dict) else ""
+                if isinstance(raw_daily, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_last_date):
+                    raw_s = raw_daily.get("streak", 0)
+                    raw_b = raw_daily.get("bestStreak", 0)
+                    s_val = 0 if isinstance(raw_s, bool) else max(0, min(100000, int(raw_s)))
+                    b_val = 0 if isinstance(raw_b, bool) else max(0, min(100000, int(raw_b)))
                     cur.execute(
                         """
                         INSERT INTO daily_state (player_id, streak, best_streak, last_date)
@@ -372,18 +385,13 @@ class PostgresStore:
                             best_streak = GREATEST(daily_state.best_streak, EXCLUDED.best_streak),
                             last_date = COALESCE(GREATEST(daily_state.last_date, EXCLUDED.last_date), daily_state.last_date)
                         """,
-                        (
-                            player_id,
-                            max(0, int(raw_daily.get("streak", 0))),
-                            max(0, int(raw_daily.get("bestStreak", 0))),
-                            str(raw_daily.get("lastDate"))[:16],
-                        ),
+                        (player_id, s_val, b_val, raw_last_date),
                     )
                 for wk in payload.get("weekly") or []:
-                    if isinstance(wk, str) and wk:
+                    if isinstance(wk, str) and re.fullmatch(r"\d{4}-W\d{2}", wk):
                         cur.execute(
                             "INSERT INTO weekly_completions (player_id, week_key) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                            (player_id, wk[:16]),
+                            (player_id, wk),
                         )
                 raw_settings = payload.get("settings")
                 if isinstance(raw_settings, dict) and raw_settings:

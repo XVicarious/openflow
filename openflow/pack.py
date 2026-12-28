@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import struct
 import sys
@@ -190,6 +191,9 @@ def _encode_walls_bitmask(rows: int, cols: int, raw_walls: object) -> bytes:
 
 def decode_walls_bitmask(rows: int, cols: int, mask: bytes) -> list[list[list[int]]]:
     """Decode a wall bitmask back into sorted JSON coord pairs [[[r1,c1],[r2,c2]],...]."""
+    n_bytes = (_wall_bit_count(rows, cols) + 7) // 8
+    if len(mask) < n_bytes:
+        raise ValueError(f"Truncated wall bitmask: got {len(mask)} bytes, need {n_bytes}")
     walls: list[list[list[int]]] = []
     h_count = rows * (cols - 1)
     for r in range(rows):
@@ -371,6 +375,8 @@ def decode_pack(data: bytes) -> dict:
     if version != VERSION:
         raise ValueError(f"Unsupported FLPK version: {version}")
     pos = HEADER_STRUCT.size
+    if pos + title_len > len(data):
+        raise ValueError("Truncated FLPK title")
     title = data[pos : pos + title_len].decode("utf-8")
     pos += title_len
 
@@ -622,6 +628,10 @@ def _decode_topology(data: bytes, pos: int) -> tuple[dict, int]:
 
 
 def _topology_key(topo: dict) -> str:
+    tlvs_digest = [
+        [int(entry[0]), hashlib.sha256(bytes(entry[-1])).hexdigest()]
+        for entry in (topo.get("tlvs") or [])
+    ]
     return json.dumps(
         {
             "name": topo.get("name") or topo.get("shape") or "graph",
@@ -631,7 +641,7 @@ def _topology_key(topo: dict) -> str:
             "edges": topo.get("edges"),
             "face_ids": topo.get("face_ids"),
             "edge_kinds": topo.get("edge_kinds"),
-            "has_mesh3d": bool(topo.get("tlvs")),
+            "tlvs": tlvs_digest,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -792,8 +802,8 @@ def encode_pack_v2(
                         ep_set.add(int(p))
             max_color = max((int(v) for v in (raw_sol or []) if int(v) >= 0), default=-1)
             num_colors = int(lvl.get("num_colors", len(raw_eps) or (max_color + 1)))
-            if num_colors > 127 or max_color >= 127:
-                raise ValueError(f"Level index {idx}: color count exceeds 7-bit limit (127)")
+            if num_colors > VOID_BYTE or max_color >= VOID_BYTE:
+                raise ValueError(f"Level index {idx}: color count exceeds FLPK v2 limit ({VOID_BYTE}; 0x7E reserved for VOID)")
             blocked_set = {int(b) for b in (lvl.get("blocked") or [])}
             body.extend(struct.pack("<H", t_idx))
             for ci in range(n_cells):
@@ -845,8 +855,8 @@ def encode_pack_v2(
             max_color = max((v for row in sol for v in row if v >= 0), default=-1)
             if num_colors <= 0:
                 num_colors = max_color + 1
-            if max_color >= 127 or num_colors > 127:
-                raise ValueError(f"Level index {idx}: color count exceeds 7-bit limit (127)")
+            if max_color >= VOID_BYTE or num_colors > VOID_BYTE:
+                raise ValueError(f"Level index {idx}: color count exceeds FLPK v2 limit ({VOID_BYTE}; 0x7E reserved for VOID)")
             eps = _extract_endpoints(lvl, rows, cols)
             blocked_rc: set[tuple[int, int]] = set()
             for item in lvl.get("blocked") or []:
@@ -1062,11 +1072,19 @@ def decode_pack_v2(data: bytes) -> dict:
                     lvl["walls"] = decode_walls_bitmask(rows, cols, payload)
                     has_walls = True
                 elif tag == TLV_EDGE_WALLS:
+                    if len(payload) < 2:
+                        raise ValueError("Truncated TLV_EDGE_WALLS count")
                     (cnt,) = struct.unpack_from("<H", payload, 0)
+                    if 2 + cnt * 2 > len(payload):
+                        raise ValueError("Truncated TLV_EDGE_WALLS entries")
                     lvl["edge_walls"] = [struct.unpack_from("<H", payload, 2 + i * 2)[0] for i in range(cnt)]
                     has_walls = True
                 elif tag == TLV_WARPS:
+                    if len(payload) < 2:
+                        raise ValueError("Truncated TLV_WARPS count")
                     (cnt,) = struct.unpack_from("<H", payload, 0)
+                    if 2 + cnt * 5 > len(payload):
+                        raise ValueError("Truncated TLV_WARPS entries")
                     warps = []
                     for i in range(cnt):
                         u, v, style = struct.unpack_from("<HHB", payload, 2 + i * 5)
@@ -1082,12 +1100,20 @@ def decode_pack_v2(data: bytes) -> dict:
                     if board_kind == V2_BOARD_GRID:
                         links, _ = decode_edge_list(rows, cols, payload, 0)
                     else:
+                        if len(payload) < 2:
+                            raise ValueError("Truncated TLV_LINKS count")
                         (cnt,) = struct.unpack_from("<H", payload, 0)
+                        if 2 + cnt * 4 > len(payload):
+                            raise ValueError("Truncated TLV_LINKS entries")
                         links = [list(struct.unpack_from("<HH", payload, 2 + i * 4)) for i in range(cnt)]
                     lvl["links"] = links
                     has_links = True
                 elif tag == TLV_GRID_BRIDGES and board_kind == V2_BOARD_GRID:
+                    if len(payload) < 2:
+                        raise ValueError("Truncated TLV_GRID_BRIDGES count")
                     (cnt,) = struct.unpack_from("<H", payload, 0)
+                    if 2 + cnt * BRIDGE_STRUCT.size > len(payload):
+                        raise ValueError("Truncated TLV_GRID_BRIDGES entries")
                     bridges = []
                     for i in range(cnt):
                         ci, hc, vc = BRIDGE_STRUCT.unpack_from(payload, 2 + i * BRIDGE_STRUCT.size)
@@ -1095,7 +1121,11 @@ def decode_pack_v2(data: bytes) -> dict:
                     lvl["bridges"] = bridges
                     has_bridges = True
                 elif tag == TLV_GRAPH_BRIDGES:
+                    if len(payload) < 2:
+                        raise ValueError("Truncated TLV_GRAPH_BRIDGES count")
                     (cnt,) = struct.unpack_from("<H", payload, 0)
+                    if 2 + cnt * V2_GRAPH_BRIDGE_STRUCT.size > len(payload):
+                        raise ValueError("Truncated TLV_GRAPH_BRIDGES entries")
                     gb = []
                     for i in range(cnt):
                         gb.append(V2_GRAPH_BRIDGE_STRUCT.unpack_from(payload, 2 + i * V2_GRAPH_BRIDGE_STRUCT.size))
@@ -1159,17 +1189,18 @@ def build_manifest(packs_dir: Path) -> dict:
         decoded = decode_pack(raw)
         if decoded["version"] == VERSION_V2:
             size_set: set[str] = set()
+            scores: list[float] = []
+            topos = decoded["topologies"]
             for lvl in decoded["levels"]:
                 if lvl["board_kind"] == "grid":
                     size_set.add(f"{lvl['rows']}x{lvl['cols']}")
                 else:
-                    size_set.add(decoded["topologies"][lvl["topology_index"]]["name"])
+                    size_set.add(topos[lvl["topology_index"]]["name"])
+                if isinstance(lvl.get("metrics"), dict) and "fun_score" in lvl["metrics"]:
+                    scores.append(float(lvl["metrics"]["fun_score"]))
+                else:
+                    scores.append(_compute_v2_level_fun_score(lvl, topos))
             sizes = sorted(size_set)
-            scores = [
-                lvl["metrics"]["fun_score"]
-                for lvl in decoded["levels"]
-                if isinstance(lvl.get("metrics"), dict) and "fun_score" in lvl["metrics"]
-            ]
             avg_score = round(sum(scores) / len(scores), 2) if scores else 0.0
         else:
             sizes = sorted(
@@ -1485,6 +1516,81 @@ def difficulty_label(score: float) -> str:
     if score < 55.0:
         return "Hard"
     return "Expert"
+
+
+def _compute_v2_level_fun_score(lvl: dict, topologies: list[dict]) -> float:
+    """Compute a fallback fun/difficulty score for FLPK v2 levels lacking TLV_METRICS."""
+    cells = lvl["cells"]
+    if lvl["board_kind"] == "grid":
+        rows, cols = int(lvl["rows"]), int(lvl["cols"])
+        puzzle = [[-1] * cols for _ in range(rows)]
+        sol = [[-1] * cols for _ in range(rows)]
+        for idx, b in enumerate(cells):
+            if b == VOID_BYTE or b == EMPTY_BYTE:
+                continue
+            r, c = divmod(idx, cols)
+            color = b & 0x7F
+            sol[r][c] = color
+            if b & ENDPOINT_BIT:
+                puzzle[r][c] = color
+        tmp = {
+            "rows": rows,
+            "cols": cols,
+            "puzzle": puzzle,
+            "solutions": [sol],
+            "walls": lvl.get("walls") or [],
+            "warps": lvl.get("warps") or [],
+            "links": lvl.get("links") or [],
+            "bridges": lvl.get("bridges") or [],
+        }
+        return compute_fun_score(tmp)
+
+    topo = topologies[int(lvl["topology_index"])]
+    n_cells = len(cells)
+    area = max(1, n_cells)
+    adj: list[list[int]] = [[] for _ in range(n_cells)]
+    for u, v in topo["edges"]:
+        if 0 <= u < n_cells and 0 <= v < n_cells:
+            adj[u].append(v)
+            adj[v].append(u)
+    ep_cells = 0
+    interior_eps = 0
+    colors = [(-1 if b in (VOID_BYTE, EMPTY_BYTE) else (b & 0x7F)) for b in cells]
+    for i, b in enumerate(cells):
+        if b in (VOID_BYTE, EMPTY_BYTE):
+            continue
+        if b & ENDPOINT_BIT:
+            ep_cells += 1
+            if len(adj[i]) >= 4:
+                interior_eps += 1
+    # Estimate bendiness via same-color neighbor pairs plus topology complexity bonus.
+    turns = 0
+    for i, col in enumerate(colors):
+        if col < 0:
+            continue
+        same_n = [nb for nb in adj[i] if colors[nb] == col]
+        if len(same_n) == 2:
+            cx, cy = topo["centers"][i]
+            x1, y1 = topo["centers"][same_n[0]]
+            x2, y2 = topo["centers"][same_n[1]]
+            v1x, v1y = x1 - cx, y1 - cy
+            v2x, v2y = x2 - cx, y2 - cy
+            mag = ((v1x * v1x + v1y * v1y) * (v2x * v2x + v2y * v2y)) ** 0.5
+            if mag > 1e-6 and (v1x * v2x + v1y * v2y) / mag > -0.85:
+                turns += 1
+    interior_ratio = (interior_eps / ep_cells) if ep_cells else 0.0
+    topo_tags = {int(entry[0]) for entry in (topo.get("tlvs") or [])}
+    topo_bonus = 6.0 if TLV_TOPO_MESH3D in topo_tags else 3.0
+    if TLV_TOPO_LAYER_Z in topo_tags:
+        topo_bonus += 4.0
+    feat_bonus = (
+        len(lvl.get("edge_walls") or []) * 0.4
+        + len(lvl.get("warps") or []) * 0.6
+        + len(lvl.get("links") or []) * 0.8
+        + len(lvl.get("graph_bridges") or []) * 1.5
+        + topo_bonus
+    )
+    return round((turns / area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
 
 
 def compute_fun_score(lvl: dict) -> float:

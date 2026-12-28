@@ -919,16 +919,30 @@ def verify_solution_paths(
     link_list = normalize_links(links, rows, cols) if links else []
     nbrs_table = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
     colors = {v for row in sol for v in row if v != -1}
+    puzzle_eps: dict[int, list[int]] = {}
+    for r in range(rows):
+        for c in range(cols):
+            pe = puzzle[r][c]
+            if pe != -1:
+                puzzle_eps.setdefault(pe, []).append(r * cols + c)
+    for col, eps in puzzle_eps.items():
+        if len(eps) != 2:
+            return False, f"bad_endpoint_count_color_{col}"
     for col in colors:
         cells = [r * cols + c for r in range(rows) for c in range(cols) if sol[r][c] == col]
         cell_set = set(cells)
+        if col not in puzzle_eps:
+            return False, f"orphan_color_{col}"
+        ep_pair = set(puzzle_eps[col])
         adj = {u: [v for v in nbrs_table[u] if v in cell_set] for u in cells}
-        ends = [p for p, nbrs in adj.items() if len(nbrs) == 1]
-        if len(ends) != 2 or any(len(nbrs) > 2 for nbrs in adj.values()):
-            return False, f"branch_or_cycle_color_{col}"
+        if forbid_self_touch:
+            ends = [p for p, nbrs in adj.items() if len(nbrs) == 1]
+            if len(ends) != 2 or set(ends) != ep_pair or any(len(nbrs) > 2 for nbrs in adj.values()):
+                return False, f"branch_or_cycle_color_{col}"
 
-        seen = {ends[0]}
-        stack = [ends[0]]
+        start = puzzle_eps[col][0]
+        seen = {start}
+        stack = [start]
         while stack:
             cur = stack.pop()
             for nxt in adj[cur]:

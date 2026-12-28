@@ -264,8 +264,7 @@ def test_difficulty_label_and_audit_d4_dedupe() -> None:
     assert res["dup_d4"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #18: encode_pack_v2 allows color 126 (0x7E), colliding with VOID_BYTE")
-def test_bug_flpk_v2_color_126_collides_with_void_byte() -> None:
+def test_flpk_v2_color_126_rejected() -> None:
     lvl = {
         "rows": 1,
         "cols": 3,
@@ -273,9 +272,8 @@ def test_bug_flpk_v2_color_126_collides_with_void_byte() -> None:
         "puzzle": [[126, -1, 126]],
         "solutions": [[[126, 126, 126]]],
     }
-    raw = pack.encode_pack_v2([lvl], "c126", True, True)
-    dec = pack.decode_pack(raw)
-    assert dec["levels"][0]["cells"][1] != pack.VOID_BYTE
+    with pytest.raises(ValueError, match="0x7E"):
+        pack.encode_pack_v2([lvl], "c126", True, True)
 
 
 def test_decode_pack_to_dicts_v2_all_packs() -> None:
@@ -303,15 +301,13 @@ def test_decode_pack_to_dicts_v1_blocked_all_shape_packs() -> None:
     assert checked == 5
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #6: build_manifest assigns avg_fun_score=0.0 to v2 graph/3D packs without TLV_METRICS")
-def test_bug_manifest_v2_graph_zero_fun_score() -> None:
+def test_manifest_v2_graph_scores_nonzero() -> None:
     manifest = pack.build_manifest(PACKS_DIR)
-    by_id = {p["id"]: p for p in manifest["packs"]}
-    assert by_id["shapes-hex-r3"]["avg_fun_score"] > 0.0
+    zeros = [p["id"] for p in manifest["packs"] if p["avg_fun_score"] <= 0.0]
+    assert zeros == []
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #7: _topology_key collapses topologies sharing 2D geometry but differing in TLVs")
-def test_bug_topology_key_tlv_collision() -> None:
+def test_topology_key_includes_tlv_contents() -> None:
     k1 = pack._topology_key({
         "name": "same", "viewbox": [100, 100], "centers": [[10, 10]], "polygons": [[[0, 0]]],
         "edges": [], "tlvs": [(pack.TLV_TOPO_LAYER_Z, b"\x00")],
@@ -323,15 +319,13 @@ def test_bug_topology_key_tlv_collision() -> None:
     assert k1 != k2
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #8: decode_pack v1 lacks title bounds check")
-def test_bug_decode_pack_v1_title_bounds() -> None:
+def test_decode_pack_v1_title_bounds() -> None:
     bad = struct.pack("<4sBBIHI", b"FLPK", 1, 0, 0, 100, 0) + b"abc"
     with pytest.raises(ValueError, match="Truncated"):
         pack.decode_pack(bad)
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #8: decode_pack_v2 raises struct.error instead of ValueError on short TLV payload")
-def test_bug_decode_pack_v2_short_tlv_payload() -> None:
+def test_decode_pack_v2_short_tlv_payload() -> None:
     body = struct.pack("<BBBBBH", 0, pack.V2_LVL_HAS_TLVS, 1, 2, 2, 1)
     lvl_bytes = struct.pack("<BBBB", 0x80, 0x80, 0x7F, 0x7F)
     # TLV_WARPS with truncated 1-byte payload (needs >= 2 bytes for count)
@@ -340,6 +334,8 @@ def test_bug_decode_pack_v2_short_tlv_payload() -> None:
     raw = hdr + body[:3] + body[3:5] + lvl_bytes + body[5:7] + tlv
     with pytest.raises(ValueError):
         pack.decode_pack(raw)
+    with pytest.raises(ValueError):
+        pack.decode_walls_bitmask(4, 4, b"\x00")
 
 
 # =============================================================================
@@ -417,12 +413,12 @@ def test_normalize_helpers_and_color_range() -> None:
 
 def test_verify_solution_paths_and_bridge_verification() -> None:
     puz = [[0, -1, 1], [-1, -1, -1], [0, -1, 1]]
-    sol_ok = [[0, 0, 1], [0, -1, 1], [0, -1, 1]]
+    sol_ok = [[0, -1, 1], [0, -1, 1], [0, -1, 1]]
     assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, False, True)[0] is True
     assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, True, True)[0] is False
     # Blocked cell respected
-    assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, True, True, blocked=[[1, 1], [2, 1]])[0] is True
-    assert geometry.verify_solution_paths([[0, 0, 1], [0, 0, 1], [0, -1, 1]], puz, 3, 3, False, True, blocked=[[1, 1]])[0] is False
+    assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, True, True, blocked=[[0, 1], [1, 1], [2, 1]])[0] is True
+    assert geometry.verify_solution_paths([[0, -1, 1], [0, 0, 1], [0, -1, 1]], puz, 3, 3, False, True, blocked=[[1, 1]])[0] is False
     # Wall blocks path
     assert geometry.verify_solution_paths(sol_ok, puz, 3, 3, False, True, walls=[[[0, 0], [1, 0]]])[0] is False
 
@@ -433,11 +429,13 @@ def test_verify_solution_paths_and_bridge_verification() -> None:
     assert ok, msg
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #10: verify_solution_paths rejects valid self-touching path when forbid_self_touch=False")
-def test_bug_verify_solution_paths_allows_self_touch() -> None:
+def test_verify_solution_paths_allows_self_touch_and_checks_endpoints() -> None:
     puz = [[0, -1], [0, -1]]
     sol = [[0, 0], [0, 0]]
     assert geometry.verify_solution_paths(sol, puz, 2, 2, True, False)[0] is True
+    assert geometry.verify_solution_paths(sol, puz, 2, 2, True, True)[0] is False
+    # Reject wrong endpoint count (1 endpoint instead of 2)
+    assert geometry.verify_solution_paths([[0, 0], [-1, -1]], [[0, -1], [-1, -1]], 2, 2, False, True)[0] is False
 
 
 # =============================================================================
@@ -596,23 +594,24 @@ def test_graph_sat_required_edges_and_verification() -> None:
         assert graph_shapes.verify_graph_solution(b_bad, sol, eps, True, True)[0] is False
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #10: verify_graph_solution ignores forbid_self_touch=False")
-def test_bug_verify_graph_solution_ignores_self_touch_flag() -> None:
+def test_verify_graph_solution_respects_self_touch_flag() -> None:
     b = graph_shapes.build_hex_board(1)
     # Center cell 3 touches 0,1,2,4,5,6; color 0 uses all 7 cells with self-touches
     sol = [0] * b.num_cells
     assert graph_shapes.verify_graph_solution(b, sol, {0: (0, 6)}, True, False)[0] is True
+    assert graph_shapes.verify_graph_solution(b, sol, {0: (0, 6)}, True, True)[0] is False
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #11: expand_graph_bridges keeps unexpanded face_ids causing length mismatch")
-def test_bug_expand_graph_bridges_face_ids_mismatch() -> None:
-    b = graph_shapes.build_cube_board(2)
+def test_expand_graph_bridges_extends_face_ids_and_layer_z() -> None:
+    from dataclasses import replace
+
+    b = replace(graph_shapes.build_cube_board(2), layer_z=tuple(range(graph_shapes.build_cube_board(2).num_cells)))
     assert b.face_ids is not None
-    u = 0
+    u = next(i for i, adj in enumerate(b.adj) if len(adj) >= 4)
     ns = b.adj[u]
-    assert len(ns) >= 4
     exp = graph_shapes.expand_graph_bridges(b, [(u, ns[0], ns[1], ns[2], ns[3])])
-    assert exp.face_ids is None or len(exp.face_ids) == exp.num_cells
+    assert exp.face_ids is not None and len(exp.face_ids) == exp.num_cells
+    assert exp.layer_z is not None and len(exp.layer_z) == exp.num_cells
 
 
 # =============================================================================
@@ -660,14 +659,13 @@ def test_should_skip_cached_matrix() -> None:
     assert cache.should_skip_cached({"status": "rejected_not_multi", "solutions_found": 1, "capped": False}, "multi", 1000)[0] is True
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #12: should_skip_cached skips rejected_not_multi(sols=1) under uniqueness='unique'")
-def test_bug_should_skip_cached_unique_retries_rejected_not_multi() -> None:
-    skip, _ = cache.should_skip_cached(
+def test_should_skip_cached_unique_retries_rejected_not_multi() -> None:
+    skip, reason = cache.should_skip_cached(
         {"status": "rejected_not_multi", "solutions_found": 1, "capped": False, "emitted": False},
         "unique",
         50000,
     )
-    assert skip is False
+    assert skip is False and reason == "retry_unique_eligible"
 
 
 # =============================================================================
@@ -769,11 +767,13 @@ def test_schema_sql_and_admin_html_syntax() -> None:
         assert res.returncode == 0, res.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="BUG #13: admin_promote_pack lacks pack_id path-containment guard")
-def test_bug_admin_promote_pack_containment_check() -> None:
+def test_admin_promote_pack_containment_and_escaping() -> None:
     app_src = (ROOT / "openflow_server" / "app.py").read_text(encoding="utf-8")
     fn = app_src.split("def admin_promote_pack", 1)[1].split("\n    @app.", 1)[0]
-    assert "resolve()" in fn or "pattern" in fn
+    assert "resolve()" in fn and "fullmatch" in fn
+    admin_html = (ROOT / "openflow_server" / "static" / "admin.html").read_text(encoding="utf-8")
+    assert "const esc =" in admin_html and "${esc(p.title)}" in admin_html and "${esc(p.display_name)}" in admin_html
+    assert "data-uname=" in admin_html
 
 
 # =============================================================================
@@ -933,8 +933,7 @@ for (const pf of ['packs/shapes-hex-r3.flp.gz', 'packs/cube3d-sample.flp.gz', 'p
 
 
 @pytest.mark.skipif(not HAS_NODE, reason="node not available")
-@pytest.mark.xfail(strict=True, reason="BUG #5: utcWeekKey rolls over mid-Saturday (00:00Z W01 vs 00:01Z W02)")
-def test_bug_js_utc_week_key_saturday_rollover() -> None:
+def test_js_utc_week_key_iso_and_no_saturday_rollover() -> None:
     script = r"""
 const fs = require('fs'), vm = require('vm');
 const html = fs.readFileSync('flow_player.html', 'utf8');
@@ -947,6 +946,41 @@ function wk(iso) {
   return vm.runInNewContext(m[0] + '\nutcWeekKey();', ctx);
 }
 if (wk('2026-01-03T00:00:00Z') !== wk('2026-01-03T00:01:00Z')) process.exit(1);
+if (wk('2026-01-03T23:59:59Z') !== '2026-W01') process.exit(2);
+if (wk('2026-01-05T00:00:00Z') !== '2026-W02') process.exit(3);
+if (wk('2025-12-31T23:59:59Z') !== '2026-W01') process.exit(4);
 """
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_js_decode_flpk_v2_bounds_and_rule_override() -> None:
+    raw = pack.encode_pack_v2(
+        [{
+            "rows": 2, "cols": 2, "num_colors": 1,
+            "fill_all": False, "forbid_self_touch": False,
+            "puzzle": [[0, -1], [0, -1]], "solutions": [[[0, 0], [0, -1]]],
+        }],
+        title="RuleOvr", fill_all=True, forbid_self_touch=True,
+    )
+    script = r"""
+const fs = require('fs'), vm = require('vm');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+const stub = () => ({ textContent:'', innerHTML:'', value:'', style:{}, classList:{add(){},remove(){},toggle(){},contains(){return false;}}, addEventListener(){}, setAttribute(){}, appendChild(){}, querySelector(){return null;}, querySelectorAll(){return [];}, getBoundingClientRect(){return {left:0,top:0,width:600,height:600};} });
+const ctx = { console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error, Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite, localStorage:{getItem(){return null;},setItem(){},removeItem(){}}, location:{search:'',href:'http://localhost/'}, document:{getElementById:stub,querySelector:stub,querySelectorAll:()=>[],addEventListener(){},createElement:stub,body:stub}, window:{addEventListener(){},devicePixelRatio:1,matchMedia:()=>({matches:false,addEventListener(){}})}, navigator:{}, URLSearchParams, fetch:async()=>({ok:false}), requestAnimationFrame(){}, setTimeout, clearTimeout, setInterval, clearInterval };
+ctx.window.document = ctx.document; ctx.window.location = ctx.location;
+vm.createContext(ctx);
+vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+const rawHex = process.argv[1];
+const buf = Buffer.from(rawHex, 'hex');
+const dec = ctx.decodeFlpk(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+if (dec.fillAll !== true || dec.levels[0].fillAll !== false || dec.levels[0].forbidSelfTouch !== false) process.exit(1);
+// Truncate inside level cells -> must throw Truncated error
+let threw = false;
+try { ctx.decodeFlpk(buf.subarray(0, buf.length - 1).buffer.slice(buf.byteOffset, buf.byteOffset + buf.length - 1)); } catch (e) { threw = /Truncated/.test(e.message); }
+if (!threw) process.exit(2);
+"""
+    res = subprocess.run(["node", "-e", script, raw.hex()], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr

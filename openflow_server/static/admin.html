@@ -202,6 +202,7 @@
 
   <script>
     const $ = (id) => document.getElementById(id);
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     async function api(url, opts = {}) {
       const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', ...opts });
       const data = await res.json().catch(() => ({}));
@@ -227,16 +228,16 @@
         ].map(([l, v]) => `<div class="stat"><div class="val">${v}</div><div class="lbl">${l}</div></div>`).join('');
         const mdays = (ov.metrics && ov.metrics.days) || [];
         $('metricsBody').innerHTML = mdays.length
-          ? mdays.map((d) => `<tr><td>${d.day}</td><td>${d.guest_visits}</td><td>${d.user_visits}</td><td>${d.guest_solves}</td><td>${d.user_solves}</td><td>${d.guest_trials}</td><td>${d.user_trials}</td></tr>`).join('')
+          ? mdays.map((d) => `<tr><td>${esc(d.day)}</td><td>${Number(d.guest_visits)}</td><td>${Number(d.user_visits)}</td><td>${Number(d.guest_solves)}</td><td>${Number(d.user_solves)}</td><td>${Number(d.guest_trials)}</td><td>${Number(d.user_trials)}</td></tr>`).join('')
           : '<tr><td colspan="7" style="color:#71717a">No activity recorded yet.</td></tr>';
 
         const packs = await api('/api/admin/packs');
         $('stagingBody').innerHTML = packs.staging.length
           ? packs.staging.map((p) => `<tr>
-              <td>${p.id}</td><td>${p.title}</td><td>${p.levels}</td><td>${p.bytes} B</td><td>${p.sha256}</td>
+              <td>${esc(p.id)}</td><td>${esc(p.title)}</td><td>${Number(p.levels)}</td><td>${Number(p.bytes)} B</td><td>${esc(p.sha256)}</td>
               <td style="white-space:nowrap">
                 <a class="btn" href="/?pack=${encodeURIComponent('staging/' + p.file)}">Review</a>
-                <button class="primary" onclick="promote('${p.id}')">Promote</button>
+                <button class="primary" data-pack-id="${esc(p.id)}" onclick="promote(this.dataset.packId)">Promote</button>
               </td></tr>`).join('')
           : '<tr><td colspan="6" style="color:#71717a">No staging packs.</td></tr>';
 
@@ -248,15 +249,15 @@
               const pct = j.target ? Math.min(100, Math.round((j.found / j.target) * 100)) : 0;
               return `<div style="margin-bottom:12px;padding:10px;border:1px solid #27272a;border-radius:8px;background:#09090b">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-family:ui-monospace,monospace">
-                  <span><strong>${j.id}</strong> · ${j.cmd}</span>
+                  <span><strong>${esc(j.id)}</strong> · ${esc(j.cmd)}</span>
                   <span style="display:flex;gap:8px;align-items:center">
-                    <span>${j.found}/${j.target} (${pct}%) · ${j.elapsed_s ?? 0}s</span>
-                    <span class="pill ${j.status}">${j.status}</span>
-                    ${j.status === 'running' ? `<button class="danger" onclick="cancelJob('${j.id}')">Cancel</button>` : ''}
+                    <span>${Number(j.found)}/${Number(j.target)} (${pct}%) · ${Number(j.elapsed_s ?? 0)}s</span>
+                    <span class="pill ${esc(j.status)}">${esc(j.status)}</span>
+                    ${j.status === 'running' ? `<button class="danger" data-job-id="${esc(j.id)}" onclick="cancelJob(this.dataset.jobId)">Cancel</button>` : ''}
                   </span>
                 </div>
                 <div class="pbar"><div style="width:${pct}%"></div></div>
-                ${j.log ? `<pre>${j.log.replace(/</g, '&lt;')}</pre>` : ''}
+                ${j.log ? `<pre>${esc(j.log)}</pre>` : ''}
               </div>`;
             }).join('')
           : '<div style="color:#71717a;font-size:12px">No jobs yet.</div>';
@@ -270,18 +271,18 @@
         const trials = await api('/api/admin/timetrials');
         $('trialsBody').innerHTML = trials.runs.length
           ? trials.runs.map((r) => `<tr>
-              <td>${r.id}</td><td>${r.display_name} (${r.username})</td><td>${r.pack_id}</td><td>${r.score}</td><td>${r.played_at || ''}</td>
-              <td><button class="danger" onclick="delTrial(${r.id})">Delete</button></td></tr>`).join('')
+              <td>${Number(r.id)}</td><td>${esc(r.display_name)} (${esc(r.username)})</td><td>${esc(r.pack_id)}</td><td>${Number(r.score)}</td><td>${esc(r.played_at || '')}</td>
+              <td><button class="danger" onclick="delTrial(${Number(r.id)})">Delete</button></td></tr>`).join('')
           : '<tr><td colspan="6" style="color:#71717a">No runs yet.</td></tr>';
 
         const players = await api('/api/admin/players');
         $('cfgAllowReg').checked = Boolean(players.allow_registration);
         $('playersBody').innerHTML = players.players.map((p) => `<tr>
-          <td>${p.id}</td><td>${p.username}</td><td>${p.display_name}</td><td>${p.is_admin ? 'yes' : 'no'}</td><td>${p.solved_count}</td>
+          <td>${Number(p.id)}</td><td>${esc(p.username)}</td><td>${esc(p.display_name)}</td><td>${p.is_admin ? 'yes' : 'no'}</td><td>${Number(p.solved_count)}</td>
           <td style="white-space:nowrap;display:flex;gap:6px">
-            <button onclick="setAdmin(${p.id}, ${!p.is_admin})">${p.is_admin ? 'Demote' : 'Make Admin'}</button>
-            <button onclick="resetPw(${p.id}, '${p.username.replace(/'/g, '')}')">Reset PW</button>
-            <button class="danger" onclick="delPlayer(${p.id}, '${p.username.replace(/'/g, '')}')">Delete</button>
+            <button onclick="setAdmin(${Number(p.id)}, ${!p.is_admin})">${p.is_admin ? 'Demote' : 'Make Admin'}</button>
+            <button data-uname="${esc(p.username)}" onclick="resetPw(${Number(p.id)}, this.dataset.uname)">Reset PW</button>
+            <button class="danger" data-uname="${esc(p.username)}" onclick="delPlayer(${Number(p.id)}, this.dataset.uname)">Delete</button>
           </td></tr>`).join('');
       } catch (err) {
         $('adminBody').style.display = 'none';

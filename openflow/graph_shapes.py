@@ -1075,18 +1075,35 @@ def expand_graph_bridges(
     polys = list(board.polygons)
     centers = list(board.centers)
     edge_set = set(board.edges)
+    face_ids = list(board.face_ids) if board.face_ids is not None else None
+    layer_z = list(board.layer_z) if board.layer_z is not None else None
+    removed_edges: set[tuple[int, int]] = set()
 
     for u, _a1, _a2, b1, b2 in bridges:
         vb = len(polys)
         polys.append(board.polygons[u])
         centers.append(board.centers[u])
+        if face_ids is not None:
+            face_ids.append(board.face_ids[u])  # type: ignore[index]
+        if layer_z is not None:
+            layer_z.append(board.layer_z[u])  # type: ignore[index]
         for nb in (b1, b2):
             e_old = (min(u, nb), max(u, nb))
             edge_set.discard(e_old)
+            removed_edges.add(e_old)
             edge_set.add((min(vb, nb), max(vb, nb)))
 
     total = len(polys)
     edges = tuple(sorted(edge_set))
+    req_edges: tuple[int, ...] | None = None
+    if board.required_edges is not None:
+        e_idx_map = {e: i for i, e in enumerate(edges)}
+        mapped_req = [
+            e_idx_map[board.edges[ei]]
+            for ei in board.required_edges
+            if board.edges[ei] not in removed_edges and board.edges[ei] in e_idx_map
+        ]
+        req_edges = tuple(mapped_req) if mapped_req else None
     adj_lists: list[list[int]] = [[] for _ in range(total)]
     for u, v in edges:
         if 0 <= u < total and 0 <= v < total:
@@ -1099,9 +1116,11 @@ def expand_graph_bridges(
         edges=edges,
         adj=tuple(tuple(sorted(ns)) for ns in adj_lists),
         viewbox=board.viewbox,
-        face_ids=board.face_ids,
+        face_ids=tuple(face_ids) if face_ids is not None else None,
         edge_kinds=None,
         mesh3d=None,
+        layer_z=tuple(layer_z) if layer_z is not None else None,
+        required_edges=req_edges,
     )
 
 
@@ -1130,13 +1149,14 @@ def verify_graph_solution(
         if s not in cell_set or e not in cell_set:
             return False, f"missing_endpoint_c{c}"
         adj = {u: [v for v in board.adj[u] if v in cell_set] for u in cells}
-        if any(len(ns) > 2 for ns in adj.values()):
-            return False, f"branch_color_{c}"
-        if len(adj[s]) != 1 or len(adj[e]) != 1:
-            return False, f"bad_endpoint_deg_{c}"
-        for u in cells:
-            if u != s and u != e and len(adj[u]) != 2:
-                return False, f"bad_mid_deg_{c}"
+        if forbid_self_touch:
+            if any(len(ns) > 2 for ns in adj.values()):
+                return False, f"branch_color_{c}"
+            if len(adj[s]) != 1 or len(adj[e]) != 1:
+                return False, f"bad_endpoint_deg_{c}"
+            for u in cells:
+                if u != s and u != e and len(adj[u]) != 2:
+                    return False, f"bad_mid_deg_{c}"
         # Connectivity
         seen = {s}
         stack = [s]
@@ -1148,9 +1168,6 @@ def verify_graph_solution(
                     stack.append(nxt)
         if len(seen) != len(cells):
             return False, f"disconnected_c{c}"
-    if forbid_self_touch:
-        # Already guaranteed when every cell has degree 2 (endpoints 1) in induced subgraph!
-        pass
     if board.required_edges:
         for ei in board.required_edges:
             u, v = board.edges[ei]

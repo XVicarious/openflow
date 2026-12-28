@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -381,11 +382,15 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
         _admin: dict[str, Any] = Depends(require_admin),
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
-        staging_dir = static_root / "packs" / "staging"
-        live_dir = static_root / "packs"
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]+", pack_id) or pack_id in (".", ".."):
+            raise HTTPException(status_code=400, detail="Invalid pack_id")
+        staging_dir = (static_root / "packs" / "staging").resolve()
+        live_dir = (static_root / "packs").resolve()
         src = None
         for ext in (".flp.gz", ".flp"):
-            cand = staging_dir / f"{pack_id}{ext}"
+            cand = (staging_dir / f"{pack_id}{ext}").resolve()
+            if cand.parent != staging_dir:
+                raise HTTPException(status_code=400, detail="Invalid pack_id path")
             if cand.is_file():
                 src = cand
                 break
@@ -503,6 +508,8 @@ def create_app(store: Any | None = None, static_dir: Path | None = None) -> Fast
     ) -> dict[str, Any]:
         import re
 
+        if req.output_name in (".", ".."):
+            raise HTTPException(status_code=400, detail="Invalid output_name")
         staging_dir = static_root / "packs" / "staging"
         staging_dir.mkdir(parents=True, exist_ok=True)
         out_jsonl = staging_dir / f"{req.output_name}.jsonl"

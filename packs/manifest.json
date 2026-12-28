@@ -206,8 +206,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 38.5,
+      "difficulty": "Medium",
       "bytes": 700
     },
     {
@@ -228,7 +228,7 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
+      "avg_fun_score": 31.89,
       "difficulty": "Easy",
       "bytes": 1713
     },
@@ -688,8 +688,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 43.26,
+      "difficulty": "Medium",
       "bytes": 1879
     },
     {
@@ -710,8 +710,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 61.98,
+      "difficulty": "Expert",
       "bytes": 4005
     },
     {
@@ -729,8 +729,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 50.78,
+      "difficulty": "Hard",
       "bytes": 1175
     },
     {
@@ -748,8 +748,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 51.71,
+      "difficulty": "Hard",
       "bytes": 1643
     },
     {
@@ -788,8 +788,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 35.56,
+      "difficulty": "Medium",
       "bytes": 2082
     },
     {
@@ -810,8 +810,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 35.46,
+      "difficulty": "Medium",
       "bytes": 2642
     },
     {
@@ -962,8 +962,8 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
-      "difficulty": "Easy",
+      "avg_fun_score": 50.5,
+      "difficulty": "Hard",
       "bytes": 1356
     },
     {
@@ -1285,7 +1285,7 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 0.0,
+      "avg_fun_score": 28.82,
       "difficulty": "Easy",
       "bytes": 505
     }

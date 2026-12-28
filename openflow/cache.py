@@ -365,8 +365,11 @@ def should_skip_cached(
         return False, "retry_higher_node_budget"
     if status == "unsolvable":
         return True, "cached_unsolvable"
-    if uniqueness == "unique" and sols_found >= 2:
-        return True, "cached_non_unique"
+    if uniqueness == "unique":
+        if sols_found >= 2:
+            return True, "cached_non_unique"
+        if status == "rejected_not_multi" and sols_found == 1 and not capped:
+            return False, "retry_unique_eligible"
     if uniqueness == "multi":
         if status == "rejected_not_unique" and sols_found >= 2:
             return False, "retry_multi_eligible"

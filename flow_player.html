@@ -874,10 +874,13 @@
       pos += titleLen + metaTlvLen; // skip pack-level TLVs (future metadata)
 
       const deq = (q, maxV) => Math.round((q / 65535) * maxV * 100) / 100;
+      const need = (n, label) => { if (pos + n > bytes.length) throw new Error(`Truncated FLPK v2 ${label}`); };
       const topologies = [];
       for (let ti = 0; ti < topoCount; ti++) {
+        need(2, 'topology name length');
         const nameLen = view.getUint16(pos, true);
         pos += 2;
+        need(nameLen + 13, 'topology header');
         const name = td.decode(bytes.subarray(pos, pos + nameLen));
         pos += nameLen;
         const vbW = view.getFloat32(pos, true);
@@ -889,10 +892,12 @@
         const centers = new Array(nCells);
         const polygons = new Array(nCells);
         for (let ci = 0; ci < nCells; ci++) {
+          need(5, 'topology cell header');
           const cx = deq(view.getUint16(pos, true), vbW);
           const cy = deq(view.getUint16(pos + 2, true), vbH);
           const polyLen = bytes[pos + 4];
           pos += 5;
+          need(polyLen * 4, 'topology polygon vertices');
           centers[ci] = [cx, cy];
           const poly = new Array(polyLen);
           for (let pi = 0; pi < polyLen; pi++) {
@@ -901,6 +906,7 @@
           }
           polygons[ci] = poly;
         }
+        need(nEdges * 4, 'topology edges');
         const edges = new Array(nEdges);
         const adj = Array.from({ length: nCells }, () => []);
         for (let ei = 0; ei < nEdges; ei++) {
@@ -908,16 +914,20 @@
           const v = view.getUint16(pos + 2, true);
           pos += 4;
           edges[ei] = [u, v];
-          adj[u].push(v);
-          adj[v].push(u);
+          if (u < nCells && v < nCells) {
+            adj[u].push(v);
+            adj[v].push(u);
+          }
         }
         let faceIds = null;
         if (tFlags & 1) {
+          need(nCells, 'topology faceIds');
           faceIds = Array.from(bytes.subarray(pos, pos + nCells));
           pos += nCells;
         }
         let edgeKinds = null;
         if (tFlags & 2) {
+          need(nEdges, 'topology edgeKinds');
           edgeKinds = Array.from(bytes.subarray(pos, pos + nEdges));
           pos += nEdges;
         }
@@ -925,11 +935,14 @@
         let layerZ = null;
         let requiredEdges = null;
         if (tFlags & 4) {
+          need(2, 'topology TLV count');
           const tlvCnt = view.getUint16(pos, true);
           pos += 2;
           for (let k = 0; k < tlvCnt; k++) {
+            need(6, 'topology TLV header');
             const tag = bytes[pos];
             const len = view.getUint32(pos + 2, true);
+            need(6 + len, 'topology TLV payload');
             if (tag === 0x10) {
               try { mesh3d = JSON.parse(td.decode(bytes.subarray(pos + 6, pos + 6 + len))); } catch {}
             } else if (tag === 0x11) {
@@ -947,23 +960,33 @@
       let hasWalls = false, hasWarps = false, hasLinks = false, hasBridges = false, hasShapes = topoCount > 0;
       const levels = [];
       for (let i = 0; i < levelCount; i++) {
+        need(3, `level ${i + 1} header`);
         const boardKind = bytes[pos];
         const lFlags = bytes[pos + 1];
         const numColors = bytes[pos + 2];
         pos += 3;
+        const overrideRules = Boolean(lFlags & 4);
+        const lvlFillAll = overrideRules ? Boolean(lFlags & 1) : defaultFillAll;
+        const lvlNoTouch = overrideRules ? Boolean(lFlags & 2) : defaultNoTouch;
         let rows = 1, cols = 0, nCells = 0, graph = null;
         if (boardKind === 1) {
+          need(2, `level ${i + 1} topology index`);
           const tIdx = view.getUint16(pos, true);
           pos += 2;
+          if (tIdx >= topologies.length) throw new Error(`Invalid FLPK v2 topology index ${tIdx}`);
           graph = topologies[tIdx];
           nCells = graph.polygons.length;
           cols = nCells;
-        } else {
+        } else if (boardKind === 0) {
+          need(2, `level ${i + 1} grid dims`);
           rows = bytes[pos];
           cols = bytes[pos + 1];
           pos += 2;
           nCells = rows * cols;
+        } else {
+          throw new Error(`Unknown FLPK v2 boardKind ${boardKind}`);
         }
+        need(nCells, `level ${i + 1} cells`);
         const sol = new Array(nCells);
         const endpoints = {};
         const blocked = new Set();
@@ -990,15 +1013,20 @@
         const linkPairs = [], linkPartner = {};
         const bridges = new Set(), bridgeColors = {};
         if (lFlags & 8) {
+          need(2, `level ${i + 1} TLV count`);
           const tlvCnt = view.getUint16(pos, true);
           pos += 2;
           for (let k = 0; k < tlvCnt; k++) {
+            need(6, `level ${i + 1} TLV header`);
             const tag = bytes[pos];
             const len = view.getUint32(pos + 2, true);
             const p0 = pos + 6;
+            if (p0 + len > bytes.length) throw new Error(`Truncated FLPK v2 level ${i + 1} TLV payload`);
             if (tag === 0x80 && boardKind === 0) {
               hasWalls = true;
               const hCount = rows * (cols - 1);
+              const nWallBytes = Math.ceil((hCount + (rows - 1) * cols) / 8);
+              if (len < nWallBytes) throw new Error(`Truncated FLPK v2 level ${i + 1} walls`);
               const mask = bytes.subarray(p0, p0 + len);
               for (let r = 0; r < rows; r++) {
                 for (let c = 0; c < cols - 1; c++) {
@@ -1022,7 +1050,9 @@
               }
             } else if (tag === 0x82) {
               hasWarps = true;
+              if (len < 2) throw new Error(`Truncated FLPK v2 level ${i + 1} warps`);
               const cnt = view.getUint16(p0, true);
+              if (2 + cnt * 5 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} warps`);
               for (let wi = 0; wi < cnt; wi++) {
                 const u = view.getUint16(p0 + 2 + wi * 5, true);
                 const v = view.getUint16(p0 + 4 + wi * 5, true);
@@ -1031,7 +1061,9 @@
               }
             } else if (tag === 0x83) {
               hasLinks = true;
+              if (len < 2) throw new Error(`Truncated FLPK v2 level ${i + 1} links`);
               const cnt = view.getUint16(p0, true);
+              if (2 + cnt * 4 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} links`);
               for (let li = 0; li < cnt; li++) {
                 const u = view.getUint16(p0 + 2 + li * 4, true);
                 const v = view.getUint16(p0 + 4 + li * 4, true);
@@ -1041,7 +1073,9 @@
               }
             } else if (tag === 0x84 && boardKind === 0) {
               hasBridges = true;
+              if (len < 2) throw new Error(`Truncated FLPK v2 level ${i + 1} bridges`);
               const cnt = view.getUint16(p0, true);
+              if (2 + cnt * 4 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} bridges`);
               for (let bi = 0; bi < cnt; bi++) {
                 const cellIdx = view.getUint16(p0 + 2 + bi * 4, true);
                 bridges.add(cellIdx);
@@ -1051,7 +1085,7 @@
             pos = p0 + len;
           }
         }
-        const lvl = { rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked };
+        const lvl = { rows, cols, numColors, fillAll: lvlFillAll, forbidSelfTouch: lvlNoTouch, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked };
         if (graph) lvl.graph = graph;
         levels.push(lvl);
       }
@@ -3687,10 +3721,14 @@
     const WEEKLY_KEY = 'openflow:weekly_v1';
     let weeklyTarget = null;
     function utcWeekKey() {
-      const d = new Date();
-      const jan1 = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-      const week = Math.ceil((((d - jan1) / 86400000) + jan1.getUTCDay() + 1) / 7);
-      return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+      const now = new Date();
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      const dayNum = d.getUTCDay() || 7; // Mon=1..Sun=7
+      d.setUTCDate(d.getUTCDate() + 4 - dayNum); // Thursday of current ISO week
+      const isoYear = d.getUTCFullYear();
+      const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+      const week = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+      return `${isoYear}-W${String(week).padStart(2, '0')}`;
     }
     function updateWeeklyButton() {
       try {
