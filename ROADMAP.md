@@ -45,19 +45,17 @@ Tracking completed work and remaining future ideas.
   - Automated `pytest` suite (**204 total tests**: 176 unit/regression/property/server tests, 18 headless Chromium Playwright E2E tests, and 10 benchmarks), `pyright` type checking, inline JS `node --check`, and `ruff` linting.
 
 ## Remaining / Future
-- [ ] **Non-sample pack size floor (≥ 120 levels)**: expand non-sample packs currently under 120 levels in `packs/manifest.json` so every full (non-sample) pack ships with at least 120 verified levels.
-- [ ] **Mirror Symmetry rethink (`openflow/mode_mirror.py`)**:
-  - Levels 1–12 (vertical/horizontal reflection without crossing) mathematically split into independent 6×3 / 3×6 boards — fine as a brief intro, but repetitive past that; 180° rotational symmetry (level 13+, `require_midline_crossing=True`) weaves across both midlines and is far more engaging.
-  - Explore: keeping a short V/H intro and centering the pack on 180° (and optionally 90° 4-way) rotational symmetry and larger grids; adding **asymmetric walls / blocked cells** to V/H boards so drawing on one side must also dodge obstacles on the mirrored side; and/or supporting **self-mirroring colors** (mirror-paired endpoints meeting across the axis) or midline bridges.
-- [ ] **Deployment & environment edge-case audit**: test and harden against self-hosted / reverse-proxy / strict-browser quirks (e.g., strict CSP headers blocking `blob:` Web Workers, transparent proxy/CDN gzip handling, subpath `BASE_PATH` routing for PWA service worker / manifest / pack URLs / WebAuthn RP origin, `file://` restrictions, and mobile PWA/WebView differences).
-- [ ] **Build version badge (self-hosted Docker / server)**: pass optional `OPENFLOW_COMMIT`, `OPENFLOW_APP_COMMIT`, `OPENFLOW_PACKS_COMMIT`, and `OPENFLOW_TAG` build args in `Dockerfile` and `docker-compose.yml`, serve `/version.json` with `Cache-Control: no-cache` in `openflow_server/app.py`, and add a route test in `tests/test_server.py` (GitHub Pages side already implemented).
-- [ ] **Monorepo module layout & pack hosting**: reorganize into clean folders (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`) within the single repo so GitHub API `path=` queries and builds stay scoped per module; keep only sample packs in-repo and host full packs externally (e.g., GitHub Releases assets or R2/S3).
-- [ ] **Recalibrate difficulty ratings (`openflow/pack.py`)**: factor topological and cognitive complexity of 3D, Möbius, torus, knots, and novel modes into `difficulty_label()` (currently `cube3d-4x4` and `voxel3d-sample` rate `Easy`, `mobius3d-sample` and `celtic-knots` rate `Medium`); consider adding a tier above `Expert`.
-- [ ] **Pack filtering follow-ups**: decide whether `Knots` or `Partial` warrant top-level tabs and whether combo packs (e.g. `combined-walls-warps-6x6`, `celtic-knots`) should match multiple category tabs instead of a single primary tab.
-- [ ] **Daily / Weekly / Monthly challenge tracks**:
-  - Multi-level challenges with increasing length and/or difficulty across Daily, Weekly, and Monthly cadences, deterministic/identical for all users.
-  - Achievements for Daily / Weekly / Monthly streaks and optional leaderboards.
-  - Better UI/presentation clearly signaling when you are playing a challenge (replacing the current subtle bottom-bar toggle).
-- [ ] **Per-level solve timer (normal levels)**: count-up timer distinct from Time Trial so players know how quickly they solved a level; using Peek or Hint invalidates the recorded time.
-- [ ] **Multi-solution discovery mode**: puzzles with multiple valid solutions where the goal is to find *all* of them. Keep any partial-fill (`fill_all=False`) levels separate from `fill_all=True` packs (preferred).
-- [ ] *(Maybe)* Fog of war / spotlight mode.
+
+Detailed plans live in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+
+- [ ] Build version badge for self-hosted Docker / server.
+- [ ] Deployment & environment edge-case audit (CSP, `BASE_PATH` / SW bugs, gzip, `file://`, mobile PWA).
+- [ ] Pack filtering follow-ups (`Knots`/`Partial` tabs, multi-tag combo matching).
+- [ ] Recalibrate difficulty ratings (6 tiers: `Very Easy` to `Master`).
+- [ ] Per-level solve timer (normal levels; invalidated by Peek or Hint).
+- [ ] Daily / Weekly / Monthly challenge tracks (difficulty-budgeted, streaks, achievements, leaderboards, better UI).
+- [ ] Mirror Symmetry rethink (`openflow/mode_mirror.py`).
+- [ ] Multi-solution discovery mode (`fill_all=True` and `fill_all=False` kept separate; grid-size-scaled cap).
+- [ ] Non-sample pack size floor (≥ 120 levels; rename 7 tiny sample packs).
+- [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`) & external full-pack hosting.
+- [ ] *(In progress elsewhere)* Fog of war / spotlight mode.
