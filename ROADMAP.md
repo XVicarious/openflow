@@ -50,4 +50,10 @@ Tracking completed work and remaining future ideas.
   - Levels 1–12 (vertical/horizontal reflection without crossing) mathematically split into independent 6×3 / 3×6 boards — fine as a brief intro, but repetitive past that; 180° rotational symmetry (level 13+, `require_midline_crossing=True`) weaves across both midlines and is far more engaging.
   - Explore: keeping a short V/H intro and centering the pack on 180° (and optionally 90° 4-way) rotational symmetry and larger grids; adding **asymmetric walls / blocked cells** to V/H boards so drawing on one side must also dodge obstacles on the mirrored side; and/or supporting **self-mirroring colors** (mirror-paired endpoints meeting across the axis) or midline bridges.
 - [ ] **Deployment & environment edge-case audit**: test and harden against self-hosted / reverse-proxy / strict-browser quirks (e.g., strict CSP headers blocking `blob:` Web Workers, transparent proxy/CDN gzip handling, subpath `BASE_PATH` routing for PWA service worker / manifest / pack URLs / WebAuthn RP origin, `file://` restrictions, and mobile PWA/WebView differences).
+- [ ] **Daily / Weekly / Monthly challenge tracks**:
+  - Multi-level challenges with increasing length and/or difficulty across Daily, Weekly, and Monthly cadences, deterministic/identical for all users.
+  - Achievements for Daily / Weekly / Monthly streaks and optional leaderboards.
+  - Better UI/presentation clearly signaling when you are playing a challenge (replacing the current subtle bottom-bar toggle).
+- [ ] **Per-level solve timer (normal levels)**: count-up timer distinct from Time Trial so players know how quickly they solved a level; using Peek or Hint invalidates the recorded time.
+- [ ] **Multi-solution discovery mode**: puzzles with multiple valid solutions where the goal is to find *all* of them. Keep any partial-fill (`fill_all=False`) levels separate from `fill_all=True` packs (preferred).
 - [ ] *(Maybe)* Fog of war / spotlight mode.
