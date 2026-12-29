@@ -1401,3 +1401,68 @@ for (const bad of ['{}', '123', '[{"rows":0,"cols":0,"puzzle":[]}]', '[{"rows":2
 """
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr + res.stdout
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_js_transparent_gunzip_and_file_protocol_guards() -> None:
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const zlib = require('zlib');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+const stub = () => ({ textContent:'', innerHTML:'', value:'', style:{}, dataset:{}, classList:{add(){},remove(){},toggle(){},contains(){return false;}}, addEventListener(){}, setAttribute(){}, appendChild(){}, querySelector(){return stub();}, querySelectorAll(){return [];}, getBoundingClientRect(){return {left:0,top:0,width:600,height:600};} });
+
+(async () => {
+  // 1. decodePackBufferMain detects gzip solely by magic bytes (0x1F 0x8B), not .gz suffix
+  let fetchCalls = 0;
+  let swCalls = 0;
+  const loadListeners = [];
+  const ctx = {
+    console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error, RangeError, TypeError,
+    Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite,
+    DecompressionStream, Blob, Response, URL, URLSearchParams, AbortController,
+    localStorage: { getItem(){ return null; }, setItem(){}, removeItem(){} },
+    location: { protocol: 'file:', search: '', pathname: '/tmp/flow_player.html', href: 'file:///tmp/flow_player.html' },
+    document: { getElementById: stub, querySelector: stub, querySelectorAll: () => [], addEventListener(){}, createElement: stub, body: stub },
+    window: { addEventListener(ev, fn){ if (ev === 'load') loadListeners.push(fn); }, devicePixelRatio: 1, matchMedia: () => ({ matches: false, addEventListener(){} }) },
+    navigator: { serviceWorker: { register(){ swCalls++; return Promise.resolve(); } } },
+    fetch: async () => { fetchCalls++; throw new Error('unexpected fetch on file://'); },
+    requestAnimationFrame(){}, setTimeout, clearTimeout, setInterval, clearInterval,
+  };
+  ctx.window.document = ctx.document;
+  ctx.window.location = ctx.location;
+  vm.createContext(ctx);
+  vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+
+  for (const pf of ['packs/kids-4x4.flp.gz', 'packs/shapes-hex-r3.flp.gz']) {
+    const gz = fs.readFileSync(pf);
+    const raw = zlib.gunzipSync(gz);
+    const gzAb = gz.buffer.slice(gz.byteOffset, gz.byteOffset + gz.byteLength);
+    const rawAb = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const decGz = await ctx.decodePackBufferMain(gzAb, pf);
+    const decRawWithGzName = await ctx.decodePackBufferMain(rawAb, pf);
+    if (decGz.levels.length !== decRawWithGzName.levels.length || decGz.title !== decRawWithGzName.title) {
+      throw new Error(`Transparent gunzip mismatch on ${pf}`);
+    }
+  }
+
+  // 2. file:// guards prevent service worker registration and network fetches
+  for (const fn of loadListeners) fn();
+  const man = await ctx.fetchManifest();
+  if (!Array.isArray(man) || man.length !== 0) throw new Error('fetchManifest did not return [] on file://');
+  await ctx.checkBuildVersion();
+  await ctx.probeServer();
+  let apiRejected = false;
+  try {
+    await ctx.apiFetch('/api/health');
+  } catch (err) {
+    apiRejected = /file:\/\//.test(String(err.message));
+  }
+  if (!apiRejected) throw new Error('apiFetch did not fail fast on file://');
+  if (fetchCalls !== 0) throw new Error(`Expected 0 fetch calls on file://, got ${fetchCalls}`);
+  if (swCalls !== 0) throw new Error(`Expected 0 serviceWorker.register calls on file://, got ${swCalls}`);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr + res.stdout

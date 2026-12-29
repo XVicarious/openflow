@@ -520,3 +520,103 @@ def test_server_base_path_mounting(tmp_path) -> None:
     reg = sub_client.post("/openflow/api/auth/register", json={"username": "bob", "password": "secretpassword"})
     assert reg.status_code == 200
     assert "path=/openflow" in reg.headers.get("set-cookie", "").lower()
+
+
+def test_server_subpath_proxy_webauthn_cookies_and_admin(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("webauthn")
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from openflow_server.app import create_app
+
+    (tmp_path / "flow_player.html").write_text("<html>player</html>", encoding="utf-8")
+    monkeypatch.setenv("COOKIE_SECURE", "auto")
+    monkeypatch.delenv("WEBAUTHN_ORIGINS", raising=False)
+    monkeypatch.delenv("WEBAUTHN_RP_ID", raising=False)
+
+    store = _FakeStore()
+    client = TestClient(create_app(store=store, static_dir=tmp_path, base_path="/openflow"))
+
+    # Bare /openflow redirects with a scheme-agnostic relative Location (never http:// downgrade)
+    redir = client.get(
+        "/openflow?pack=kids-4x4",
+        headers={"Host": "josedr88.com", "X-Forwarded-Proto": "https"},
+        follow_redirects=False,
+    )
+    assert redir.status_code == 307
+    assert redir.headers["location"] == "/openflow/?pack=kids-4x4"
+
+    # Admin page uses relative ./ links and BASE_PATH-aware routing
+    admin_resp = client.get("/openflow/admin")
+    assert admin_resp.status_code == 200
+    assert 'href="./"' in admin_resp.text
+    assert 'href="/"' not in admin_resp.text
+    assert 'href="/?pack=' not in admin_resp.text
+    assert "BASE_PATH" in admin_resp.text
+
+    # COOKIE_SECURE=auto omits Secure on plain HTTP and sets Secure under X-Forwarded-Proto: https
+    reg = client.post("/openflow/api/auth/register", json={"username": "proxyuser", "password": "secretpassword"})
+    assert reg.status_code == 200
+    sc_http = reg.headers.get("set-cookie", "").lower()
+    assert "path=/openflow" in sc_http
+    assert "secure" not in sc_http
+
+    login = client.post(
+        "/openflow/api/auth/login",
+        headers={"Host": "internal:8000", "X-Forwarded-Host": "josedr88.com", "X-Forwarded-Proto": "https, http"},
+        json={"username": "proxyuser", "password": "secretpassword"},
+    )
+    assert login.status_code == 200
+    sc_https = login.headers.get("set-cookie", "").lower()
+    assert "path=/openflow" in sc_https
+    assert "secure" in sc_https
+    # TestClient uses http:// backend URL (like a reverse proxy); forward the Secure cookie via Cookie header
+    cookie_hdr = "; ".join(f"{k}={v}" for k, v in login.cookies.items())
+
+    # WebAuthn derives rp_id and expected_origin from X-Forwarded-Host + first X-Forwarded-Proto hop
+    captured: dict[str, object] = {}
+
+    def _fake_verify(**kwargs):
+        captured["expected_rp_id"] = kwargs["expected_rp_id"]
+        captured["expected_origin"] = kwargs["expected_origin"]
+        return SimpleNamespace(credential_id=b"cred-sub", credential_public_key=b"pk-sub", sign_count=1)
+
+    monkeypatch.setattr("webauthn.verify_registration_response", _fake_verify)
+    proxy_hdrs = {
+        "Cookie": cookie_hdr,
+        "Host": "internal:8000",
+        "X-Forwarded-Host": "josedr88.com",
+        "X-Forwarded-Proto": "https, http",
+    }
+    opts = client.post("/openflow/api/auth/passkey/register/options", headers=proxy_hdrs)
+    assert opts.status_code == 200
+    assert opts.json()["options"]["rp"]["id"] == "josedr88.com"
+    ver = client.post(
+        "/openflow/api/auth/passkey/register/verify",
+        headers=proxy_hdrs,
+        json={"challenge_id": opts.json()["challenge_id"], "credential": {"id": "Y3JlZC1zdWI", "response": {}}},
+    )
+    assert ver.status_code == 200
+    assert captured == {"expected_rp_id": "josedr88.com", "expected_origin": ["https://josedr88.com"]}
+
+    # WEBAUTHN_ORIGINS configured with a subpath normalizes to RFC 6454 origin (scheme://host)
+    monkeypatch.setenv("WEBAUTHN_ORIGINS", "https://josedr88.com/openflow")
+    opts2 = client.post("/openflow/api/auth/passkey/register/options", headers={"Cookie": cookie_hdr})
+    assert opts2.status_code == 200
+    assert opts2.json()["options"]["rp"]["id"] == "josedr88.com"
+    ver2 = client.post(
+        "/openflow/api/auth/passkey/register/verify",
+        headers={"Cookie": cookie_hdr},
+        json={"challenge_id": opts2.json()["challenge_id"], "credential": {"id": "Y3JlZC1zdWIy", "response": {}}},
+    )
+    assert ver2.status_code == 200
+    assert captured == {"expected_rp_id": "josedr88.com", "expected_origin": ["https://josedr88.com"]}
+
+    # Logout clears cookie with matching Path=/openflow and Secure flag
+    out = client.post("/openflow/api/auth/logout", headers={"Cookie": cookie_hdr, "X-Forwarded-Proto": "https"})
+    assert out.status_code == 200
+    sc_out = out.headers.get("set-cookie", "").lower()
+    assert "path=/openflow" in sc_out
+    assert "secure" in sc_out

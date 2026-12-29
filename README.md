@@ -83,6 +83,24 @@ docker compose --profile with-db up --build
 
 When served statically (e.g. GitHub Pages or `file://`), the player automatically stays in offline `localStorage` mode. On HTTPS (or localhost), it can be installed as a PWA; the app shell is available offline and up to six opened hosted packs are cached. API requests remain network-only.
 
+### Reverse Proxy & Content-Security-Policy (CSP)
+
+When hosting under a subpath behind a reverse proxy (e.g. `https://example.com/openflow/`):
+
+- Set `BASE_PATH=/openflow` (`docker-compose.yml` default), forward `Host` (or `X-Forwarded-Host`) and `X-Forwarded-Proto`, and set `COOKIE_SECURE=true` (or `COOKIE_SECURE=auto`) over HTTPS.
+- WebAuthn origins are normalized to `scheme://host[:port]` automatically, and bare `/openflow` requests redirect cleanly to `/openflow/`.
+
+Recommended strict CSP header (all fonts, styles, and scripts are self-hosted):
+
+```http
+Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'
+```
+
+Optional CSP additions:
+
+- `worker-src 'self' blob:` — enables off-main-thread Web Worker decompression/decoding for large (≥ 16 KB) packs alongside `./service-worker.js`. When omitted or set to `worker-src 'none'`, the player automatically falls back to main-thread decoding.
+- `connect-src 'self' https://api.github.com` — lets the header build-version badge compare against the latest upstream commit on GitHub; otherwise it falls back silently to same-origin `./version.json`.
+
 ## License
 
 OpenFlow is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`). See [LICENSE](LICENSE).

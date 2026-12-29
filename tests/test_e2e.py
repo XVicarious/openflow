@@ -8,12 +8,14 @@ Run with:
 from __future__ import annotations
 
 import functools
+import gzip
 import http.server
 import json
 import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -367,16 +369,16 @@ def test_e2e_player_mega_pack_worker_fallback_on_error(browser: Any, static_serv
     page, errors = _new_page(browser, static_server_url)
     try:
         page.add_init_script(
-            """() => {
-                window.Worker = class FailingWorker {
-                    postMessage() {
-                        setTimeout(() => {
-                            if (typeof this.onerror === 'function') this.onerror(new Event('error'));
-                        }, 0);
-                    }
-                    terminate() {}
-                };
-            }"""
+            """
+            window.Worker = class FailingWorker {
+                postMessage() {
+                    setTimeout(() => {
+                        if (typeof this.onerror === 'function') this.onerror(new Event('error'));
+                    }, 0);
+                }
+                terminate() {}
+            };
+            """
         )
         page.goto(f"{static_server_url}/flow_player.html?pack=mega-5x5.flp.gz", wait_until="domcontentloaded")
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=15000)
@@ -629,3 +631,146 @@ def test_e2e_player_copy_level_link(browser: Any, static_server_url: str) -> Non
         assert errors == []
     finally:
         page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_subpath_strict_csp_transparent_gunzip_and_file_protocol(browser: Any) -> None:
+    strict_csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; worker-src 'none'"
+    seen_api_paths: list[str] = []
+    admin_mocks = {
+        "/openflow/api/admin/overview": {
+            "players": 1,
+            "live_packs": 67,
+            "staging_packs": 1,
+            "running_jobs": 0,
+            "metrics": {"totals": {}, "days": []},
+        },
+        "/openflow/api/admin/packs": {
+            "live": [],
+            "staging": [{"id": "s1", "file": "s1.flp.gz", "title": "Staging Pack", "levels": 3, "bytes": 100, "sha256": "abc"}],
+        },
+        "/openflow/api/admin/jobs": {"jobs": []},
+        "/openflow/api/admin/timetrials": {"runs": []},
+        "/openflow/api/admin/players": {"allow_registration": True, "players": []},
+    }
+
+    class _SubpathCspHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def _send(self, code: int, body: bytes, content_type: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Security-Policy", strict_csp)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            path = urlsplit(self.path).path
+            if "/api/" in path:
+                seen_api_paths.append(path)
+                if path in admin_mocks:
+                    self._send(200, json.dumps(admin_mocks[path]).encode("utf-8"), "application/json")
+                    return
+                self._send(404, b'{"detail":"not found"}', "application/json")
+                return
+
+            if path in ("/openflow/", "/openflow/flow_player.html"):
+                self._send(200, (ROOT / "flow_player.html").read_bytes(), "text/html; charset=utf-8")
+                return
+            if path == "/openflow/admin":
+                self._send(
+                    200,
+                    (ROOT / "openflow_server" / "static" / "admin.html").read_bytes(),
+                    "text/html; charset=utf-8",
+                )
+                return
+            if path == "/openflow/version.json":
+                self._send(200, b'{"commit":"abc1234","app_commit":"abc1234","tag":"v1.0.0"}\n', "application/json")
+                return
+            if path.startswith("/openflow/packs/") and path.endswith(".flp.gz"):
+                # Serve transparently gunzipped raw FLPK bytes under a .flp.gz URL (no Content-Encoding).
+                rel = path.removeprefix("/openflow/packs/")
+                fp = (ROOT / "packs" / rel).resolve()
+                if fp.parent == (ROOT / "packs").resolve() and fp.is_file():
+                    raw = gzip.decompress(fp.read_bytes())
+                    self._send(200, raw, "application/octet-stream")
+                    return
+            if path.startswith("/openflow/"):
+                rel = path.removeprefix("/openflow/")
+                fp = (ROOT / rel).resolve()
+                if str(fp).startswith(str(ROOT.resolve())) and fp.is_file():
+                    ctype = "application/octet-stream"
+                    if rel.endswith(".json"):
+                        ctype = "application/json"
+                    elif rel.endswith(".webmanifest"):
+                        ctype = "application/manifest+json"
+                    elif rel.endswith(".woff2"):
+                        ctype = "font/woff2"
+                    elif rel.endswith(".png"):
+                        ctype = "image/png"
+                    elif rel.endswith(".js"):
+                        ctype = "application/javascript"
+                    self._send(200, fp.read_bytes(), ctype)
+                    return
+            self._send(404, b"not found", "text/plain")
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _SubpathCspHandler)
+    port = httpd.server_address[1]
+    origin = f"http://127.0.0.1:{port}"
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # 1. Subpath + strict CSP (worker-src 'none') + transparent gunzip on large >=16KB pack & kids-4x4
+        page, errors = _new_page(browser, origin)
+        try:
+            page.goto(f"{origin}/openflow/?pack=mega-5x5.flp.gz", wait_until="domcontentloaded")
+            page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=15000)
+            info = page.evaluate(
+                "() => ({ levels: pack.levels.length, disabled: packWorkerDisabled, workerDecodes: workerDecodeCount, apiBase: defaultApiBase() })"
+            )
+            assert info["levels"] >= 20000
+            assert info["disabled"] is True
+            assert info["workerDecodes"] == 0
+            assert info["apiBase"] == "/openflow"
+            assert errors == []
+
+            page.goto(f"{origin}/openflow/?pack=kids-4x4.flp.gz", wait_until="domcontentloaded")
+            page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+            _solve_via_solution(page)
+            assert errors == []
+
+            # 2. Admin panel under /openflow/admin + strict CSP routes all API & player links under /openflow
+            page.goto(f"{origin}/openflow/admin", wait_until="domcontentloaded")
+            page.wait_for_function("() => document.getElementById('adminBody').style.display === 'grid'", timeout=10000)
+            assert "/openflow/api/admin/overview" in seen_api_paths
+            assert not any(p.startswith("/api/admin/") for p in seen_api_paths)
+            open_href = page.evaluate("() => document.getElementById('lnkOpenPlayer').href")
+            review_href = page.evaluate("() => document.querySelector('#stagingBody a.btn').href")
+            assert open_href == f"{origin}/openflow/"
+            assert review_href == f"{origin}/openflow/?pack=staging%2Fs1.flp.gz"
+            assert errors == []
+        finally:
+            page.context.close()
+
+        # 3. Direct file:// load produces zero uncaught errors and zero console errors/warnings
+        file_ctx = browser.new_context(viewport={"width": 900, "height": 900})
+        file_page = file_ctx.new_page()
+        file_errors: list[str] = []
+        file_console: list[str] = []
+        file_page.on("pageerror", lambda err: file_errors.append(str(err)))
+        file_page.on(
+            "console",
+            lambda msg: file_console.append(f"{msg.type}: {msg.text}") if msg.type in ("error", "warning") else None,
+        )
+        try:
+            file_page.goto((ROOT / "flow_player.html").as_uri(), wait_until="load")
+            file_page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+            assert file_errors == []
+            assert file_console == []
+        finally:
+            file_ctx.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

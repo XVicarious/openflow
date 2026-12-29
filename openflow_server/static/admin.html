@@ -50,7 +50,7 @@
   <header>
     <h1>OpenFlow Admin</h1>
     <div style="display:flex;gap:8px;align-items:center">
-      <a class="btn" href="/">Open Player</a>
+      <a class="btn" id="lnkOpenPlayer" href="./">Open Player</a>
       <button onclick="refreshAll()">Refresh</button>
     </div>
   </header>
@@ -58,7 +58,7 @@
     <div id="authNotice" class="card" style="display:none">
       <h2>Admin Sign-In Required</h2>
       <p class="err" id="authErr"></p>
-      <a class="btn primary" href="/">Sign in via Player Settings</a>
+      <a class="btn primary" id="lnkSignInPlayer" href="./">Sign in via Player Settings</a>
     </div>
 
     <div id="adminBody" style="display:none;gap:16px">
@@ -203,8 +203,15 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const BASE_PATH = (location.pathname || '/')
+      .replace(/\/(?:openflow_server\/static\/admin\.html|admin\/?)$/, '')
+      .replace(/\/+$/, '');
+    const playerHref = (suffix = '') => `${BASE_PATH ? BASE_PATH + '/' : './'}${suffix}`;
+    $('lnkOpenPlayer').href = playerHref();
+    $('lnkSignInPlayer').href = playerHref();
     async function api(url, opts = {}) {
-      const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', ...opts });
+      const fullUrl = url.startsWith('/') ? `${BASE_PATH}${url}` : url;
+      const res = await fetch(fullUrl, { headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', ...opts });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       return data;
@@ -236,7 +243,7 @@
           ? packs.staging.map((p) => `<tr>
               <td>${esc(p.id)}</td><td>${esc(p.title)}</td><td>${Number(p.levels)}</td><td>${Number(p.bytes)} B</td><td>${esc(p.sha256)}</td>
               <td style="white-space:nowrap">
-                <a class="btn" href="/?pack=${encodeURIComponent('staging/' + p.file)}">Review</a>
+                <a class="btn" href="${esc(playerHref('?pack=' + encodeURIComponent('staging/' + p.file)))}">Review</a>
                 <button class="primary" data-pack-id="${esc(p.id)}" onclick="promote(this.dataset.packId)">Promote</button>
               </td></tr>`).join('')
           : '<tr><td colspan="6" style="color:#71717a">No staging packs.</td></tr>';

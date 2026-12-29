@@ -6365,6 +6365,9 @@
     }
 
     async function apiFetch(url, opts = {}) {
+      if (location.protocol === 'file:' && !apiBase) {
+        throw new Error('Server API unavailable on file://');
+      }
       const doFetch = () => fetch(`${apiBase}${url}`, { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...opts });
       let res;
       let lastErr = null;
@@ -6634,11 +6637,15 @@
       try {
         const ctl = new AbortController();
         const t = setTimeout(() => ctl.abort(), 4000);
-        const ghRes = await fetch(GITHUB_APP_COMMITS_URL, {
-          signal: ctl.signal,
-          headers: { Accept: 'application/vnd.github+json' },
-        });
-        clearTimeout(t);
+        let ghRes;
+        try {
+          ghRes = await fetch(GITHUB_APP_COMMITS_URL, {
+            signal: ctl.signal,
+            headers: { Accept: 'application/vnd.github+json' },
+          });
+        } finally {
+          clearTimeout(t);
+        }
         if (ghRes.ok) {
           const data = await ghRes.json();
           const latestSha = cleanBuildVal(Array.isArray(data) && data[0]?.sha, 7);
@@ -6662,10 +6669,14 @@
       setVersionBadge(label, 'unknown', parts.join(' · ') || 'Local build', href);
     }
 
-    if ("serviceWorker" in navigator) {
+    if ("serviceWorker" in navigator && (location.protocol === "https:" || location.protocol === "http:")) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js")
-          .catch((error) => console.warn("OpenFlow service worker registration failed:", error));
+        try {
+          navigator.serviceWorker.register("./service-worker.js")
+            .catch((error) => console.warn("OpenFlow service worker registration failed:", error));
+        } catch (error) {
+          console.warn("OpenFlow service worker registration failed:", error);
+        }
       });
     }
 

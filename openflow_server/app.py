@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -215,16 +215,34 @@ def _normalize_base_path(raw: str | None) -> str:
     return "/" + p.strip("/")
 
 
+def _forwarded_proto(request: Request) -> str:
+    raw = request.headers.get("x-forwarded-proto", "")
+    first = raw.split(",")[0].strip().lower() if raw else ""
+    return first or request.url.scheme or "http"
+
+
+def _normalize_origin(raw: str) -> str:
+    s = raw.strip().rstrip("/")
+    if not s:
+        return ""
+    parsed = urlparse(s)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    return s
+
+
 def create_app(
     store: Any | None = None,
     static_dir: Path | None = None,
     base_path: str | None = None,
 ) -> FastAPI:
     allow_reg = os.environ.get("ALLOW_REGISTRATION", "true").lower() not in ("0", "false", "no")
-    cookie_secure = os.environ.get("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+    raw_cookie_secure = os.environ.get("COOKIE_SECURE", "false").strip().lower()
+    cookie_secure_auto = raw_cookie_secure == "auto"
+    cookie_secure_fixed = raw_cookie_secure in ("1", "true", "yes")
     cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
     raw_samesite = os.environ.get("COOKIE_SAMESITE", "").strip().lower()
-    cookie_samesite = raw_samesite or ("none" if (cors_origins and cookie_secure) else "lax")
+    cookie_samesite = raw_samesite or ("none" if (cors_origins and (cookie_secure_fixed or cookie_secure_auto)) else "lax")
     session_days = max(1, int(os.environ.get("SESSION_DAYS", "30")))
     static_root = static_dir or Path(os.environ.get("OPENFLOW_STATIC_DIR", "."))
     norm_base_path = _normalize_base_path(os.environ.get("BASE_PATH", "/") if base_path is None else base_path)
@@ -313,13 +331,18 @@ def create_app(
             )
         return out
 
-    def _set_session_cookie(response: Response, token: str) -> None:
+    def _is_cookie_secure(request: Request) -> bool:
+        if cookie_secure_auto:
+            return _forwarded_proto(request) == "https"
+        return cookie_secure_fixed
+
+    def _set_session_cookie(response: Response, token: str, request: Request) -> None:
         response.set_cookie(
             SESSION_COOKIE,
             token,
             httponly=True,
             samesite=cookie_samesite,  # type: ignore[arg-type]
-            secure=cookie_secure,
+            secure=_is_cookie_secure(request),
             max_age=session_days * 86400,
             path=cookie_path,
         )
@@ -329,7 +352,12 @@ def create_app(
         return {"ok": True, "version": 1, "registration": bool(state["allow_reg"])}
 
     @app.post("/api/auth/register")
-    def register(req: RegisterReq, response: Response, db: Any = Depends(get_store)) -> dict[str, Any]:
+    def register(
+        req: RegisterReq,
+        request: Request,
+        response: Response,
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
         if not state["allow_reg"]:
             raise HTTPException(status_code=403, detail="Registration is disabled")
         try:
@@ -339,22 +367,33 @@ def create_app(
                 raise HTTPException(status_code=409, detail="Username already taken") from exc
             raise
         token = db.create_session(player["id"], days=session_days)
-        _set_session_cookie(response, token)
+        _set_session_cookie(response, token, request)
         return {"player": player}
 
     @app.post("/api/auth/login")
-    def login(req: LoginReq, response: Response, db: Any = Depends(get_store)) -> dict[str, Any]:
+    def login(
+        req: LoginReq,
+        request: Request,
+        response: Response,
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
         player = db.authenticate_player(req.username, req.password)
         if player is None:
             raise HTTPException(status_code=401, detail="Invalid username or password")
         token = db.create_session(player["id"], days=session_days)
-        _set_session_cookie(response, token)
+        _set_session_cookie(response, token, request)
         return {"player": player}
 
     @app.post("/api/auth/logout")
     def logout(request: Request, response: Response, db: Any = Depends(get_store)) -> dict[str, Any]:
         db.delete_session(request.cookies.get(SESSION_COOKIE))
-        response.delete_cookie(SESSION_COOKIE, path=cookie_path)
+        response.delete_cookie(
+            SESSION_COOKIE,
+            path=cookie_path,
+            httponly=True,
+            samesite=cookie_samesite,  # type: ignore[arg-type]
+            secure=_is_cookie_secure(request),
+        )
         return {"ok": True}
 
     @app.get("/api/auth/me")
@@ -363,16 +402,17 @@ def create_app(
 
     def _webauthn_rp(request: Request) -> tuple[str, str, list[str]]:
         rp_name = os.environ.get("WEBAUTHN_RP_NAME", "OpenFlow").strip() or "OpenFlow"
-        origin_hdr = request.headers.get("origin", "").strip()
-        host_hdr = request.headers.get("host", "").strip()
+        origin_hdr = _normalize_origin(request.headers.get("origin", ""))
+        fwd_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+        host_hdr = fwd_host or request.headers.get("host", "").strip()
         raw_origins = os.environ.get("WEBAUTHN_ORIGINS", "").strip()
         if raw_origins:
-            origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
+            origins = [_normalize_origin(o) for o in raw_origins.split(",") if _normalize_origin(o)]
         elif origin_hdr:
-            origins = [origin_hdr.rstrip("/")]
+            origins = [origin_hdr]
         elif host_hdr:
-            scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-            origins = [f"{scheme}://{host_hdr}"]
+            scheme = _forwarded_proto(request)
+            origins = [_normalize_origin(f"{scheme}://{host_hdr}")]
         else:
             origins = ["http://localhost:8000"]
         rp_id = os.environ.get("WEBAUTHN_RP_ID", "").strip()
@@ -547,7 +587,7 @@ def create_app(
         db.touch_passkey_sign_count(cred_id, verified.new_sign_count)
         player = stored["player"]
         token = db.create_session(player["id"], days=session_days)
-        _set_session_cookie(response, token)
+        _set_session_cookie(response, token, request)
         return {"player": player}
 
     @app.get("/api/auth/passkeys")
@@ -1029,7 +1069,16 @@ def create_app(
             version="0.1.0",
             lifespan=lifespan,
             default_response_class=_default_json_response_class(),
+            redirect_slashes=False,
         )
+
+        @outer.get(norm_base_path, include_in_schema=False)
+        def _redirect_base_path(request: Request) -> RedirectResponse:
+            target = f"{norm_base_path}/"
+            if request.url.query:
+                target = f"{target}?{request.url.query}"
+            return RedirectResponse(url=target, status_code=307)
+
         outer.mount(norm_base_path, app)
         return outer
 
