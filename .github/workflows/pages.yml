@@ -41,6 +41,7 @@ jobs:
           cp flow_player.html _site/flow_player.html
           cp manifest.webmanifest service-worker.js _site/
           cp -r icons _site/icons
+          cp -r fonts _site/fonts
           if [ -d packs ]; then
             cp -r packs _site/packs
             python -m openflow.pack --manifest _site/packs

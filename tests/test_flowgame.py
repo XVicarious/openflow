@@ -615,8 +615,15 @@ def test_html_inline_js_syntax() -> None:
     assert title_match is not None and title_match.group(1) == "OpenFlow"
     assert all((root / icon["src"].removeprefix("./")).is_file() for icon in manifest["icons"])
 
-    # Ensure flow_player.html has no Tailwind hidden + flex/inline-flex conflicts on the same element.
+    # Ensure flow_player.html has no external font requests and all local font assets exist.
     player_html = (root / "flow_player.html").read_text(encoding="utf-8")
+    assert "fonts.googleapis.com" not in player_html
+    assert "fonts.gstatic.com" not in player_html
+    local_fonts = re.findall(r"url\(['\"]?(\./fonts/[^'\")]+)['\"]?\)", player_html)
+    assert local_fonts, "flow_player.html should reference local ./fonts/ assets"
+    assert all((root / fp.removeprefix("./")).is_file() for fp in local_fonts)
+
+    # Ensure flow_player.html has no Tailwind hidden + flex/inline-flex conflicts on the same element.
     for cls in re.findall(r'class="([^"]*)"', player_html):
         tokens = set(cls.split())
         if "hidden" in tokens:

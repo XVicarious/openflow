@@ -346,6 +346,9 @@ def test_server_serves_pwa_assets(tmp_path) -> None:
     icons_dir = tmp_path / "icons"
     icons_dir.mkdir()
     (icons_dir / "icon-192.png").write_bytes(b"png")
+    fonts_dir = tmp_path / "fonts"
+    fonts_dir.mkdir()
+    (fonts_dir / "inter-latin.woff2").write_bytes(b"wOF2")
 
     client = TestClient(create_app(store=_FakeStore(), static_dir=tmp_path))
     assert client.get("/").status_code == 200
@@ -357,6 +360,7 @@ def test_server_serves_pwa_assets(tmp_path) -> None:
     assert worker.status_code == 200
     assert worker.headers["cache-control"] == "no-cache"
     assert client.get("/icons/icon-192.png").content == b"png"
+    assert client.get("/fonts/inter-latin.woff2").content == b"wOF2"
 
 
 def test_alembic_migrations_offline_sql_and_heads() -> None:

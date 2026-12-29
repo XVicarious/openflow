@@ -82,3 +82,9 @@ docker compose --profile with-db up --build
 ```
 
 When served statically (e.g. GitHub Pages or `file://`), the player automatically stays in offline `localStorage` mode. On HTTPS (or localhost), it can be installed as a PWA; the app shell is available offline and up to six opened hosted packs are cached. API requests remain network-only.
+
+## License
+
+OpenFlow is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`). See [LICENSE](LICENSE).
+
+Bundled local web fonts (`Inter` and `JetBrains Mono` in `fonts/`) are licensed under the **SIL Open Font License 1.1** (`OFL-1.1`). See [fonts/OFL.txt](fonts/OFL.txt).

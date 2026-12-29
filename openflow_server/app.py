@@ -1000,6 +1000,10 @@ def create_app(
     if icons_dir.is_dir():
         app.mount("/icons", StaticFiles(directory=str(icons_dir)), name="icons")
 
+    fonts_dir = static_root / "fonts"
+    if fonts_dir.is_dir():
+        app.mount("/fonts", StaticFiles(directory=str(fonts_dir)), name="fonts")
+
     player_html = static_root / "flow_player.html"
     if player_html.is_file():
 

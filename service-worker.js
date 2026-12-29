@@ -1,10 +1,11 @@
 "use strict";
 
 const CACHE_PREFIX = "flow-player-pwa-";
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
 const SCOPE_URL = new URL(self.registration.scope);
 const MANIFEST_URL = new URL("manifest.webmanifest", SCOPE_URL).href;
 const ICON_PREFIX = new URL("icons/", SCOPE_URL).pathname;
+const FONT_PREFIX = new URL("fonts/", SCOPE_URL).pathname;
 const PACK_PREFIX = new URL("packs/", SCOPE_URL).pathname;
 const MAX_CACHED_PACKS = 6;
 
@@ -33,6 +34,8 @@ self.addEventListener("install", (event) => {
       MANIFEST_URL,
       new URL("icons/icon-192.png", SCOPE_URL).href,
       new URL("icons/icon-512.png", SCOPE_URL).href,
+      new URL("fonts/inter-latin.woff2", SCOPE_URL).href,
+      new URL("fonts/jetbrains-mono-latin.woff2", SCOPE_URL).href,
     ];
     await Promise.all(shellUrls.map(async (url) => {
       try {
@@ -98,7 +101,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith(ICON_PREFIX)) {
+  if (url.pathname.startsWith(ICON_PREFIX) || url.pathname.startsWith(FONT_PREFIX)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request);

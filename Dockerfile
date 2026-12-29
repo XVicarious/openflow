@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md flow_generator.py config.json ./
+COPY pyproject.toml README.md LICENSE flow_generator.py config.json ./
 COPY openflow ./openflow
 COPY openflow_server ./openflow_server
 
@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir ".[server,sat]" \
 COPY --chown=openflow:openflow flow_player.html /app/static/flow_player.html
 COPY --chown=openflow:openflow manifest.webmanifest service-worker.js /app/static/
 COPY --chown=openflow:openflow icons /app/static/icons
+COPY --chown=openflow:openflow fonts /app/static/fonts
 COPY --chown=openflow:openflow packs /app/static/packs
 
 USER openflow
