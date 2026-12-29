@@ -6180,7 +6180,8 @@
       try {
         if (location.protocol === 'file:') return '';
         const p = location.pathname || '/';
-        const dir = p.endsWith('/') ? p : p.slice(0, p.lastIndexOf('/') + 1);
+        const last = p.slice(p.lastIndexOf('/') + 1);
+        const dir = (p.endsWith('/') || !last.includes('.')) ? p : p.slice(0, p.lastIndexOf('/') + 1);
         return dir.replace(/\/+$/, '');
       } catch {
         return '';
@@ -6364,7 +6365,24 @@
     }
 
     async function apiFetch(url, opts = {}) {
-      const res = await fetch(`${apiBase}${url}`, { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...opts });
+      const doFetch = () => fetch(`${apiBase}${url}`, { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...opts });
+      let res;
+      let lastErr = null;
+      for (const delayMs of [0, 250, 600]) {
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+        try {
+          res = await doFetch();
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (!err || err.name !== 'TypeError') throw err;
+        }
+      }
+      if (!res) {
+        const msg = lastErr && lastErr.message ? lastErr.message : 'Network error';
+        throw new Error(`${url}: ${msg}`);
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       return data;

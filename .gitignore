@@ -26,3 +26,6 @@ cache.json
 
 # Archived iterations, snapshots, and logs
 archive/
+
+# Local environment overrides
+.env

@@ -5,6 +5,9 @@ services:
     restart: unless-stopped
     ports:
       - "${PORT:-8009}:8000"
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgresql://openflow:openflow@postgres:5432/openflow}"
       ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
@@ -12,6 +15,9 @@ services:
       COOKIE_SAMESITE: "${COOKIE_SAMESITE:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:-}"
       BASE_PATH: "${BASE_PATH:-/openflow}"
+      WEBAUTHN_RP_ID: "${WEBAUTHN_RP_ID:-}"
+      WEBAUTHN_RP_NAME: "${WEBAUTHN_RP_NAME:-OpenFlow}"
+      WEBAUTHN_ORIGINS: "${WEBAUTHN_ORIGINS:-}"
       OPENFLOW_CACHE_FILE: "${OPENFLOW_CACHE_FILE:-/app/data/cache.db}"
       SESSION_DAYS: "${SESSION_DAYS:-30}"
     volumes:

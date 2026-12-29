@@ -27,6 +27,6 @@ USER openflow
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)" || exit 1
+    CMD python -c "import os, urllib.request; bp = os.environ.get('BASE_PATH', '/').strip('/'); url = f'http://127.0.0.1:8000/{bp}/api/health' if bp else 'http://127.0.0.1:8000/api/health'; urllib.request.urlopen(url, timeout=2)" || exit 1
 
 CMD ["flow-server"]

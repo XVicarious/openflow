@@ -1,9 +1,11 @@
 "use strict";
 
 const CACHE_PREFIX = "flow-player-pwa-";
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const SCOPE_URL = new URL(self.registration.scope);
 const MANIFEST_URL = new URL("manifest.webmanifest", SCOPE_URL).href;
+const MANIFEST_PATH = new URL("manifest.webmanifest", SCOPE_URL).pathname;
+const API_PREFIX = new URL("api/", SCOPE_URL).pathname;
 const ICON_PREFIX = new URL("icons/", SCOPE_URL).pathname;
 const FONT_PREFIX = new URL("fonts/", SCOPE_URL).pathname;
 const PACK_PREFIX = new URL("packs/", SCOPE_URL).pathname;
@@ -64,7 +66,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  if (url.origin !== SCOPE_URL.origin || url.pathname.startsWith("/api/")) return;
+  if (url.origin !== SCOPE_URL.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith(API_PREFIX)) return;
 
   if (request.mode === "navigate") {
     const scopePath = SCOPE_URL.pathname;
@@ -87,7 +89,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname === MANIFEST_URL.pathname) {
+  if (url.pathname === MANIFEST_PATH) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       try {
