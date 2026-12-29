@@ -23,6 +23,12 @@ COPY --chown=openflow:openflow icons /app/static/icons
 COPY --chown=openflow:openflow fonts /app/static/fonts
 COPY --chown=openflow:openflow packs /app/static/packs
 
+ARG OPENFLOW_COMMIT=""
+ARG OPENFLOW_APP_COMMIT=""
+ARG OPENFLOW_PACKS_COMMIT=""
+ARG OPENFLOW_TAG=""
+RUN python -c "import json, os, pathlib; c=os.environ.get('OPENFLOW_COMMIT','').strip(); a=os.environ.get('OPENFLOW_APP_COMMIT','').strip() or c; p=os.environ.get('OPENFLOW_PACKS_COMMIT','').strip(); t=os.environ.get('OPENFLOW_TAG','').strip(); pathlib.Path('/app/static/version.json').write_text(json.dumps({'commit':c,'app_commit':a,'packs_commit':p,'tag':t})+'\n', encoding='utf-8'); hp=pathlib.Path('/app/static/flow_player.html'); hp.write_text(hp.read_text(encoding='utf-8').replace('__OPENFLOW_COMMIT__',c or '__OPENFLOW_COMMIT__').replace('__OPENFLOW_APP_COMMIT__',a or '__OPENFLOW_APP_COMMIT__').replace('__OPENFLOW_TAG__',t or '__OPENFLOW_TAG__'), encoding='utf-8')"
+
 USER openflow
 EXPOSE 8000
 

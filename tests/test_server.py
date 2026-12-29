@@ -343,6 +343,10 @@ def test_server_serves_pwa_assets(tmp_path) -> None:
     (tmp_path / "flow_player.html").write_text("<html>player</html>", encoding="utf-8")
     (tmp_path / "manifest.webmanifest").write_text("{}", encoding="utf-8")
     (tmp_path / "service-worker.js").write_text('"use strict";', encoding="utf-8")
+    (tmp_path / "version.json").write_text(
+        '{"commit":"abc1234","app_commit":"abc1234","packs_commit":"def5678","tag":"v1.0.0-rc.1"}\n',
+        encoding="utf-8",
+    )
     icons_dir = tmp_path / "icons"
     icons_dir.mkdir()
     (icons_dir / "icon-192.png").write_bytes(b"png")
@@ -359,6 +363,16 @@ def test_server_serves_pwa_assets(tmp_path) -> None:
     worker = client.get("/service-worker.js")
     assert worker.status_code == 200
     assert worker.headers["cache-control"] == "no-cache"
+    ver = client.get("/version.json")
+    assert ver.status_code == 200
+    assert ver.headers["content-type"].startswith("application/json")
+    assert ver.headers["cache-control"] == "no-cache"
+    assert ver.json() == {
+        "commit": "abc1234",
+        "app_commit": "abc1234",
+        "packs_commit": "def5678",
+        "tag": "v1.0.0-rc.1",
+    }
     assert client.get("/icons/icon-192.png").content == b"png"
     assert client.get("/fonts/inter-latin.woff2").content == b"wOF2"
 
@@ -489,17 +503,20 @@ def test_server_base_path_mounting(tmp_path) -> None:
     assert _normalize_base_path("/openflow/") == "/openflow"
 
     (tmp_path / "flow_player.html").write_text("<html>player</html>", encoding="utf-8")
+    (tmp_path / "version.json").write_text('{"commit":"abc1234"}\n', encoding="utf-8")
 
     # Default root path serves at /
     root_client = TestClient(create_app(store=_FakeStore(), static_dir=tmp_path))
     assert root_client.get("/api/health").status_code == 200
     assert root_client.get("/").status_code == 200
+    assert root_client.get("/version.json").status_code == 200
 
     # Custom base_path mounts everything under /openflow
     sub_client = TestClient(create_app(store=_FakeStore(), static_dir=tmp_path, base_path="/openflow"))
     assert sub_client.get("/api/health").status_code == 404
     assert sub_client.get("/openflow/api/health").status_code == 200
     assert sub_client.get("/openflow/").status_code == 200
+    assert sub_client.get("/openflow/version.json").status_code == 200
     reg = sub_client.post("/openflow/api/auth/register", json={"username": "bob", "password": "secretpassword"})
     assert reg.status_code == 200
     assert "path=/openflow" in reg.headers.get("set-cookie", "").lower()

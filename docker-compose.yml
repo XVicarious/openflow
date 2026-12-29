@@ -1,6 +1,12 @@
 services:
   openflow-server:
-    build: .
+    build:
+      context: .
+      args:
+        OPENFLOW_COMMIT: "${OPENFLOW_COMMIT:-}"
+        OPENFLOW_APP_COMMIT: "${OPENFLOW_APP_COMMIT:-}"
+        OPENFLOW_PACKS_COMMIT: "${OPENFLOW_PACKS_COMMIT:-}"
+        OPENFLOW_TAG: "${OPENFLOW_TAG:-}"
     container_name: openflow-server
     restart: unless-stopped
     ports:

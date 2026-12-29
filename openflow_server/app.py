@@ -996,6 +996,17 @@ def create_app(
                 headers={"Cache-Control": "no-cache"},
             )
 
+    version_file = static_root / "version.json"
+    if version_file.is_file():
+
+        @app.get("/version.json")
+        def build_version() -> FileResponse:
+            return FileResponse(
+                version_file,
+                media_type="application/json",
+                headers={"Cache-Control": "no-cache"},
+            )
+
     icons_dir = static_root / "icons"
     if icons_dir.is_dir():
         app.mount("/icons", StaticFiles(directory=str(icons_dir)), name="icons")
