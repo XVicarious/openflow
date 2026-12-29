@@ -128,6 +128,25 @@
           </div>
           <button id="btnClosePacks" class="lg:hidden px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
         </div>
+        <div class="flex items-center gap-1.5">
+          <input id="packSearchInput" type="search" aria-label="Search packs" placeholder="Search packs, sizes, modes..." class="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-indigo-500" />
+          <button id="btnClearPackSearch" type="button" title="Clear search" class="hidden px-2 py-1 text-[11px] font-mono rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 cursor-pointer shrink-0">×</button>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+          <select id="packDifficultyFilter" aria-label="Filter packs by difficulty" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-300 focus:outline-none focus:border-indigo-500">
+            <option value="all">All difficulties</option>
+            <option value="Easy">Easy</option>
+            <option value="Medium">Medium</option>
+            <option value="Hard">Hard</option>
+            <option value="Expert">Expert</option>
+          </select>
+          <select id="packScopeFilter" aria-label="Filter packs by length or status" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-300 focus:outline-none focus:border-indigo-500">
+            <option value="all">All packs</option>
+            <option value="full">Full (≥100)</option>
+            <option value="sample">Short / Samples</option>
+            <option value="unsolved">Unsolved</option>
+          </select>
+        </div>
         <div id="packFilterTabs" class="flex items-center gap-1.5 flex-wrap text-[11px] font-medium">
           <button data-cat="all" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">All</button>
           <button data-cat="standard" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Standard</button>
@@ -136,6 +155,8 @@
           <button data-cat="links" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Links</button>
           <button data-cat="bridges" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Bridges</button>
           <button data-cat="shapes" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Shapes</button>
+          <button data-cat="3d" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">3D</button>
+          <button data-cat="modes" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Modes</button>
         </div>
       </div>
       <div id="packsList" class="flex-1 p-3 overflow-y-auto space-y-2"></div>
@@ -923,6 +944,9 @@
     let progress = {};      // levelIdx -> { solved: true, moves: number, strokes?: number }
     let levelFilter = 'all';
     let packCategory = 'all';
+    let packSearchQuery = '';
+    let packDifficulty = 'all';
+    let packScope = 'all';
     let popColors = {};     // colorId -> timestamp ms for connect-pop ring
     let blockedColor = -1;  // briefly flash protected pipe when Cut rule blocks
     let blockedTimer = null;
@@ -4877,12 +4901,54 @@
     });
 
     function packCategoryOf(entry) {
+      const id = String(entry.id || entry.file || '').toLowerCase();
+      if (/(^|-)(cube3d|cubes|mobius3d|solids3d|torus3d|voxel3d)(-|$)/.test(id)) return '3d';
+      if (entry.fill_all === false || /^(directed|mirror|numbered|prism|partial|one-stroke)(-|$)/.test(id)) return 'modes';
+      if (entry.has_bridges || /(knots|overpass)/.test(id)) return 'bridges';
       if (entry.has_shapes) return 'shapes';
-      if (entry.has_bridges) return 'bridges';
       if (entry.has_links) return 'links';
       if (entry.has_warps) return 'warps';
       if (entry.has_walls) return 'walls';
       return 'standard';
+    }
+
+    function packMatchesSearch(entry, rawQuery) {
+      const q = String(rawQuery || '').trim().toLowerCase();
+      if (!q) return true;
+      const tokens = q.split(/\s+/).filter(Boolean);
+      const id = String(entry.id || entry.file || '').toLowerCase();
+      const cat = packCategoryOf(entry);
+      const parts = [
+        entry.title || '',
+        id,
+        cat,
+        entry.difficulty || '',
+        Array.isArray(entry.sizes) ? entry.sizes.join(' ') : '',
+        entry.fill_all === false ? 'partial' : '',
+        entry.has_walls ? 'walls' : '',
+        entry.has_warps ? 'warps' : '',
+        entry.has_links ? 'links' : '',
+        entry.has_bridges ? 'bridges' : '',
+        entry.has_shapes ? 'shapes' : '',
+        /(knots|overpass)/.test(id) ? 'knots' : '',
+        /(sample)/.test(id) || (entry.levels && entry.levels < 20) ? 'sample' : '',
+      ];
+      const hay = parts.join(' ').toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    }
+
+    function resetPackFilters() {
+      packCategory = 'all';
+      packSearchQuery = '';
+      packDifficulty = 'all';
+      packScope = 'all';
+      const sEl = $('packSearchInput');
+      if (sEl) sEl.value = '';
+      const dEl = $('packDifficultyFilter');
+      if (dEl) dEl.value = 'all';
+      const scEl = $('packScopeFilter');
+      if (scEl) scEl.value = 'all';
+      renderPacksModal();
     }
 
     function packSizeSortValue(entry) {
@@ -4924,11 +4990,27 @@
         return;
       }
 
+      const clearBtn = $('btnClearPackSearch');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !packSearchQuery.trim());
+
       const filtered = manifestPacks
-        .filter((e) => packCategory === 'all' || packCategoryOf(e) === packCategory)
+        .filter((e) => {
+          if (packCategory !== 'all' && packCategoryOf(e) !== packCategory) return false;
+          if (packDifficulty !== 'all' && String(e.difficulty || '') !== packDifficulty) return false;
+          if (packScope === 'full' && !(Number(e.levels) >= 100)) return false;
+          if (packScope === 'sample') {
+            const id = String(e.id || e.file || '').toLowerCase();
+            if (!id.includes('sample') && !(Number(e.levels) > 0 && Number(e.levels) < 20)) return false;
+          }
+          if (packScope === 'unsolved') {
+            const total = Number(e.levels) || 0;
+            if (total > 0 && getPackSolvedCount(e) >= total) return false;
+          }
+          return packMatchesSearch(e, packSearchQuery);
+        })
         .slice()
         .sort((a, b) => {
-          const catOrder = { standard: 0, walls: 1, warps: 2, links: 3, bridges: 4 };
+          const catOrder = { standard: 0, walls: 1, warps: 2, links: 3, bridges: 4, shapes: 5, '3d': 6, modes: 7 };
           const ca = catOrder[packCategoryOf(a)] ?? 9;
           const cb = catOrder[packCategoryOf(b)] ?? 9;
           if (ca !== cb) return ca - cb;
@@ -4938,19 +5020,58 @@
           return String(a.title || a.id).localeCompare(String(b.title || b.id));
         });
 
-      $('packsSubtitle').textContent = packCategory === 'all'
+      const hasFilter = packCategory !== 'all' || packDifficulty !== 'all' || packScope !== 'all' || packSearchQuery.trim() !== '';
+      $('packsSubtitle').textContent = !hasFilter
         ? `${manifestPacks.length} hosted pack${manifestPacks.length === 1 ? '' : 's'} available`
         : `${filtered.length} of ${manifestPacks.length} packs`;
 
       if (!filtered.length) {
+        const wrap = document.createElement('div');
+        wrap.className = 'text-center py-6 space-y-2';
         const empty = document.createElement('p');
-        empty.className = 'text-xs text-zinc-400 text-center py-6 font-mono';
-        empty.textContent = 'No packs in this category.';
-        list.appendChild(empty);
+        empty.className = 'text-xs text-zinc-400 font-mono';
+        empty.textContent = 'No packs match your filters.';
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer';
+        resetBtn.textContent = 'Clear filters';
+        resetBtn.addEventListener('click', resetPackFilters);
+        wrap.appendChild(empty);
+        wrap.appendChild(resetBtn);
+        list.appendChild(wrap);
         return;
       }
 
+      const catLabels = {
+        standard: 'Standard',
+        walls: 'Walls',
+        warps: 'Warps',
+        links: 'Links',
+        bridges: 'Bridges',
+        shapes: 'Shapes',
+        '3d': '3D',
+        modes: 'Modes',
+      };
+      const catCounts = {};
+      if (packCategory === 'all') {
+        for (const e of filtered) {
+          const c = packCategoryOf(e);
+          catCounts[c] = (catCounts[c] || 0) + 1;
+        }
+      }
+      let lastCat = null;
+
       for (const entry of filtered) {
+        if (packCategory === 'all') {
+          const curCat = packCategoryOf(entry);
+          if (curCat !== lastCat) {
+            lastCat = curCat;
+            const heading = document.createElement('div');
+            heading.className = `px-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400${list.childElementCount ? ' pt-2' : ''}`;
+            heading.textContent = `${catLabels[curCat] || curCat} · ${catCounts[curCat] || 0}`;
+            list.appendChild(heading);
+          }
+        }
         const id = entry.id || entry.file;
         const isActive = currentPackId === id;
         const solvedCnt = entry.levels ? getPackSolvedCount(entry) : 0;
@@ -5052,6 +5173,32 @@
       const btn = e.target.closest('button[data-cat]');
       if (!btn) return;
       packCategory = btn.dataset.cat;
+      renderPacksModal();
+    });
+    $('packSearchInput').addEventListener('input', (e) => {
+      packSearchQuery = e.target.value;
+      renderPacksModal();
+    });
+    $('packSearchInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && packSearchQuery) {
+        e.stopPropagation();
+        packSearchQuery = '';
+        e.target.value = '';
+        renderPacksModal();
+      }
+    });
+    $('btnClearPackSearch').addEventListener('click', () => {
+      packSearchQuery = '';
+      $('packSearchInput').value = '';
+      $('packSearchInput').focus();
+      renderPacksModal();
+    });
+    $('packDifficultyFilter').addEventListener('change', (e) => {
+      packDifficulty = e.target.value;
+      renderPacksModal();
+    });
+    $('packScopeFilter').addEventListener('change', (e) => {
+      packScope = e.target.value;
       renderPacksModal();
     });
 

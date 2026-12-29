@@ -221,6 +221,33 @@ def test_e2e_player_hex_graph_hint_solves(browser: Any, static_server_url: str) 
 
 
 @pytest.mark.e2e
+def test_e2e_player_pack_search_and_category_filters(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html", wait_until="domcontentloaded")
+        page.wait_for_function("() => manifestPacks.length >= 20", timeout=10000)
+        page.click("#btnOpenPacks")
+
+        # 3D and Modes tabs classify newer packs properly
+        page.click("#packFilterTabs button[data-cat='3d']")
+        assert page.locator("#packsList button", has_text="3D Cube").count() >= 1
+        assert page.locator("#packsList button", has_text="Mirror Symmetry").count() == 0
+
+        page.click("#packFilterTabs button[data-cat='modes']")
+        assert page.locator("#packsList button", has_text="Mirror Symmetry").count() == 1
+        assert page.locator("#packsList button", has_text="One-Way Arrows").count() == 1
+
+        # Text search + empty state + Clear filters
+        page.fill("#packSearchInput", "nonexistent-pack-xyz")
+        assert page.locator("#packsList", has_text="No packs match your filters.").count() == 1
+        page.locator("#packsList button", has_text="Clear filters").click()
+        assert page.evaluate("() => packCategory === 'all' && packSearchQuery === ''")
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
 @pytest.mark.parametrize("pack_name", ["cube3d-sample.flp.gz", "torus3d-sample.flp.gz"])
 def test_e2e_player_3d_orbit_renders(browser: Any, static_server_url: str, pack_name: str) -> None:
     page, errors = _new_page(browser, static_server_url)
