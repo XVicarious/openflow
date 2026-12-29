@@ -854,11 +854,14 @@
     let manifestPacks = [];
     let levelIdx = 0;
     let paths = {};         // colorId -> array of flat cell indices
-    let history = [];       // undo stack of deep-cloned paths
+    let history = [];       // undo stack of { paths, moves, strokes, lastColor } snapshots
     let moves = 0;
     let strokes = 0;        // number of separate drag lines drawn
     let lastColor = -1;
     let draggingColor = -1;
+    let dragStartSnap = null;
+    let dragStartColor = -1;
+    let dragLastDrawnColor = -1;
     let isPeeking = false;
     let activeStepHint = null; // { color, from, to }
     let lastHintColor = -1;
@@ -1945,6 +1948,36 @@
       return out;
     }
 
+    function snapshotState() {
+      return {
+        paths: clonePaths(paths),
+        moves,
+        strokes,
+        lastColor,
+      };
+    }
+
+    function restoreState(snap) {
+      paths = clonePaths(snap.paths);
+      moves = snap.moves;
+      strokes = snap.strokes;
+      lastColor = snap.lastColor;
+    }
+
+    function pathsEqual(a, b) {
+      const ka = Object.keys(a).filter((k) => a[k] && a[k].length > 1);
+      const kb = Object.keys(b).filter((k) => b[k] && b[k].length > 1);
+      if (ka.length !== kb.length) return false;
+      for (const k of ka) {
+        const pa = a[k], pb = b[k];
+        if (!pb || pa.length !== pb.length) return false;
+        for (let i = 0; i < pa.length; i++) {
+          if (pa[i] !== pb[i]) return false;
+        }
+      }
+      return true;
+    }
+
     function loadLevel(idx) {
       levelIdx = (idx + pack.levels.length) % pack.levels.length;
       paths = {};
@@ -1953,6 +1986,9 @@
       strokes = 0;
       lastColor = -1;
       draggingColor = -1;
+      dragStartSnap = null;
+      dragStartColor = -1;
+      dragLastDrawnColor = -1;
       isPeeking = false;
       activeStepHint = null;
       lastHintColor = -1;
@@ -3830,7 +3866,7 @@
 
       // One-Stroke mode: starting a new stroke while partial paths exist resets the board
       if (oneStroke && Object.keys(paths).length > 0) {
-        history.push(clonePaths(paths));
+        history.push(snapshotState());
         paths = {};
         strokes = 0;
         moves = 0;
@@ -3844,11 +3880,12 @@
         }
       }
 
+      const preDragSnap = snapshotState();
       if (color >= 0) {
         const now = performance.now();
         const twin = partners && partners[color] !== undefined ? partners[color] : -1;
         if (!oneStroke && idx === lastTapCell && now - lastTapTime < 320 && paths[color] && paths[color].length > 1) {
-          history.push(clonePaths(paths));
+          history.push(snapshotState());
           delete paths[color];
           if (twin >= 0) delete paths[twin];
           draggingColor = -1;
@@ -3865,7 +3902,6 @@
           triggerBlockFeedback(color);
           return;
         }
-        if (!oneStroke) history.push(clonePaths(paths));
         paths[color] = [idx];
         if (twin >= 0) {
           const mIdx = mirrorCellIdx(lvl, idx);
@@ -3897,7 +3933,6 @@
           triggerBlockFeedback(color);
           return;
         }
-        history.push(clonePaths(paths));
         paths[color] = paths[color].slice(0, startIdx + 1);
         if (twin >= 0) {
           paths[twin] = paths[color].map((u) => mirrorCellIdx(lvl, u));
@@ -3905,11 +3940,9 @@
         draggingColor = color;
       }
 
-      strokes++;
-      if (draggingColor !== lastColor) {
-        moves++;
-        lastColor = draggingColor;
-      }
+      dragStartSnap = preDragSnap;
+      dragStartColor = draggingColor;
+      dragLastDrawnColor = (paths[draggingColor] && paths[draggingColor].length >= 2) ? draggingColor : -1;
 
       playPlop('start');
       try { $('boardSvg').setPointerCapture(e.pointerId); } catch {}
@@ -3965,8 +3998,8 @@
         if (pp.length >= 2 && pp[pp.length - 1] === prevLink.cell) {
           delete paths[draggingColor];
           draggingColor = prevLink.color;
-          lastColor = prevLink.color;
           pp.pop();
+          if (pp.length >= 2) dragLastDrawnColor = prevLink.color;
           lastHandoffAt = performance.now();
           return true;
         }
@@ -4061,6 +4094,7 @@
       if (isMirror) trimOtherColorsAt(twin, mIdx, mAxis);
       p.push(idx);
       if (isMirror) tp.push(mIdx);
+      if (p.length >= 2) dragLastDrawnColor = draggingColor;
 
       const justConnected = !wasConnected && isEndpointsConnected(lvl, draggingColor);
       const justCompleted = !wasComplete && isColorComplete(lvl, draggingColor);
@@ -4078,7 +4112,6 @@
         if (!isColorComplete(lvl, nextC)) {
           paths[nextC] = [nextCell];
           draggingColor = nextC;
-          lastColor = nextC;
           lastHandoffAt = performance.now();
           handedOff = true;
         }
@@ -4293,8 +4326,43 @@
     function onPointerUp() {
       if (orbitState) { orbitState = null; return; }
       if (draggingColor < 0) return;
+      const lvl = currentLevel();
+      const snap = dragStartSnap;
+      const startColor = dragStartColor;
+      const finalColor = draggingColor;
+      const lastDrawnColor = dragLastDrawnColor;
+      dragStartSnap = null;
+      dragStartColor = -1;
+      dragLastDrawnColor = -1;
       draggingColor = -1;
+
+      const partners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
+      if (paths[finalColor] && paths[finalColor].length <= 1) {
+        delete paths[finalColor];
+        const twin = partners && partners[finalColor] !== undefined ? partners[finalColor] : -1;
+        if (twin >= 0 && paths[twin] && paths[twin].length <= 1) {
+          delete paths[twin];
+        }
+      }
+
+      const changed = snap ? !pathsEqual(paths, snap.paths) : true;
+      const committedColor = (paths[finalColor] && paths[finalColor].length >= 2)
+        ? finalColor
+        : ((lastDrawnColor >= 0 && paths[lastDrawnColor] && paths[lastDrawnColor].length >= 2) ? lastDrawnColor : -1);
+
+      if (changed) {
+        if (snap) history.push(snap);
+        if (committedColor >= 0) {
+          strokes++;
+          if (startColor !== lastColor) {
+            moves++;
+          }
+          lastColor = committedColor;
+        }
+      }
+
       renderBoard();
+      updateStats();
       if (checkSolved()) handleLevelSolved();
     }
 
@@ -4672,7 +4740,7 @@
     $('btnReplay').addEventListener('click', () => loadLevel(levelIdx));
     $('btnReset').addEventListener('click', () => {
       if (Object.keys(paths).length === 0) return;
-      history.push(clonePaths(paths));
+      history.push(snapshotState());
       paths = {};
       moves = 0;
       strokes = 0;
@@ -4685,7 +4753,11 @@
     });
     $('btnUndo').addEventListener('click', () => {
       if (!history.length) return;
-      paths = history.pop();
+      restoreState(history.pop());
+      draggingColor = -1;
+      dragStartSnap = null;
+      dragStartColor = -1;
+      dragLastDrawnColor = -1;
       solved = false;
       $('solvedBanner').classList.add('hidden');
       $('solvedBanner').classList.remove('flex');

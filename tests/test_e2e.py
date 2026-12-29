@@ -147,6 +147,68 @@ def test_e2e_player_pointer_drag_draws_pipe(browser: Any, static_server_url: str
 
 
 @pytest.mark.e2e
+def test_e2e_player_move_deferred_backtrack_and_undo(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=kids-4x4.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+        pts = page.evaluate(
+            """() => {
+                const lvl = currentLevel();
+                const c0 = Number(Object.keys(lvl.endpoints)[0]);
+                const sp = reconstructSolutionPath(lvl, c0);
+                const svg = document.getElementById('boardSvg');
+                const rect = svg.getBoundingClientRect();
+                const vb = svg.viewBox.baseVal;
+                const cell = vb.width / lvl.cols;
+                return sp.map((idx) => {
+                    const r = Math.floor(idx / lvl.cols), c = idx % lvl.cols;
+                    const x = rect.left + ((c + 0.5) * cell / vb.width) * rect.width;
+                    const y = rect.top + ((r + 0.5) * cell / vb.height) * rect.height;
+                    return [x, y];
+                });
+            }"""
+        )
+        assert len(pts) >= 2
+
+        # Drag out and backtrack to start without lifting -> 0 moves, no history entry
+        page.mouse.move(pts[0][0], pts[0][1])
+        page.mouse.down()
+        assert page.evaluate("() => moves") == 0
+        for x, y in pts[1:]:
+            page.mouse.move(x, y, steps=3)
+        assert page.evaluate("() => moves") == 0
+        for x, y in reversed(pts[:-1]):
+            page.mouse.move(x, y, steps=3)
+        page.mouse.up()
+        assert page.evaluate("() => ({ moves, hist: history.length, keys: Object.keys(paths).length })") == {
+            "moves": 0,
+            "hist": 0,
+            "keys": 0,
+        }
+
+        # Draw and release -> counts 1 move only once set
+        page.mouse.move(pts[0][0], pts[0][1])
+        page.mouse.down()
+        for x, y in pts[1:]:
+            page.mouse.move(x, y, steps=3)
+        assert page.evaluate("() => moves") == 0
+        page.mouse.up()
+        assert page.evaluate("() => ({ moves, hist: history.length })") == {"moves": 1, "hist": 1}
+
+        # Undo removes the move and decrements total moves back to 0
+        page.click("#btnUndo")
+        assert page.evaluate("() => ({ moves, hist: history.length, keys: Object.keys(paths).length })") == {
+            "moves": 0,
+            "hist": 0,
+            "keys": 0,
+        }
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
 def test_e2e_player_hex_graph_hint_solves(browser: Any, static_server_url: str) -> None:
     page, errors = _new_page(browser, static_server_url)
     try:
