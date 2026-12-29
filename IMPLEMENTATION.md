@@ -4,30 +4,37 @@ Detailed technical blueprint for every remaining item in [ROADMAP.md](ROADMAP.md
 
 ---
 
-## Execution Phases & Priority Order
+## Release Scope: v1.0.0 vs Post-1.0
 
 ```mermaid
 flowchart LR
-  P1["Phase 1: Ops & Polish<br/>(Version Badge, Deploy Audit,<br/>Pack Filtering Follow-ups)"]
-  P2["Phase 2: Metadata & Player UX<br/>(Difficulty Recalibration,<br/>Per-Level Solve Timer)"]
-  P3["Phase 3: Retention & Modes<br/>(Challenge Tracks, Mirror Rethink,<br/>Multi-Solution Mode)"]
-  P4["Phase 4: Scale & Layout<br/>(120-Level Pack Floor,<br/>Monorepo Folder Split)"]
-  P1 --> P2 --> P3 --> P4
+  V1A["v1.0.0 A: Fixes & Metadata<br/>(Items 1, 2, 4)"]
+  V1B["v1.0.0 B: Tooling<br/>(Item 11: CLI Refactor)"]
+  V1C["v1.0.0 C: 1.0 Pack Lineup<br/>(Item 9: Tier A + B, Teasers)"]
+  V1D["v1.0.0 D: Repo Layout<br/>(Item 10: Monorepo Split)"]
+  POST["Post-1.0 (1.1+)<br/>(Items 3, 5, 6, 7, 8 + GUI + FoW)"]
+  V1A --> V1B --> V1C --> V1D --> POST
 ```
 
-| # | Item | Primary Areas | Size |
-|---|---|---|---|
-| 1 | Build version badge (Docker / server) | `Dockerfile`, `docker-compose.yml`, `openflow_server/app.py`, `tests/test_server.py` | S |
-| 2 | Deployment & environment edge-case audit | `flow_player.html`, `service-worker.js`, `openflow_server/app.py`, docs | S–M |
-| 3 | Pack filtering follow-ups | `flow_player.html`, `openflow/pack.py` | S |
-| 4 | Recalibrate difficulty ratings (6 tiers) | `openflow/pack.py`, `flow_player.html`, `packs/manifest.json` | M |
-| 5 | Per-level solve timer (normal levels) | `flow_player.html`, `openflow_server/{schema.sql,db.py,app.py}` | M |
-| 6 | Daily / Weekly / Monthly challenge tracks | `flow_player.html`, `openflow_server/{schema.sql,achievements.py,db.py,app.py}` | L |
-| 7 | Mirror Symmetry rethink | `openflow/mode_mirror.py`, `flow_player.html` | L |
-| 8 | Multi-solution discovery mode | `openflow/pack.py`, `openflow/solvers.py`, new `openflow/mode_multisolution.py`, `flow_player.html` | L |
-| 9 | Non-sample pack size floor (≥ 120 levels) | 21 non-sample packs across 10+ generator modules *(7 sample renames done in `42ba5a0`)* | XL (compute) |
-| 10 | Monorepo module layout & pack hosting | repo root, CI, Pages, Docker, imports | XL (refactor) |
-| 11 | Unified `flow-gen` CLI redesign | `openflow/cli.py`, `openflow/cli_registry.py`, `flow_generator.py`, `pyproject.toml` | M–L |
+| Release | # | Item | Primary Areas | Size |
+|---|---|---|---|---|
+| **v1.0.0** | 1 | Build version badge (Docker / server) | `Dockerfile`, `docker-compose.yml`, `openflow_server/app.py`, `tests/test_server.py` | S |
+| **v1.0.0** | 2 | Deployment & environment edge-case audit | `flow_player.html`, `service-worker.js`, `openflow_server/app.py`, docs | S–M |
+| **v1.0.0** | 4 | Recalibrate difficulty ratings (6 tiers) | `openflow/pack.py`, `flow_player.html`, `packs/manifest.json` | M |
+| **v1.0.0** | 11 | Unified `flow-gen` CLI redesign | `openflow/cli.py`, `openflow/cli_registry.py`, `flow_generator.py`, `pyproject.toml` | M–L |
+| **v1.0.0** | 9 | Curated 1.0 pack lineup (43 ready + Tier B; cut modes ship as `-sample` teasers) | `packs/`, generator modules | L |
+| **v1.0.0** | 10 | Monorepo module layout & pack hosting | repo root, CI, Pages, Docker, imports | XL (refactor) |
+| **1.1+** | 3 | Pack filtering follow-ups | `flow_player.html`, `openflow/pack.py` | S |
+| **1.1+** | 5 | Per-level solve timer (normal levels) | `flow_player.html`, `openflow_server/{schema.sql,db.py,app.py}` | M |
+| **1.1+** | 6 | Daily / Weekly / Monthly challenge tracks | `flow_player.html`, `openflow_server/{schema.sql,achievements.py,db.py,app.py}` | L |
+| **1.1+** | 7 | Mirror Symmetry rethink | `openflow/mode_mirror.py`, `flow_player.html` | L |
+| **1.1+** | 8 | Multi-solution discovery mode | `openflow/pack.py`, `openflow/solvers.py`, new `openflow/mode_multisolution.py`, `flow_player.html` | L |
+| **1.1+** | — | Python GUI & Fog of War / spotlight | *(in progress elsewhere)* | — |
+
+### v1.0.0 Pack Lineup Policy
+- **Ship full in v1.0.0 (Tier A — 43 packs, already ≥ 150 levels & D4-verified)**: `standard-5x5..16x16` + `mega-5x5`, `courtyard-5x5..16x16`, `warps-h-5x5..16x16`, `warps-torus-5x5..12x12`, `links-chain-5x5..12x12`, `links-loop-6x6..16x16`, `links-2loop-6x6/8x8`, `links-line-6x6/8x8`, `bridges-6x6/8x8`.
+- **Expand to ≥ 120 for v1.0.0 (Tier B — D4/grid shoe-ins)**: `warps-torus-16x16` (40→120), `combined-walls-warps-6x6` (10→120), `interval-5x8` (10→120), `tower-9x4` (10→120), and `kids-4x4` (expand to unique 4×4 ceiling, or mark `-sample` if <120).
+- **Keep as `-sample` teasers in v1.0.0 (anything cut/untested)**: `extreme-14x16`, `rainbow-progression`, and all Tier C novel modes (`partial-6x6/8x8`, `directed-6x6`, `numbered-6x6`, `one-stroke-6x6`, `shapes-hex-r3/r4/r5`, `shapes-amoeba-7x7`, `shapes-party-animals`, `prism-6x6`, `celtic-knots`, `cube3d-4x4`, `mirror-6x6`), plus the 17 existing `-sample` packs. Promote to ≥ 120 full packs in 1.1+ after playtesting.
 
 ---
 
@@ -196,8 +203,8 @@ Count-up stopwatch per level, distinct from Time Trial (`timeTrialActive`). Usin
 
 ## Phase 3: Retention & New Modes
 
-### 6. Daily / Weekly / Monthly Challenge Tracks
-Replace the current single-level bottom-bar toggles (`startDailyPuzzle`, `startWeeklyPuzzle`) with deterministic, difficulty-budgeted multi-level challenge tracks shared identically across all users, with streak achievements, clearer UI, and optional leaderboards.
+### 6. Daily / Weekly / Monthly Challenge Tracks *(Post-1.0; legacy buttons removed in v1.0)*
+Legacy `#btnDaily` / `#btnWeekly` buttons are removed from `flow_player.html` for `v1.0.0` (backend schema/endpoints stay dormant so existing saves remain compatible). Replace them in `1.1+` with deterministic, difficulty-budgeted multi-level challenge tracks shared identically across all users, with streak achievements, clearer UI, and optional leaderboards.
 
 #### Difficulty-Budgeted Track Generation
 - Use a shared deterministic PRNG (`fnv1a_32` / Mulberry32 implemented identically in JS and Python so server can verify track membership):

@@ -223,8 +223,6 @@
       <button id="btnLinkMode" title="Toggle Flow Linking (auto handoff on linked dots)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 transition cursor-pointer">Link: On</button>
       <button id="btnLabels" title="Toggle color-blind letter labels on dots" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 transition cursor-pointer">Labels: Off</button>
       <button id="btnHaptics" title="Toggle vibration haptics (Android/supported browsers)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Vibe: On</button>
-      <button id="btnDaily" title="Play today's Daily puzzle" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 transition cursor-pointer">Daily</button>
-      <button id="btnWeekly" title="Play this week's challenge puzzle" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Weekly</button>
       <button id="btnTimeTrial" title="90-second Time Trial sprint" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Trial: 90s</button>
       <button id="btnCopyLink" title="Copy link to this level" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Copy Link</button>
       <button id="btnResetZoom" title="Reset board zoom" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-200 transition cursor-pointer">1.0×</button>
@@ -4415,7 +4413,6 @@
         }
         $('solvedDetail').textContent = detailParts.join(' · ');
       }
-      recordDailySolveIfMatch();
       if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, moves, hasLinks ? strokes : null, perfectNow);
       if (timeTrialActive) {
         timeTrialScore++;
@@ -5363,8 +5360,6 @@
       updateLabelsButton();
       updateHapticsButton();
       updateSoundButton();
-      updateDailyButton();
-      updateWeeklyButton();
     }
 
     // Boot: init IndexedDB, load hosted packs manifest when served over HTTP(S), else sample pack.
@@ -5651,10 +5646,10 @@
       }
     });
 
-    // --- Step 6: Daily Puzzle, Time Trial, Stats/Achievements, Zoom/Pan ---
+    // --- Step 6: Time Trial, Stats/Achievements, Zoom/Pan (Daily/Weekly UI deferred to Post-1.0) ---
     const DAILY_KEY = 'openflow:daily_v1';
+    const WEEKLY_KEY = 'openflow:weekly_v1';
     const TRIAL_KEY = 'openflow:timetrial_v1';
-    let dailyTarget = null; // { date, packId, levelIdx }
     let timeTrialActive = false;
     let timeTrialEndsAt = 0;
     let timeTrialScore = 0;
@@ -5663,99 +5658,11 @@
     const activeTouches = new Map();
     let pinchStartDist = 0, pinchStartZoom = 1, pinchMid = null;
 
-    function utcDateKey() {
-      return new Date().toISOString().slice(0, 10);
-    }
     function loadDailyState() {
       return Object.assign({}, storeGetObj(DAILY_KEY) || {});
     }
     function saveDailyState(st) {
       storeSetObj(DAILY_KEY, st);
-    }
-    function dailyHash(str) {
-      let h = 2166136261;
-      for (let i = 0; i < str.length; i++) {
-        h ^= str.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return h >>> 0;
-    }
-    function recordDailySolveIfMatch() {
-      if (weeklyTarget && currentPackId === weeklyTarget.packId && levelIdx === weeklyTarget.levelIdx) {
-        storeSetObj(WEEKLY_KEY, { lastWeek: weeklyTarget.week });
-        updateWeeklyButton();
-        if (typeof syncPostWeekly === 'function') syncPostWeekly(weeklyTarget.week);
-      }
-      if (!dailyTarget || currentPackId !== dailyTarget.packId || levelIdx !== dailyTarget.levelIdx) return;
-      const st = loadDailyState();
-      if (st.lastDate === dailyTarget.date) return;
-      const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-      st.streak = st.lastDate === yest ? (Number(st.streak || 0) + 1) : 1;
-      st.bestStreak = Math.max(Number(st.bestStreak || 0), st.streak);
-      st.lastDate = dailyTarget.date;
-      saveDailyState(st);
-      updateDailyButton();
-      if (typeof syncPostDaily === 'function') syncPostDaily(dailyTarget.date);
-    }
-    function updateDailyButton() {
-      const st = loadDailyState();
-      const s = Number(st.streak || 0);
-      $('btnDaily').textContent = s > 0 ? `Daily 🔥${s}` : 'Daily';
-    }
-    async function startDailyPuzzle() {
-      if (!manifestPacks.length) return;
-      const date = utcDateKey();
-      const h = dailyHash(`openflow:${date}`);
-      const chosen = manifestPacks[h % manifestPacks.length];
-      const lvl = Math.floor(h / 997) % Math.max(1, chosen.levels || 1);
-      const pid = chosen.id || chosen.file;
-      dailyTarget = { date, packId: pid, levelIdx: lvl };
-      if (currentPackId !== pid) {
-        try {
-          await loadRemotePack(resolvePackUrl(chosen.file), pid);
-        } catch (err) {
-          showToast('Failed to load daily pack: ' + err.message, true);
-          return;
-        }
-      }
-      loadLevel(lvl);
-    }
-
-    const WEEKLY_KEY = 'openflow:weekly_v1';
-    let weeklyTarget = null;
-    function utcWeekKey() {
-      const now = new Date();
-      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-      const dayNum = d.getUTCDay() || 7; // Mon=1..Sun=7
-      d.setUTCDate(d.getUTCDate() + 4 - dayNum); // Thursday of current ISO week
-      const isoYear = d.getUTCFullYear();
-      const yearStart = new Date(Date.UTC(isoYear, 0, 1));
-      const week = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
-      return `${isoYear}-W${String(week).padStart(2, '0')}`;
-    }
-    function updateWeeklyButton() {
-      const st = storeGetObj(WEEKLY_KEY) || {};
-      $('btnWeekly').textContent = st.lastWeek === utcWeekKey() ? 'Weekly ✓' : 'Weekly';
-    }
-    async function startWeeklyPuzzle() {
-      if (!manifestPacks.length) return;
-      const wk = utcWeekKey();
-      const hard = manifestPacks.filter((p) => p.difficulty === 'Hard' || p.difficulty === 'Expert');
-      const pool = hard.length ? hard : manifestPacks;
-      const h = dailyHash(`openflow-weekly:${wk}`);
-      const chosen = pool[h % pool.length];
-      const lvl = Math.floor(h / 991) % Math.max(1, chosen.levels || 1);
-      const pid = chosen.id || chosen.file;
-      weeklyTarget = { week: wk, packId: pid, levelIdx: lvl };
-      if (currentPackId !== pid) {
-        try {
-          await loadRemotePack(resolvePackUrl(chosen.file), pid);
-        } catch (err) {
-          showToast('Failed to load weekly pack: ' + err.message, true);
-          return;
-        }
-      }
-      loadLevel(lvl);
     }
 
     function stopTimeTrial(finished = false) {
@@ -6193,14 +6100,10 @@
       }
     }
 
-    $('btnDaily').addEventListener('click', startDailyPuzzle);
-    $('btnWeekly').addEventListener('click', startWeeklyPuzzle);
     $('btnTimeTrial').addEventListener('click', toggleTimeTrial);
     $('btnCopyLink').addEventListener('click', copyLevelLink);
     $('btnResetZoom').addEventListener('click', resetBoardZoom);
     $('btnSettings').addEventListener('click', renderStatsPanel);
-    updateDailyButton();
-    updateWeeklyButton();
 
     $('btnSound').addEventListener('click', () => {
       soundEnabled = !soundEnabled;
@@ -6298,8 +6201,6 @@
         const cur = Number(storeGet(TRIAL_KEY) || 0);
         if (snap.trial_best > cur) storeSet(TRIAL_KEY, String(snap.trial_best));
       }
-      updateDailyButton();
-      updateWeeklyButton();
       renderPacksModal();
       renderStatsPanel();
     }

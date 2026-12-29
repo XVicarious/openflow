@@ -44,20 +44,25 @@ Tracking completed work and remaining future ideas.
   - `.github/workflows/pages.yml` deployed on `setup-python@v6`, `upload-pages-artifact@v4`, `deploy-pages@v4`.
   - Automated `pytest` suite (**204 total tests**: 176 unit/regression/property/server tests, 18 headless Chromium Playwright E2E tests, and 10 benchmarks), `pyright` type checking, inline JS `node --check`, and `ruff` linting.
 
-## Remaining / Future
+## v1.0.0 Launch
 
-Detailed plans live in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+Detailed specs and pack lineup live in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
+- [x] Remove legacy Daily/Weekly buttons from v1.0 UI (backend kept dormant for 1.1+ redesign).
 - [ ] Build version badge for self-hosted Docker / server.
 - [ ] Deployment & environment edge-case audit (CSP, `BASE_PATH` / SW bugs, gzip, `file://`, mobile PWA).
-- [ ] Pack filtering follow-ups (`Knots`/`Partial` tabs, multi-tag combo matching).
 - [ ] Recalibrate difficulty ratings (6 tiers: `Very Easy` to `Master`).
+- [ ] Redesign `flow-gen` CLI with subcommands, registry, wizard, and full mode coverage (deprecate legacy flat flags with migration hint).
+- [ ] Finalize 1.0 pack lineup (43 full D4 packs ready; expand Tier B grid shoe-ins; keep cut/untested novel modes as `-sample` teasers).
+- [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`) & external full-pack hosting.
+
+## Post-1.0 (1.1+)
+
+- [ ] Pack filtering follow-ups (`Knots`/`Partial` tabs, multi-tag combo matching).
 - [ ] Per-level solve timer (normal levels; invalidated by Peek or Hint).
 - [ ] Daily / Weekly / Monthly challenge tracks (difficulty-budgeted, streaks, achievements, leaderboards, better UI).
 - [ ] Mirror Symmetry rethink (`openflow/mode_mirror.py`).
 - [ ] Multi-solution discovery mode (`fill_all=True` and `fill_all=False` kept separate; grid-size-scaled cap).
-- [ ] Redesign `flow-gen` CLI with subcommands, registry, wizard, and full mode coverage (deprecate legacy flat flags with migration hint).
-- [ ] Non-sample pack size floor (≥ 120 levels for the remaining 21 non-sample packs; 7 sample renames done).
-- [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`) & external full-pack hosting.
+- [ ] Promote playtested teaser packs to full ≥ 120-level packs.
 - [ ] *(In progress elsewhere)* Fog of war / spotlight mode.
 - [ ] *(In progress elsewhere)* Python GUI frontend.

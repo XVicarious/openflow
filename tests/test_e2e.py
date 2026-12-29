@@ -278,21 +278,6 @@ def test_e2e_player_3d_orbit_renders(browser: Any, static_server_url: str, pack_
 
 
 @pytest.mark.e2e
-def test_e2e_player_daily_and_weekly_buttons(browser: Any, static_server_url: str) -> None:
-    page, errors = _new_page(browser, static_server_url)
-    try:
-        page.goto(f"{static_server_url}/flow_player.html", wait_until="domcontentloaded")
-        page.wait_for_function("() => manifestPacks.length >= 81", timeout=10000)
-        page.click("#btnDaily")
-        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 2", timeout=10000)
-        page.click("#btnWeekly")
-        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 2", timeout=10000)
-        assert errors == []
-    finally:
-        page.context.close()
-
-
-@pytest.mark.e2e
 def test_e2e_admin_renders_and_blocks_xss(browser: Any, static_server_url: str) -> None:
     page, errors = _new_page(browser, static_server_url)
     xss = '<img src=x onerror="window.__xss=1">'
