@@ -10,6 +10,12 @@ import math
 import random
 from pathlib import Path
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_graph_puzzle_sig,
+    graph_board_key,
+)
 from openflow.graph_shapes import (
     GraphBoard,
     Point,
@@ -410,9 +416,15 @@ def generate_mobius_puzzle(
     v_segs: int = 3,
     require_seam_crossing: bool = True,
     prefer_sat: bool = True,
+    cache: CacheSession | None = None,
 ) -> tuple[list[int], dict[int, tuple[int, int]]] | None:
     """Generate a verified, uniquely-solvable puzzle on a Möbius `GraphBoard`."""
     seam = mobius_seam_edges(u_segs, v_segs) if require_seam_crossing and board.num_cells == u_segs * v_segs else []
+    bkey = (
+        graph_board_key(board.name, board.num_cells, board.edges, fill_all=fill_all, mode="mobius3d")
+        if cache is not None
+        else b""
+    )
     for _ in range(max_attempts):
         res = generate_graph_puzzle(
             board,
@@ -435,6 +447,30 @@ def generate_mobius_puzzle(
         )
         if not ok:
             continue
+        psig = (
+            canonical_graph_puzzle_sig(
+                board.num_cells,
+                eps,
+                symmetry_key=canon_mobius_puzzle(eps, u_segs=u_segs, v_segs=v_segs)
+                if board.num_cells == u_segs * v_segs
+                else None,
+            )
+            if cache is not None
+            else b""
+        )
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=forbid_self_touch,
+                strict_unique=False,
+                max_solver_nodes=200000,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                return sol, eps
         sols, hit_limit = solve_mobius_puzzle(
             board,
             eps,
@@ -443,6 +479,16 @@ def generate_mobius_puzzle(
             max_solutions=2,
             prefer_sat=prefer_sat,
         )
+        if cache is not None:
+            cache.record_solve(
+                bkey,
+                psig,
+                solutions_strict=len(sols) if forbid_self_touch else -1,
+                solutions_loose=-1 if forbid_self_touch else len(sols),
+                strict_capped=bool(hit_limit) if forbid_self_touch else False,
+                loose_capped=False if forbid_self_touch else bool(hit_limit),
+                max_nodes=200000,
+            )
         if not hit_limit and len(sols) == 1:
             return sol, eps
     return None
@@ -458,42 +504,62 @@ def generate_mobius_pack(
     title: str = "3D Möbius Strip",
     color_counts: tuple[int, ...] = (5, 6, 7),
     prefer_sat: bool = True,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[tuple[GraphBoard, list[int], dict[int, tuple[int, int]]]]]:
     """Generate `count` unique, symmetry-distinct Möbius strip levels and encode FLPK v2."""
     board = build_mobius3d_board(u_segs=u_segs, v_segs=v_segs, R=R, half_w=half_w)
     rng = random.Random(seed)
     seen_canon: set[tuple[int, ...]] = set()
     levels: list[tuple[GraphBoard, list[int], dict[int, tuple[int, int]]]] = []
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id="mobius3d-sample", replace_pack=True)
+    try:
+        attempt_budget = count * 80
+        attempts = 0
+        while len(levels) < count and attempts < attempt_budget:
+            attempts += 1
+            nc = color_counts[len(levels) % len(color_counts)]
+            res = generate_mobius_puzzle(
+                board,
+                num_colors=nc,
+                rng=rng,
+                fill_all=True,
+                forbid_self_touch=True,
+                min_path_len=3,
+                max_attempts=60,
+                u_segs=u_segs,
+                v_segs=v_segs,
+                require_seam_crossing=True,
+                prefer_sat=prefer_sat,
+                cache=session,
+            )
+            if res is None:
+                continue
+            sol, eps = res
+            key = canon_mobius_puzzle(eps, u_segs=u_segs, v_segs=v_segs)
+            ckey = canonical_corpus_dedupe_key(
+                {
+                    "edges": board.edges,
+                    "centers": board.centers,
+                    "endpoints": {str(c): [s, e] for c, (s, e) in eps.items()},
+                    "fill_all": True,
+                    "forbid_self_touch": True,
+                }
+            )
+            if key in seen_canon or session.has_emitted(ckey):
+                continue
+            seen_canon.add(key)
+            session.record_emitted(ckey)
+            levels.append((board, sol, eps))
 
-    attempt_budget = count * 80
-    attempts = 0
-    while len(levels) < count and attempts < attempt_budget:
-        attempts += 1
-        nc = color_counts[len(levels) % len(color_counts)]
-        res = generate_mobius_puzzle(
-            board,
-            num_colors=nc,
-            rng=rng,
-            fill_all=True,
-            forbid_self_touch=True,
-            min_path_len=3,
-            max_attempts=60,
-            u_segs=u_segs,
-            v_segs=v_segs,
-            require_seam_crossing=True,
-            prefer_sat=prefer_sat,
-        )
-        if res is None:
-            continue
-        sol, eps = res
-        key = canon_mobius_puzzle(eps, u_segs=u_segs, v_segs=v_segs)
-        if key in seen_canon:
-            continue
-        seen_canon.add(key)
-        levels.append((board, sol, eps))
-
-    if len(levels) < count:
-        raise RuntimeError(f"Generated only {len(levels)}/{count} unique Möbius levels")
+        if len(levels) < count:
+            raise RuntimeError(f"Generated only {len(levels)}/{count} unique Möbius levels")
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     # Encode once to score and sort easiest -> hardest.
     exported = export_graph_pack(title=title, levels=levels, fill_all=True, forbid_self_touch=True)

@@ -1311,6 +1311,128 @@ def generate_graph_puzzle(
     return sol, eps
 
 
+def generate_unique_graph_puzzle(
+    board: GraphBoard,
+    num_colors: int,
+    rng: random.Random,
+    *,
+    fill_all: bool = True,
+    forbid_self_touch: bool = True,
+    strict_unique: bool = False,
+    min_path_len: int = 3,
+    max_attempts: int = 80,
+    max_nodes: int = 40000,
+    prefer_sat: bool = True,
+    cache: Any = None,
+) -> tuple[list[int], dict[int, tuple[int, int]]] | None:
+    """Generate a verified, uniquely-solvable puzzle on any ``GraphBoard`` using ``CacheSession``."""
+    from openflow.cache import canonical_graph_puzzle_sig, graph_board_key
+    from openflow.knots import solve_graph_puzzle_dfs
+    from openflow.solvers import sat_available
+
+    bkey = (
+        graph_board_key(
+            board.name,
+            board.num_cells,
+            board.edges,
+            fill_all=fill_all,
+            required_edges=board.required_edges,
+        )
+        if cache is not None
+        else b""
+    )
+    use_sat = prefer_sat and sat_available()
+
+    for _ in range(max_attempts):
+        part = generate_graph_puzzle(
+            board,
+            num_colors=num_colors,
+            forbid_self_touch=forbid_self_touch,
+            rng=rng,
+            min_path_len=min_path_len,
+            max_nodes=max_nodes,
+        )
+        if part is None:
+            continue
+        sol, eps = part
+        ok, _ = verify_graph_solution(
+            board, sol, eps, fill_all=fill_all, forbid_self_touch=forbid_self_touch
+        )
+        if not ok:
+            continue
+        psig = canonical_graph_puzzle_sig(board.num_cells, eps) if cache is not None else b""
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=forbid_self_touch,
+                strict_unique=strict_unique,
+                max_solver_nodes=250000,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                return sol, eps
+
+        if use_sat:
+            sols, capped = solve_graph_puzzle_sat(
+                board,
+                eps,
+                fill_all=fill_all,
+                forbid_self_touch=forbid_self_touch,
+                max_solutions=2,
+            )
+        else:
+            sols, _nodes, capped = solve_graph_puzzle_dfs(
+                board,
+                eps,
+                fill_all=fill_all,
+                forbid_self_touch=forbid_self_touch,
+                max_solutions=2,
+            )
+        s_strict = len(sols) if forbid_self_touch else -1
+        c_strict = bool(capped) if forbid_self_touch else False
+        s_loose = -1 if forbid_self_touch else len(sols)
+        c_loose = False if forbid_self_touch else bool(capped)
+        if not capped and len(sols) == 1 and strict_unique and forbid_self_touch:
+            if use_sat:
+                l_sols, l_capped = solve_graph_puzzle_sat(
+                    board,
+                    eps,
+                    fill_all=fill_all,
+                    forbid_self_touch=False,
+                    max_solutions=2,
+                )
+            else:
+                l_sols, _ln, l_capped = solve_graph_puzzle_dfs(
+                    board,
+                    eps,
+                    fill_all=fill_all,
+                    forbid_self_touch=False,
+                    max_solutions=2,
+                )
+            s_loose = len(l_sols)
+            c_loose = bool(l_capped)
+
+        if cache is not None:
+            cache.record_solve(
+                bkey,
+                psig,
+                solutions_strict=s_strict,
+                solutions_loose=s_loose,
+                strict_capped=c_strict,
+                loose_capped=c_loose,
+                max_nodes=250000,
+            )
+        if capped or len(sols) != 1:
+            continue
+        if strict_unique and forbid_self_touch and (c_loose or s_loose != 1):
+            continue
+        return sol, eps
+    return None
+
+
 def _at_least_k(lits: list[int], k: int) -> list[list[int]]:
     from itertools import combinations
 

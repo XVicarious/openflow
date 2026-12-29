@@ -12,6 +12,12 @@ import random
 from pathlib import Path
 from typing import Any
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_graph_puzzle_sig,
+    graph_board_key,
+)
 from openflow.graph_shapes import (
     GraphBoard,
     Point,
@@ -577,10 +583,23 @@ def generate_graph_bridge_puzzle(
     require_unique: bool = True,
     strict_unique: bool = True,
     require_distinct_crossing_colors: bool = True,
+    cache: CacheSession | None = None,
 ) -> dict[str, Any] | None:
     """Generate an FLPK v2 graph level with crossing bridges using `expand_graph_bridges` + SAT."""
     validate_graph_bridges(board, bridges)
     expanded = expand_graph_bridges(board, bridges)
+    bkey = (
+        graph_board_key(
+            board.name,
+            expanded.num_cells,
+            expanded.edges,
+            fill_all=True,
+            mode=f"knot_dc{int(require_distinct_crossing_colors)}",
+            bridges=bridges,
+        )
+        if cache is not None
+        else b""
+    )
 
     base_n = board.num_cells
     bridge_nodes: set[int] = set()
@@ -619,24 +638,61 @@ def generate_graph_bridge_puzzle(
             continue
 
         if require_unique:
-            sols, capped = _solve_expanded_graph(
-                expanded,
-                eps_exp,
-                fill_all=True,
-                forbid_self_touch=forbid_self_touch,
-                max_solutions=2,
+            psig = (
+                canonical_graph_puzzle_sig(expanded.num_cells, eps_exp)
+                if cache is not None
+                else b""
             )
-            if capped or len(sols) != 1:
-                continue
-            if strict_unique and forbid_self_touch:
-                loose_sols, loose_capped = _solve_expanded_graph(
+            need_solve = True
+            if cache is not None:
+                verdict, _, _ = cache.evaluate_solve(
+                    bkey,
+                    psig,
+                    uniqueness="unique",
+                    forbid_self_touch=forbid_self_touch,
+                    strict_unique=strict_unique,
+                    max_solver_nodes=250000,
+                )
+                if verdict == "skip":
+                    continue
+                if verdict == "eligible":
+                    need_solve = False
+
+            if need_solve:
+                sols, capped = _solve_expanded_graph(
                     expanded,
                     eps_exp,
                     fill_all=True,
-                    forbid_self_touch=False,
+                    forbid_self_touch=forbid_self_touch,
                     max_solutions=2,
                 )
-                if loose_capped or len(loose_sols) != 1:
+                s_strict = len(sols) if forbid_self_touch else -1
+                c_strict = bool(capped) if forbid_self_touch else False
+                s_loose = -1 if forbid_self_touch else len(sols)
+                c_loose = False if forbid_self_touch else bool(capped)
+                if not capped and len(sols) == 1 and strict_unique and forbid_self_touch:
+                    loose_sols, loose_capped = _solve_expanded_graph(
+                        expanded,
+                        eps_exp,
+                        fill_all=True,
+                        forbid_self_touch=False,
+                        max_solutions=2,
+                    )
+                    s_loose = len(loose_sols)
+                    c_loose = bool(loose_capped)
+                if cache is not None:
+                    cache.record_solve(
+                        bkey,
+                        psig,
+                        solutions_strict=s_strict,
+                        solutions_loose=s_loose,
+                        strict_capped=c_strict,
+                        loose_capped=c_loose,
+                        max_nodes=250000,
+                    )
+                if capped or len(sols) != 1:
+                    continue
+                if strict_unique and forbid_self_touch and (c_loose or s_loose != 1):
                     continue
 
         sol_base = list(sol_exp[:base_n])
@@ -682,6 +738,8 @@ def build_celtic_knots_pack(
     seed: int = 20260401,
     celtic_count: int = 8,
     figure8_count: int = 8,
+    *,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Generate and FLPK v2-encode the 'Celtic & Infinity Knots' pack."""
     rng = random.Random(seed)
@@ -695,38 +753,51 @@ def build_celtic_knots_pack(
 
     levels: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, tuple[tuple[int, int], ...]]] = set()
-
-    for board, bridges, label, target_count, color_cycle in specs:
-        generated_for_board = 0
-        tries = 0
-        while generated_for_board < target_count and tries < target_count * 40:
-            tries += 1
-            nc = color_cycle[generated_for_board % len(color_cycle)]
-            lvl = generate_graph_bridge_puzzle(
-                board,
-                bridges,
-                num_colors=nc,
-                rng=rng,
-                min_path_len=3,
-                forbid_self_touch=True,
-                max_attempts=60,
-                require_unique=True,
-                strict_unique=True,
-                require_distinct_crossing_colors=True,
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id="celtic-knots", replace_pack=True)
+    try:
+        for board, bridges, label, target_count, color_cycle in specs:
+            generated_for_board = 0
+            tries = 0
+            while generated_for_board < target_count and tries < target_count * 40:
+                tries += 1
+                nc = color_cycle[generated_for_board % len(color_cycle)]
+                lvl = generate_graph_bridge_puzzle(
+                    board,
+                    bridges,
+                    num_colors=nc,
+                    rng=rng,
+                    min_path_len=3,
+                    forbid_self_touch=True,
+                    max_attempts=60,
+                    require_unique=True,
+                    strict_unique=True,
+                    require_distinct_crossing_colors=True,
+                    cache=session,
+                )
+                if lvl is None:
+                    continue
+                key = _canonical_graph_endpoint_key(board.name, lvl["endpoints"])
+                ckey = canonical_corpus_dedupe_key(lvl)
+                if key in seen_keys or session.has_emitted(ckey):
+                    continue
+                seen_keys.add(key)
+                session.record_emitted(ckey)
+                generated_for_board += 1
+                lvl["name"] = f"{label} #{generated_for_board}"
+                levels.append(lvl)
+            if generated_for_board < target_count:
+                raise RuntimeError(
+                    f"Only generated {generated_for_board}/{target_count} unique levels for {board.name}"
+                )
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(
+                session.pack_id, [canonical_corpus_dedupe_key(item) for item in levels]
             )
-            if lvl is None:
-                continue
-            key = _canonical_graph_endpoint_key(board.name, lvl["endpoints"])
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
-            generated_for_board += 1
-            lvl["name"] = f"{label} #{generated_for_board}"
-            levels.append(lvl)
-        if generated_for_board < target_count:
-            raise RuntimeError(
-                f"Only generated {generated_for_board}/{target_count} unique levels for {board.name}"
-            )
+    finally:
+        if owns_cache:
+            session.close()
 
     raw = encode_pack_v2(
         levels,

@@ -12,6 +12,14 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_graph_puzzle_sig,
+    canonical_grid_puzzle_sig,
+    graph_board_key,
+    grid_board_key,
+)
 from openflow.generators import generate_partition_rem0_scramble
 from openflow.geometry import (
     canonical_board_key,
@@ -542,8 +550,14 @@ def generate_unique_graph_puzzle_scramble(
     steps: int | None = None,
     max_attempts: int = 40,
     solver_name: str = "cadical195",
+    cache: CacheSession | None = None,
 ) -> tuple[list[int], dict[int, tuple[int, int]]] | None:
     """Generate a `GraphBoard` puzzle via MCMC scramble and verify uniqueness with SAT."""
+    bkey = (
+        graph_board_key(board.name, board.num_cells, board.edges, fill_all=True)
+        if cache is not None
+        else b""
+    )
     for _ in range(max_attempts):
         res = generate_graph_puzzle_scramble(
             board,
@@ -561,7 +575,20 @@ def generate_unique_graph_puzzle_scramble(
         )
         if not ok:
             continue
-        sols, _ = solve_graph_puzzle_sat(
+        psig = canonical_graph_puzzle_sig(board.num_cells, eps) if cache is not None else b""
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=forbid_self_touch,
+                strict_unique=False,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                return sol, eps
+        sols, capped = solve_graph_puzzle_sat(
             board,
             eps,
             fill_all=True,
@@ -569,6 +596,15 @@ def generate_unique_graph_puzzle_scramble(
             max_solutions=2,
             solver_name=solver_name,
         )
+        if cache is not None:
+            cache.record_solve(
+                bkey,
+                psig,
+                solutions_strict=len(sols) if forbid_self_touch else -1,
+                solutions_loose=-1 if forbid_self_touch else len(sols),
+                strict_capped=bool(capped) if forbid_self_touch else False,
+                loose_capped=False if forbid_self_touch else bool(capped),
+            )
         if len(sols) == 1 and sols[0] == sol:
             return sol, eps
     return None
@@ -650,32 +686,49 @@ def build_hex_r5_pack(
     *,
     color_counts: tuple[int, ...] = (10, 11, 12),
     seed: int = 20250501,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Generate FLPK v2 bytes for `Hexes r=5` (`hex-r5`, 91 cells)."""
     board = build_hex_r5_board()
     rng = random.Random(seed)
     seen: set[tuple[int, ...]] = set()
     levels: list[dict[str, Any]] = []
-    attempts = 0
-    while len(levels) < count and attempts < count * 40:
-        attempts += 1
-        nc = color_counts[len(levels) % len(color_counts)]
-        res = generate_unique_graph_puzzle_scramble(board, nc, rng, steps=board.num_cells * 45)
-        if res is None:
-            continue
-        sol, eps = res
-        ep_arr = [-1] * board.num_cells
-        for c, (s, e) in eps.items():
-            ep_arr[s] = c
-            ep_arr[e] = c
-        key = canon_hex_d6(ep_arr, 5)
-        if key in seen:
-            continue
-        seen.add(key)
-        levels.append(graph_level_to_pack_dict(board, sol, eps))
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id="shapes-hex-r5", replace_pack=True)
+    try:
+        attempts = 0
+        while len(levels) < count and attempts < count * 40:
+            attempts += 1
+            nc = color_counts[len(levels) % len(color_counts)]
+            res = generate_unique_graph_puzzle_scramble(
+                board, nc, rng, steps=board.num_cells * 45, cache=session
+            )
+            if res is None:
+                continue
+            sol, eps = res
+            ep_arr = [-1] * board.num_cells
+            for c, (s, e) in eps.items():
+                ep_arr[s] = c
+                ep_arr[e] = c
+            key = canon_hex_d6(ep_arr, 5)
+            lvl_dict = graph_level_to_pack_dict(board, sol, eps)
+            ckey = canonical_corpus_dedupe_key(lvl_dict)
+            if key in seen or session.has_emitted(ckey):
+                continue
+            seen.add(key)
+            session.record_emitted(ckey)
+            levels.append(lvl_dict)
 
-    if len(levels) < count:
-        raise RuntimeError(f"Only generated {len(levels)}/{count} unique hex-r5 levels")
+        if len(levels) < count:
+            raise RuntimeError(f"Only generated {len(levels)}/{count} unique hex-r5 levels")
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(
+                session.pack_id, [canonical_corpus_dedupe_key(item) for item in levels]
+            )
+    finally:
+        if owns_cache:
+            session.close()
     raw = encode_pack_v2(
         levels,
         title="Hexes r=5",
@@ -692,28 +745,45 @@ def build_cube3d_4x4_pack(
     *,
     color_counts: tuple[int, ...] = (10, 11, 12),
     seed: int = 20250502,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Generate FLPK v2 bytes for `3D Cube 4x4` (`cube6-4`, 96 cells)."""
     board = build_cube6_board(4)
     rng = random.Random(seed)
     seen: set[tuple[int, ...]] = set()
     levels: list[dict[str, Any]] = []
-    attempts = 0
-    while len(levels) < count and attempts < count * 40:
-        attempts += 1
-        nc = color_counts[len(levels) % len(color_counts)]
-        res = generate_unique_graph_puzzle_scramble(board, nc, rng, steps=board.num_cells * 45)
-        if res is None:
-            continue
-        sol, eps = res
-        key = _relabel_graph_endpoints(board.num_cells, eps)
-        if key in seen:
-            continue
-        seen.add(key)
-        levels.append(graph_level_to_pack_dict(board, sol, eps))
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id="cube3d-4x4", replace_pack=True)
+    try:
+        attempts = 0
+        while len(levels) < count and attempts < count * 40:
+            attempts += 1
+            nc = color_counts[len(levels) % len(color_counts)]
+            res = generate_unique_graph_puzzle_scramble(
+                board, nc, rng, steps=board.num_cells * 45, cache=session
+            )
+            if res is None:
+                continue
+            sol, eps = res
+            key = _relabel_graph_endpoints(board.num_cells, eps)
+            lvl_dict = graph_level_to_pack_dict(board, sol, eps)
+            ckey = canonical_corpus_dedupe_key(lvl_dict)
+            if key in seen or session.has_emitted(ckey):
+                continue
+            seen.add(key)
+            session.record_emitted(ckey)
+            levels.append(lvl_dict)
 
-    if len(levels) < count:
-        raise RuntimeError(f"Only generated {len(levels)}/{count} unique cube6-4 levels")
+        if len(levels) < count:
+            raise RuntimeError(f"Only generated {len(levels)}/{count} unique cube6-4 levels")
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(
+                session.pack_id, [canonical_corpus_dedupe_key(item) for item in levels]
+            )
+    finally:
+        if owns_cache:
+            session.close()
     raw = encode_pack_v2(
         levels,
         title="3D Cube 4x4",
@@ -815,6 +885,7 @@ def build_extreme_14x16_pack(
     per_size: int = 5,
     candidate_pool: int = 24,
     seed: int = 20250504,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Generate >=12 curated high-fun-score unique 14x14-16x16 levels as FLPK v2."""
     rng = random.Random(seed)
@@ -824,54 +895,86 @@ def build_extreme_14x16_pack(
         (15, 15, (15, 16)),
         (16, 16, (16, 17)),
     )
-    for rows, cols, nc_choices in size_specs:
-        seen: set[str] = set()
-        candidates: list[tuple[float, dict[str, Any]]] = []
-        tries = 0
-        while len(candidates) < candidate_pool and tries < candidate_pool * 4:
-            tries += 1
-            nc = nc_choices[tries % len(nc_choices)]
-            part, _, _ = generate_partition_rem0_scramble(
-                rows, cols, nc, True, True, 3, None, rng, steps=rows * cols * 50
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id="extreme-14x16", replace_pack=True)
+    try:
+        for rows, cols, nc_choices in size_specs:
+            bkey = grid_board_key(rows, cols, fill_all=True, mode="standard")
+            seen: set[str] = set()
+            candidates: list[tuple[float, dict[str, Any]]] = []
+            tries = 0
+            while len(candidates) < candidate_pool and tries < candidate_pool * 4:
+                tries += 1
+                nc = nc_choices[tries % len(nc_choices)]
+                part, _, _ = generate_partition_rem0_scramble(
+                    rows, cols, nc, True, True, 3, None, rng, steps=rows * cols * 50
+                )
+                if part is None:
+                    continue
+                sol, eps = part
+                puz = endpoints_to_grid(rows, cols, eps)
+                key = canonical_board_key(puz, rows, cols)
+                if key in seen:
+                    continue
+                ok, _ = verify_solution_paths(sol, puz, rows, cols, fill_all=True, forbid_self_touch=True)
+                if not ok:
+                    continue
+                psig = canonical_grid_puzzle_sig(rows, cols, eps)
+                verdict, _, _ = session.evaluate_solve(
+                    bkey, psig, uniqueness="unique", forbid_self_touch=True, strict_unique=False
+                )
+                if verdict == "skip":
+                    continue
+                nodes = 0
+                if verdict != "eligible":
+                    sols, nodes, hit = solve_puzzle_sat(
+                        rows, cols, eps, fill_all=True, forbid_self_touch=True, max_solutions=2
+                    )
+                    session.record_solve(
+                        bkey,
+                        psig,
+                        solutions_strict=len(sols),
+                        strict_capped=bool(hit),
+                        max_nodes=nodes,
+                    )
+                    if hit or len(sols) != 1 or sols[0] != sol:
+                        continue
+                lvl: dict[str, Any] = {
+                    "rows": rows,
+                    "cols": cols,
+                    "num_colors": nc,
+                    "fill_all": True,
+                    "forbid_self_touch": True,
+                    "puzzle": puz,
+                    "solutions": [sol],
+                }
+                ckey = canonical_corpus_dedupe_key(lvl)
+                if session.has_emitted(ckey):
+                    continue
+                seen.add(key)
+                fun = compute_fun_score(lvl)
+                lvl["metrics"] = {
+                    "total_turns": _count_grid_turns(sol),
+                    "solver_nodes": nodes,
+                    "fun_score": fun,
+                }
+                candidates.append((fun, lvl))
+            if len(candidates) < per_size:
+                raise RuntimeError(f"Only generated {len(candidates)}/{per_size} unique {rows}x{cols} levels")
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            chosen = [lvl for _, lvl in candidates[:per_size]]
+            chosen.sort(key=lambda d: float(d["metrics"]["fun_score"]))
+            for lvl in chosen:
+                session.record_emitted(canonical_corpus_dedupe_key(lvl))
+            all_selected.extend(chosen)
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(
+                session.pack_id, [canonical_corpus_dedupe_key(item) for item in all_selected]
             )
-            if part is None:
-                continue
-            sol, eps = part
-            puz = endpoints_to_grid(rows, cols, eps)
-            key = canonical_board_key(puz, rows, cols)
-            if key in seen:
-                continue
-            ok, _ = verify_solution_paths(sol, puz, rows, cols, fill_all=True, forbid_self_touch=True)
-            if not ok:
-                continue
-            sols, nodes, hit = solve_puzzle_sat(
-                rows, cols, eps, fill_all=True, forbid_self_touch=True, max_solutions=2
-            )
-            if hit or len(sols) != 1 or sols[0] != sol:
-                continue
-            seen.add(key)
-            lvl: dict[str, Any] = {
-                "rows": rows,
-                "cols": cols,
-                "num_colors": nc,
-                "fill_all": True,
-                "forbid_self_touch": True,
-                "puzzle": puz,
-                "solutions": [sol],
-            }
-            fun = compute_fun_score(lvl)
-            lvl["metrics"] = {
-                "total_turns": _count_grid_turns(sol),
-                "solver_nodes": nodes,
-                "fun_score": fun,
-            }
-            candidates.append((fun, lvl))
-        if len(candidates) < per_size:
-            raise RuntimeError(f"Only generated {len(candidates)}/{per_size} unique {rows}x{cols} levels")
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        chosen = [lvl for _, lvl in candidates[:per_size]]
-        chosen.sort(key=lambda d: float(d["metrics"]["fun_score"]))
-        all_selected.extend(chosen)
+    finally:
+        if owns_cache:
+            session.close()
 
     raw = encode_pack_v2(
         all_selected,

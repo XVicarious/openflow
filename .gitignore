@@ -10,6 +10,7 @@ build/
 dist/
 
 # Generated level packs and SQLite caches
+.cache/
 *.jsonl
 *.jsonl.gz
 *.json.gz

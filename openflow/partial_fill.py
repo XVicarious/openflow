@@ -12,6 +12,12 @@ import random
 from pathlib import Path
 from typing import Any
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_grid_puzzle_sig,
+    grid_board_key,
+)
 from openflow.generators import (
     generate_partition,
     generate_partition_rem0_scramble,
@@ -120,6 +126,7 @@ def generate_partition_partial_unique(
     max_attempts: int = 100,
     min_empty_cells: int = 2,
     solver_name: str = "cadical195",
+    cache: CacheSession | None = None,
 ) -> dict[str, Any] | None:
     """Generate a strictly unique partial-fill (`fill_all=False`) puzzle.
 
@@ -274,36 +281,72 @@ def generate_partition_partial_unique(
             continue
 
         # Final explicit verification under both forbid_self_touch=True and (if strict) False.
-        sols_t, nodes_t, hit_t = solve_puzzle_sat(
-            rows,
-            cols,
-            endpoints,
-            fill_all=False,
-            forbid_self_touch=True,
-            max_solutions=2,
-            solver_name=solver_name,
-            walls=walls,
-            blocked=blocked_set,
+        bkey = grid_board_key(rows, cols, fill_all=False, mode="standard") if cache is not None else b""
+        psig = (
+            canonical_grid_puzzle_sig(rows, cols, endpoints, walls=walls, blocked=blocked_set)
+            if cache is not None
+            else b""
         )
-        if hit_t or len(sols_t) != 1 or sols_t[0] != sol:
-            continue
-        if strict_unique:
-            sols_f, nodes_f, hit_f = solve_puzzle_sat(
+        solve_nodes = 0
+        need_solve = True
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=True,
+                strict_unique=strict_unique,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                need_solve = False
+
+        if need_solve:
+            sols_t, nodes_t, hit_t = solve_puzzle_sat(
                 rows,
                 cols,
                 endpoints,
                 fill_all=False,
-                forbid_self_touch=False,
+                forbid_self_touch=True,
                 max_solutions=2,
                 solver_name=solver_name,
                 walls=walls,
                 blocked=blocked_set,
             )
-            if hit_f or len(sols_f) != 1 or sols_f[0] != sol:
+            s_loose = -1
+            c_loose = False
+            if not hit_t and len(sols_t) == 1 and strict_unique:
+                sols_f, nodes_f, hit_f = solve_puzzle_sat(
+                    rows,
+                    cols,
+                    endpoints,
+                    fill_all=False,
+                    forbid_self_touch=False,
+                    max_solutions=2,
+                    solver_name=solver_name,
+                    walls=walls,
+                    blocked=blocked_set,
+                )
+                s_loose = len(sols_f)
+                c_loose = bool(hit_f)
+                solve_nodes = max(nodes_t, nodes_f)
+            else:
+                solve_nodes = nodes_t
+            if cache is not None:
+                cache.record_solve(
+                    bkey,
+                    psig,
+                    solutions_strict=len(sols_t),
+                    solutions_loose=s_loose,
+                    strict_capped=bool(hit_t),
+                    loose_capped=c_loose,
+                    max_nodes=solve_nodes,
+                )
+            if hit_t or len(sols_t) != 1 or sols_t[0] != sol:
                 continue
-            solve_nodes = max(nodes_t, nodes_f)
-        else:
-            solve_nodes = nodes_t
+            if strict_unique and (c_loose or s_loose != 1):
+                continue
 
         puzzle = endpoints_to_grid(rows, cols, endpoints)
         ok, _ = verify_solution_paths(
@@ -376,6 +419,7 @@ def build_partial_pack(
     color_counts: tuple[int, ...] | None = None,
     max_walls: int | None = None,
     seed: int = 20250601,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Generate a curated FLPK v2 `fill_all=False` pack of strictly unique partial-fill levels."""
     rng = random.Random(seed)
@@ -387,36 +431,53 @@ def build_partial_pack(
     seen: set[str] = set()
     pool_target = max(count + 8, int(count * 1.5))
     candidates: list[dict[str, Any]] = []
-    attempts = 0
-    while len(candidates) < pool_target and attempts < pool_target * 15:
-        attempts += 1
-        nc = color_counts[attempts % len(color_counts)]
-        lvl = generate_partition_partial_unique(
-            rows,
-            cols,
-            nc,
-            rng,
-            min_occupancy=0.72,
-            max_occupancy=0.85,
-            max_walls=max_walls,
-            strict_unique=True,
-        )
-        if lvl is None:
-            continue
-        key = _partial_dedupe_key(lvl)
-        if key in seen:
-            continue
-        seen.add(key)
-        candidates.append(lvl)
+    owns_cache = cache is None
+    session = (
+        cache
+        if cache is not None
+        else CacheSession(pack_id=f"partial-{rows}x{cols}", replace_pack=True)
+    )
+    try:
+        attempts = 0
+        while len(candidates) < pool_target and attempts < pool_target * 15:
+            attempts += 1
+            nc = color_counts[attempts % len(color_counts)]
+            lvl = generate_partition_partial_unique(
+                rows,
+                cols,
+                nc,
+                rng,
+                min_occupancy=0.72,
+                max_occupancy=0.85,
+                max_walls=max_walls,
+                strict_unique=True,
+                cache=session,
+            )
+            if lvl is None:
+                continue
+            key = _partial_dedupe_key(lvl)
+            ckey = canonical_corpus_dedupe_key(lvl)
+            if key in seen or session.has_emitted(ckey):
+                continue
+            seen.add(key)
+            candidates.append(lvl)
 
-    if len(candidates) < count:
-        raise RuntimeError(
-            f"Only generated {len(candidates)}/{count} unique partial {rows}x{cols} levels"
-        )
+        if len(candidates) < count:
+            raise RuntimeError(
+                f"Only generated {len(candidates)}/{count} unique partial {rows}x{cols} levels"
+            )
 
-    candidates.sort(key=lambda d: float(d["metrics"]["fun_score"]), reverse=True)
-    selected = candidates[:count]
-    selected.sort(key=lambda d: float(d["metrics"]["fun_score"]))
+        candidates.sort(key=lambda d: float(d["metrics"]["fun_score"]), reverse=True)
+        selected = candidates[:count]
+        selected.sort(key=lambda d: float(d["metrics"]["fun_score"]))
+        for item in selected:
+            session.record_emitted(canonical_corpus_dedupe_key(item))
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     raw = encode_pack_v2(
         selected,

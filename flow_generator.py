@@ -17,13 +17,19 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from openflow.cache import (
+    CacheSession,
     SQLiteCache,
     _is_gzip_path,
     _is_jsonl_path,
+    blake2b_16,
     check_levels_file,
+    evaluate_cached_solve,
+    grid_board_key,
     load_levels_file,
+    normalize_pack_id,
     save_levels_file,
     should_skip_cached,
 )
@@ -345,7 +351,8 @@ def _parse_generation_config(cfg: dict) -> dict:
         "rotate_seed": bool(cfg.get("rotate_seed", True)),
         "workers": workers,
         "use_cache": bool(cfg.get("use_cache", True)),
-        "cache_file": cfg.get("cache_file", "cache.db"),
+        "cache_file": cfg.get("cache_file", "auto"),
+        "output_file": cfg.get("output_file"),
         "wall_mode": wall_mode,
         "wall_count": wall_count,
         "warp_mode": warp_mode,
@@ -518,10 +525,18 @@ def _advance_cache_streak(
     return action, cache_streak, seed_rotations, effective_seed
 
 
+def _normalize_corpus_key(key: str) -> str:
+    if len(key) == 32 and all(ch in "0123456789abcdef" for ch in key):
+        return key
+    return blake2b_16(key).hex()
+
+
 def generate_levels(
     cfg: dict,
     existing_keys: set[str] | None = None,
     ignore_cache_accepted: bool = False,
+    *,
+    cache_session: CacheSession | None = None,
 ) -> list[dict]:
     pc = _parse_generation_config(cfg)
     rows = pc["rows"]
@@ -551,6 +566,7 @@ def generate_levels(
     workers = pc["workers"]
     use_cache = pc["use_cache"]
     cache_file = pc["cache_file"]
+    output_file = pc["output_file"]
     wall_mode = pc["wall_mode"]
     wall_count = pc["wall_count"]
     warp_mode = pc["warp_mode"]
@@ -559,27 +575,30 @@ def generate_levels(
     link_count = pc["link_count"]
     rkey = pc["rkey"]
 
-    seen_dedupe_keys: set[str] = set(existing_keys or ())
-    cached_skip_sigs: set[bytes] = set()
-    db_cache: SQLiteCache | None = None
+    board_key = grid_board_key(rows, cols, fill_all=fill_all, mode="standard")
+    pack_id = normalize_pack_id(output_file) if output_file else rkey
+    seen_dedupe_keys: set[str] = {_normalize_corpus_key(k) for k in (existing_keys or ())}
+
+    owns_session = False
+    session: CacheSession | None = cache_session
     run_count = 0
-    existing_entries = 0
-    if use_cache and cache_file:
-        db_cache = SQLiteCache(cache_file)
-        run_count = db_cache.get_and_bump_run_count(rkey)
-        existing_entries = db_cache.count_entries(rkey)
-        cached_skip_sigs = db_cache.load_skippable_sigs(
-            rkey, uniqueness, max_solver_nodes, ignore_accepted=ignore_cache_accepted
+    if session is None and use_cache and cache_file is not None:
+        session = CacheSession(
+            pack_id=pack_id,
+            cache_path=cache_file,
+            enabled=True,
+            ignore_emitted=ignore_cache_accepted,
         )
-        logger.debug(
-            "Preloaded %d/%d skippable sig(s) into memory for %s",
-            len(cached_skip_sigs),
-            existing_entries,
-            rkey,
-        )
+        owns_session = True
+    if session is not None:
+        run_count = session.bump_run_count(rkey)
         if seen_dedupe_keys:
-            added = db_cache.seed_emitted_keys(rkey, seen_dedupe_keys)
-            logger.debug("Seeded %d new canonical key(s) into SQLite emitted_keys for %s", added, rkey)
+            added = session.seed_emitted(seen_dedupe_keys)
+            logger.debug(
+                "Seeded %d canonical key(s) into SQLite emitted_corpus for %s",
+                added,
+                pack_id,
+            )
 
     effective_seed = (int(base_seed) + run_count) if (base_seed is not None and rotate_seed) else base_seed
 
@@ -590,8 +609,7 @@ def generate_levels(
     stop_reason = "target_reached"
     attempt = 0
     total_rolls = 0
-    pending_writes = 0
-    in_flight_sigs: set = set()
+    in_flight_sigs: set[bytes] = set()
     stats = {
         "partition_fail": 0,
         "partition_capped": 0,
@@ -608,8 +626,8 @@ def generate_levels(
     logger.debug(
         "Starting parallel generation: workers=%d grid=%dx%d colors=%d..%d fill_all=%s "
         "self_touch=%s uniqueness=%s target=%d max_attempts=%d max_total_rolls=%d "
-        "base_seed=%s effective_seed=%s rotate_seed=%s cache_entries=%d existing_keys=%d "
-        "max_cache_streak=%d cache_key=%s",
+        "base_seed=%s effective_seed=%s rotate_seed=%s existing_keys=%d "
+        "max_cache_streak=%d pack_id=%s preset_key=%s",
         workers,
         rows,
         cols,
@@ -624,9 +642,9 @@ def generate_levels(
         base_seed,
         effective_seed,
         rotate_seed,
-        existing_entries,
         len(seen_dedupe_keys),
         max_cache_streak,
+        pack_id,
         rkey,
     )
 
@@ -670,11 +688,43 @@ def generate_levels(
         fut._roll_colors = roll_colors  # type: ignore[attr-defined]
         gen_futures.add(fut)
 
-    def maybe_flush() -> None:
-        nonlocal pending_writes
-        if db_cache is not None and pending_writes >= 100:
-            db_cache.flush()
-            pending_writes = 0
+    def _compute_grid_corpus_key(
+        puzzle_grid: list[list[int]],
+        sol_grid: list[list[int]],
+        res_walls: list,
+        res_warps: list,
+        res_links: list,
+    ) -> str:
+        raw_dk = (
+            f"f{int(fill_all)}n{int(forbid_self_touch)}:"
+            f"{canonical_board_key(puzzle_grid, rows, cols, walls=res_walls, warps=res_warps, links=res_links)}:"
+            f"{canonical_board_key(sol_grid, rows, cols, walls=res_walls, warps=res_warps, links=res_links)}"
+        )
+        return blake2b_16(raw_dk).hex()
+
+    def _record_cache_hit_streak(roll_id: int, reason: str) -> None:
+        nonlocal cache_streak, seed_rotations, effective_seed, master_rng, stop_reason, stop_submitting
+        stats["cache_hit"] += 1
+        cache_streak += 1
+        logger.debug(
+            "roll=%d: cache hit (%s, streak=%d), not counted as attempt",
+            roll_id,
+            reason,
+            cache_streak,
+        )
+        action, cache_streak, seed_rotations, effective_seed = _advance_cache_streak(
+            cache_streak,
+            max_cache_streak,
+            effective_seed,
+            rotate_seed,
+            seed_rotations,
+            max_seed_rotations,
+        )
+        if action == "rotate":
+            master_rng = random.Random(effective_seed)
+        elif action == "stop":
+            stop_reason = "cache_streak"
+            stop_submitting = True
 
     def can_submit_more() -> bool:
         nonlocal stop_submitting, stop_reason
@@ -761,201 +811,282 @@ def generate_levels(
 
         while gen_futures or solve_futures:
             done, _ = cf.wait(gen_futures | solve_futures, return_when=cf.FIRST_COMPLETED)
-            for fut in done:
-                if fut in solve_futures:
-                    solve_futures.remove(fut)
-                    res = fut.result()
-                    sig: bytes = res["sig"]
-                    in_flight_sigs.discard(sig)
-                    sols = res["sols"]
-                    solve_nodes = res["solve_nodes"]
-                    solve_capped = res["solve_capped"]
-                    if solve_capped:
-                        stats["solver_capped"] += 1
+            # Drain any additional completed futures so SQLite queries run in batches.
+            done |= {f for f in (gen_futures | solve_futures) if f.done()}
 
-                    status = _classify_solve_status(sols, uniqueness)
+            done_solves = [f for f in done if f in solve_futures]
+            done_gens = [f for f in done if f in gen_futures]
 
-                    puzzle_grid = endpoints_to_grid(rows, cols, res["endpoints"])
-                    res_walls = res.get("walls") or []
-                    res_warps = res.get("warps") or []
-                    res_links = res.get("links") or []
-                    walls_json = walls_to_json(res_walls, cols) if res_walls else []
-                    warps_json = walls_to_json(res_warps, cols) if res_warps else []
-                    links_json = walls_to_json(res_links, cols) if res_links else []
-                    dedupe_key = (
-                        f"f{int(fill_all)}n{int(forbid_self_touch)}:"
-                        f"{canonical_board_key(puzzle_grid, rows, cols, walls=res_walls, warps=res_warps, links=res_links)}:"
-                        f"{canonical_board_key(sols[0], rows, cols, walls=res_walls, warps=res_warps, links=res_links)}"
-                        if sols
-                        else ""
+            # 1. Process completed solver futures as a batch.
+            solve_items: list[tuple[Any, dict, bytes, list[list[int]], list, list, list, str]] = []
+            solve_corpus_candidates: list[str] = []
+            for fut in done_solves:
+                solve_futures.remove(fut)
+                res = fut.result()
+                psig: bytes = getattr(fut, "_puzzle_sig", res["sig"])
+                in_flight_sigs.discard(psig)
+                sols = res["sols"]
+                if res["solve_capped"]:
+                    stats["solver_capped"] += 1
+                puzzle_grid = endpoints_to_grid(rows, cols, res["endpoints"])
+                res_walls = res.get("walls") or []
+                res_warps = res.get("warps") or []
+                res_links = res.get("links") or []
+                ckey = (
+                    _compute_grid_corpus_key(puzzle_grid, sols[0], res_walls, res_warps, res_links)
+                    if sols
+                    else ""
+                )
+                if ckey:
+                    solve_corpus_candidates.append(ckey)
+                solve_items.append((fut, res, psig, puzzle_grid, res_walls, res_warps, res_links, ckey))
+
+            emitted_solve_hits = (
+                session.filter_emitted_batch(solve_corpus_candidates)
+                if (session is not None and solve_corpus_candidates)
+                else set()
+            )
+
+            for fut, res, psig, puzzle_grid, res_walls, res_warps, res_links, ckey in solve_items:
+                sols = res["sols"]
+                solve_nodes = res["solve_nodes"]
+                solve_capped = res["solve_capped"]
+                status = _classify_solve_status(sols, uniqueness)
+
+                if session is not None:
+                    s_strict = int(
+                        res.get("solutions_strict", len(sols) if forbid_self_touch else -1)
                     )
-                    is_dup = bool(
-                        dedupe_key
-                        and (
-                            dedupe_key in seen_dedupe_keys
-                            or (db_cache is not None and db_cache.has_emitted_key(rkey, dedupe_key))
-                        )
+                    s_loose = int(
+                        res.get("solutions_loose", -1 if forbid_self_touch else len(sols))
                     )
-                    if is_dup:
-                        stats["orbit_dup"] += 1
-
-                    accepted_now = (
-                        status == "accepted"
-                        and not is_dup
-                        and len(results) < num_levels
+                    c_strict = bool(
+                        res.get("strict_capped", solve_capped if forbid_self_touch else False)
+                    )
+                    c_loose = bool(
+                        res.get("loose_capped", False if forbid_self_touch else solve_capped)
+                    )
+                    session.record_solve(
+                        board_key,
+                        psig,
+                        solutions_strict=s_strict,
+                        solutions_loose=s_loose,
+                        strict_capped=c_strict,
+                        loose_capped=c_loose,
+                        max_nodes=max_solver_nodes,
                     )
 
-                    if db_cache is not None:
-                        db_cache.upsert_entry(
-                            rkey=rkey,
-                            sig=sig,
-                            status=status,
-                            solutions_found=len(sols),
-                            capped=solve_capped,
-                            max_solver_nodes=max_solver_nodes,
-                            emitted=accepted_now,
-                        )
-                        cached_skip_sigs.add(sig)
-                        pending_writes += 1
-                        maybe_flush()
+                is_dup = bool(ckey and (ckey in seen_dedupe_keys or ckey in emitted_solve_hits))
+                if is_dup:
+                    stats["orbit_dup"] += 1
 
-                    if not accepted_now:
-                        _log_solver_outcome(status, res["roll"], solve_nodes, solve_capped, len(sols), is_dup, stats)
-                        continue
-
-                    seen_dedupe_keys.add(dedupe_key)
-                    if db_cache is not None and dedupe_key:
-                        db_cache.add_emitted_key(rkey, dedupe_key)
-                        pending_writes += 1
-                        maybe_flush()
-                    lvl_entry = _build_level_entry(
-                        level_num=len(results) + 1,
-                        rows=rows,
-                        cols=cols,
-                        num_colors=getattr(fut, "_roll_colors", color_min),
-                        fill_all=fill_all,
-                        forbid_self_touch=forbid_self_touch,
-                        res=res,
-                        puzzle_grid=puzzle_grid,
-                        walls_json=walls_json,
-                        warps_json=warps_json,
-                        links_json=links_json,
-                        attempt=getattr(fut, "_attempt", attempt),
-                        effective_seed=effective_seed,
-                        sig=sig,
+                accepted_now = status == "accepted" and not is_dup and len(results) < num_levels
+                if not accepted_now:
+                    _log_solver_outcome(
+                        status, res["roll"], solve_nodes, solve_capped, len(sols), is_dup, stats
                     )
-                    results.append(lvl_entry)
+                    continue
+
+                seen_dedupe_keys.add(ckey)
+                emitted_solve_hits.add(ckey)
+                if session is not None and ckey:
+                    session.record_emitted(ckey)
+
+                walls_json = walls_to_json(res_walls, cols) if res_walls else []
+                warps_json = walls_to_json(res_warps, cols) if res_warps else []
+                links_json = walls_to_json(res_links, cols) if res_links else []
+                lvl_entry = _build_level_entry(
+                    level_num=len(results) + 1,
+                    rows=rows,
+                    cols=cols,
+                    num_colors=getattr(fut, "_roll_colors", color_min),
+                    fill_all=fill_all,
+                    forbid_self_touch=forbid_self_touch,
+                    res=res,
+                    puzzle_grid=puzzle_grid,
+                    walls_json=walls_json,
+                    warps_json=warps_json,
+                    links_json=links_json,
+                    attempt=getattr(fut, "_attempt", attempt),
+                    effective_seed=effective_seed,
+                    sig=res["sig"],
+                )
+                results.append(lvl_entry)
+                logger.debug(
+                    "roll=%d: ACCEPTED level %d (solutions=%d, gen_nodes=%d, solve_nodes=%d)",
+                    res["roll"],
+                    len(results),
+                    len(sols),
+                    res["gen_nodes"],
+                    solve_nodes,
+                )
+                if len(results) >= num_levels:
+                    stop_submitting = True
+
+            # 2. Process completed partition futures with batched SQLite IN (...) lookups.
+            gen_candidates: list[tuple[Any, dict, bytes, str, list[list[int]] | None]] = []
+            batch_psigs: list[bytes] = []
+            batch_ckeys: list[str] = []
+            for fut in done_gens:
+                gen_futures.remove(fut)
+                res = fut.result()
+                if res["gen_capped"]:
+                    stats["partition_capped"] += 1
+                if not res["ok"]:
+                    attempt += 1
+                    stats["partition_fail"] += 1
                     logger.debug(
-                        "roll=%d: ACCEPTED level %d (solutions=%d, gen_nodes=%d, solve_nodes=%d)",
+                        "attempt=%d (roll=%d): partition failed (nodes=%d, capped=%s)",
+                        attempt,
                         res["roll"],
-                        len(results),
-                        len(sols),
                         res["gen_nodes"],
-                        solve_nodes,
+                        res["gen_capped"],
                     )
-                    if len(results) >= num_levels:
-                        stop_submitting = True
-                else:
-                    gen_futures.remove(fut)
-                    res = fut.result()
-                    if res["gen_capped"]:
-                        stats["partition_capped"] += 1
-                    if not res["ok"]:
-                        attempt += 1
-                        stats["partition_fail"] += 1
-                        logger.debug(
-                            "attempt=%d (roll=%d): partition failed (nodes=%d, capped=%s)",
-                            attempt,
-                            res["roll"],
-                            res["gen_nodes"],
-                            res["gen_capped"],
-                        )
-                        if attempt >= max_attempts:
-                            stop_submitting = True
-                        continue
-
-                    sig = res["sig"]
-                    if sig in in_flight_sigs:
-                        stats["inflight_dup"] += 1
-                        logger.debug("roll=%d: duplicate already in-flight, skipping", res["roll"])
-                        continue
-
-                    if db_cache is not None:
-                        skip = False
-                        reason = ""
-                        if sig in cached_skip_sigs:
-                            skip = True
-                            reason = "mem_cache"
-                        else:
-                            entry = db_cache.get_entry(rkey, sig)
-                            if entry is not None:
-                                skip, reason = should_skip_cached(
-                                    entry,
-                                    uniqueness,
-                                    max_solver_nodes,
-                                    ignore_accepted=ignore_cache_accepted,
-                                )
-                                if skip:
-                                    cached_skip_sigs.add(sig)
-                                else:
-                                    stats["cache_retry"] += 1
-                                    logger.debug("roll=%d: cache retry (%s)", res["roll"], reason)
-                        if skip:
-                            stats["cache_hit"] += 1
-                            cache_streak += 1
-                            logger.debug(
-                                "roll=%d: cache hit (%s, streak=%d), not counted as attempt",
-                                res["roll"],
-                                reason,
-                                cache_streak,
-                            )
-                            action, cache_streak, seed_rotations, effective_seed = _advance_cache_streak(
-                                cache_streak,
-                                max_cache_streak,
-                                effective_seed,
-                                rotate_seed,
-                                seed_rotations,
-                                max_seed_rotations,
-                            )
-                            if action == "rotate":
-                                master_rng = random.Random(effective_seed)
-                            elif action == "stop":
-                                stop_reason = "cache_streak"
-                                stop_submitting = True
-                            continue
-
-                    if stop_submitting or stop_requested or len(results) >= num_levels:
-                        continue
                     if attempt >= max_attempts:
                         stop_submitting = True
-                        continue
+                    continue
 
-                    attempt += 1
-                    cache_streak = 0
-                    in_flight_sigs.add(sig)
-                    roll_colors = getattr(fut, "_roll_colors", color_min)
-                    sfut = pool.submit(
-                        _solve_worker,
-                        res["roll"],
-                        sig,
-                        res["endpoints"],
-                        res["gen_nodes"],
-                        rows,
-                        cols,
-                        fill_all,
-                        forbid_self_touch,
-                        max_solutions,
-                        max_solver_nodes,
-                        flood_prune,
-                        solver_backend,
+                psig = res.get("puzzle_sig") or res["sig"]
+                if psig in in_flight_sigs:
+                    stats["inflight_dup"] += 1
+                    logger.debug("roll=%d: duplicate already in-flight, skipping", res["roll"])
+                    continue
+
+                cand_sol = res.get("sol")
+                cand_puz: list[list[int]] | None = None
+                cand_ckey = ""
+                if cand_sol is not None:
+                    cand_puz = endpoints_to_grid(rows, cols, res["endpoints"])
+                    cand_ckey = _compute_grid_corpus_key(
+                        cand_puz,
+                        cand_sol,
                         res.get("walls") or [],
                         res.get("warps") or [],
                         res.get("links") or [],
-                        strict_unique,
                     )
-                    sfut._roll_colors = roll_colors  # type: ignore[attr-defined]
-                    sfut._attempt = attempt  # type: ignore[attr-defined]
-                    solve_futures.add(sfut)
+                    batch_ckeys.append(cand_ckey)
+                batch_psigs.append(psig)
+                gen_candidates.append((fut, res, psig, cand_ckey, cand_puz))
+
+            cached_solves = (
+                session.get_solve_batch(board_key, batch_psigs)
+                if (session is not None and batch_psigs)
+                else {}
+            )
+            emitted_gen_hits = (
+                session.filter_emitted_batch(batch_ckeys)
+                if (session is not None and batch_ckeys)
+                else set()
+            )
+
+            for fut, res, psig, cand_ckey, cand_puz in gen_candidates:
+                if psig in in_flight_sigs:
+                    stats["inflight_dup"] += 1
+                    continue
+
+                if cand_ckey and (cand_ckey in seen_dedupe_keys or cand_ckey in emitted_gen_hits):
+                    _record_cache_hit_streak(res["roll"], "already_emitted")
+                    continue
+
+                cached_rec = cached_solves.get(psig)
+                if cached_rec is not None:
+                    verdict, reason = evaluate_cached_solve(
+                        cached_rec,
+                        uniqueness=uniqueness,
+                        forbid_self_touch=forbid_self_touch,
+                        strict_unique=strict_unique,
+                        max_solver_nodes=max_solver_nodes,
+                    )
+                    if verdict == "skip":
+                        _record_cache_hit_streak(res["roll"], reason)
+                        continue
+                    if (
+                        verdict == "eligible"
+                        and uniqueness != "multi"
+                        and res.get("sol") is not None
+                        and cand_puz is not None
+                        and cand_ckey
+                    ):
+                        if stop_submitting or stop_requested or len(results) >= num_levels:
+                            continue
+                        res_walls = res.get("walls") or []
+                        res_warps = res.get("warps") or []
+                        res_links = res.get("links") or []
+                        ok, _ = verify_solution_paths(
+                            res["sol"],
+                            cand_puz,
+                            rows,
+                            cols,
+                            fill_all,
+                            forbid_self_touch,
+                            walls=res_walls,
+                            warps=res_warps,
+                            links=res_links,
+                        )
+                        if ok:
+                            attempt += 1
+                            cache_streak = 0
+                            seen_dedupe_keys.add(cand_ckey)
+                            emitted_gen_hits.add(cand_ckey)
+                            if session is not None:
+                                session.record_emitted(cand_ckey)
+                            synth_res = {**res, "sols": [res["sol"]], "solve_nodes": 0}
+                            lvl_entry = _build_level_entry(
+                                level_num=len(results) + 1,
+                                rows=rows,
+                                cols=cols,
+                                num_colors=getattr(fut, "_roll_colors", color_min),
+                                fill_all=fill_all,
+                                forbid_self_touch=forbid_self_touch,
+                                res=synth_res,
+                                puzzle_grid=cand_puz,
+                                walls_json=walls_to_json(res_walls, cols) if res_walls else [],
+                                warps_json=walls_to_json(res_warps, cols) if res_warps else [],
+                                links_json=walls_to_json(res_links, cols) if res_links else [],
+                                attempt=attempt,
+                                effective_seed=effective_seed,
+                                sig=res["sig"],
+                            )
+                            results.append(lvl_entry)
+                            if len(results) >= num_levels:
+                                stop_submitting = True
+                            continue
+                    stats["cache_retry"] += 1
+                    logger.debug("roll=%d: cache retry (%s)", res["roll"], reason)
+
+                if stop_submitting or stop_requested or len(results) >= num_levels:
+                    continue
+                if attempt >= max_attempts:
+                    stop_submitting = True
+                    continue
+
+                attempt += 1
+                cache_streak = 0
+                in_flight_sigs.add(psig)
+                roll_colors = getattr(fut, "_roll_colors", color_min)
+                sfut = pool.submit(
+                    _solve_worker,
+                    res["roll"],
+                    res["sig"],
+                    res["endpoints"],
+                    res["gen_nodes"],
+                    rows,
+                    cols,
+                    fill_all,
+                    forbid_self_touch,
+                    max_solutions,
+                    max_solver_nodes,
+                    flood_prune,
+                    solver_backend,
+                    res.get("walls") or [],
+                    res.get("warps") or [],
+                    res.get("links") or [],
+                    strict_unique,
+                )
+                sfut._roll_colors = roll_colors  # type: ignore[attr-defined]
+                sfut._attempt = attempt  # type: ignore[attr-defined]
+                sfut._puzzle_sig = psig  # type: ignore[attr-defined]
+                solve_futures.add(sfut)
 
             if stop_requested:
                 stop_reason = "signal"
@@ -980,17 +1111,18 @@ def generate_levels(
             sys.stderr.write("\n")
             sys.stderr.flush()
         pool.shutdown(wait=True, cancel_futures=True)
-        if db_cache is not None:
+        if owns_session and session is not None:
             try:
-                db_cache.close()
+                cache_p = session.path
+                session.close()
                 logger.debug(
                     "Flushed & closed SQLite cache (run_count=%d for %s) at %s",
                     run_count + 1,
                     rkey,
-                    db_cache.path.resolve(),
+                    cache_p,
                 )
             except sqlite3.Error as exc:
-                logger.warning("Failed to close SQLite cache %s: %s", db_cache.path, exc)
+                logger.warning("Failed to close SQLite cache: %s", exc)
 
     elapsed = time.perf_counter() - t_start
     if len(results) >= num_levels:
@@ -1462,26 +1594,15 @@ def main() -> None:
                     fill_all = bool(cfg.get("fill_all", True))
                     nst = bool(cfg.get("forbid_self_touch", True))
                     min_pl = int(cfg.get("min_path_len", 3))
-                    wall_mode = str(cfg.get("wall_mode", "none")).lower()
-                    raw_wc = cfg.get("wall_count")
-                    wall_count = int(raw_wc) if raw_wc is not None else None
-                    warp_mode = str(cfg.get("warp_mode", "none")).lower()
-                    raw_wrc = cfg.get("warp_count")
-                    warp_count = int(raw_wrc) if raw_wrc is not None else None
-                    link_mode = str(cfg.get("link_mode", "none")).lower()
-                    raw_lkc = cfg.get("link_count")
-                    link_count = int(raw_lkc) if raw_lkc is not None else None
                     cmin, cmax = parse_color_range(
                         cfg.get("num_colors", "auto"), rows, cols, fill_all, min_pl
                     )
                     need_seed = args.reseed_cache
-                    if not need_seed and cfg.get("use_cache", True) and cfg.get("cache_file", "cache.db"):
-                        rkey = color_rules_key(
-                            rows, cols, cmin, cmax, fill_all, nst, wall_mode, wall_count, warp_mode, warp_count, link_mode, link_count
-                        )
-                        tmp_cache = SQLiteCache(cfg.get("cache_file", "cache.db"))
+                    if not need_seed and cfg.get("use_cache", True) and cfg.get("cache_file") is not None:
+                        pack_id = normalize_pack_id(out_p)
+                        tmp_cache = SQLiteCache(cfg.get("cache_file") or "auto")
                         try:
-                            need_seed = tmp_cache.count_emitted_keys(rkey) == 0
+                            need_seed = tmp_cache.count_emitted_keys(pack_id) == 0
                         finally:
                             tmp_cache.close()
                     elif not cfg.get("use_cache", True):

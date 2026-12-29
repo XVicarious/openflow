@@ -14,6 +14,13 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_grid_puzzle_sig,
+    grid_board_key,
+    normalize_pack_id,
+)
 from openflow.generators import generate_partition, generate_partition_rewire
 from openflow.geometry import (
     Coord,
@@ -459,12 +466,18 @@ def generate_numbered_puzzle(
     max_empty_cells: int | None = None,
     max_attempts: int = 400,
     max_nodes: int = 100000,
+    cache: CacheSession | None = None,
 ) -> dict[str, Any] | None:
     """Generate a unique Numbered Endpoints puzzle (supporting both fill_all=True and False)."""
     rgen = rng if rng is not None else random.Random()
     total_cells = rows * cols
     max_emp = max_empty_cells if max_empty_cells is not None else max(min_empty_cells, total_cells // 3)
     check_nst = False if (strict_unique and forbid_self_touch) else forbid_self_touch
+    bkey = (
+        grid_board_key(rows, cols, fill_all=fill_all, mode="numbered")
+        if cache is not None
+        else b""
+    )
 
     for _ in range(max_attempts):
         part = None
@@ -532,31 +545,68 @@ def generate_numbered_puzzle(
             if base_hit or len(base_sols) < 2:
                 continue
 
-        sols, nodes, hit = solve_puzzle_numbered(
-            rows,
-            cols,
-            endpoints,
-            full_hints,
-            fill_all=fill_all,
-            forbid_self_touch=forbid_self_touch,
-            max_solutions=2,
-            max_nodes=max_nodes,
+        psig = (
+            canonical_grid_puzzle_sig(rows, cols, endpoints, length_hints=full_hints)
+            if cache is not None
+            else b""
         )
-        if hit or len(sols) != 1 or sols[0] != sol:
-            continue
+        nodes = 0
+        need_solve = True
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=forbid_self_touch,
+                strict_unique=strict_unique,
+                max_solver_nodes=max_nodes,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                need_solve = False
 
-        if strict_unique and forbid_self_touch:
-            strict_sols, _, strict_hit = solve_puzzle_numbered(
+        if need_solve:
+            sols, nodes, hit = solve_puzzle_numbered(
                 rows,
                 cols,
                 endpoints,
                 full_hints,
                 fill_all=fill_all,
-                forbid_self_touch=False,
+                forbid_self_touch=forbid_self_touch,
                 max_solutions=2,
                 max_nodes=max_nodes,
             )
-            if strict_hit or len(strict_sols) != 1 or strict_sols[0] != sol:
+            s_strict = len(sols) if forbid_self_touch else -1
+            c_strict = bool(hit) if forbid_self_touch else False
+            s_loose = -1 if forbid_self_touch else len(sols)
+            c_loose = False if forbid_self_touch else bool(hit)
+            if not hit and len(sols) == 1 and strict_unique and forbid_self_touch:
+                strict_sols, _, strict_hit = solve_puzzle_numbered(
+                    rows,
+                    cols,
+                    endpoints,
+                    full_hints,
+                    fill_all=fill_all,
+                    forbid_self_touch=False,
+                    max_solutions=2,
+                    max_nodes=max_nodes,
+                )
+                s_loose = len(strict_sols)
+                c_loose = bool(strict_hit)
+            if cache is not None:
+                cache.record_solve(
+                    bkey,
+                    psig,
+                    solutions_strict=s_strict,
+                    solutions_loose=s_loose,
+                    strict_capped=c_strict,
+                    loose_capped=c_loose,
+                    max_nodes=max_nodes,
+                )
+            if hit or len(sols) != 1 or sols[0] != sol:
+                continue
+            if strict_unique and forbid_self_touch and (c_loose or s_loose != 1):
                 continue
 
         ok, _ = verify_numbered_solution(
@@ -636,6 +686,7 @@ def build_numbered_pack(
     fill_all_count: int = 10,
     partial_count: int = 10,
     seed: int = 20260812,
+    cache: CacheSession | None = None,
 ) -> bytes:
     """Generate and encode the 20-level 6x6 Numbered Endpoints FLPK v2 pack.
 
@@ -644,71 +695,86 @@ def build_numbered_pack(
     rng = random.Random(seed)
     levels: list[dict[str, Any]] = []
     seen_keys: set[tuple[object, ...]] = set()
+    pid = normalize_pack_id(out_path) if out_path is not None else "numbered-6x6"
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id=pid, replace_pack=True)
+    try:
+        # Part 1: fill_all=True numbered levels.
+        full_colors = (4, 5, 5, 6)
+        attempts = 0
+        while len(levels) < fill_all_count and attempts < fill_all_count * 80:
+            attempts += 1
+            num_colors = full_colors[len(levels) % len(full_colors)]
+            lvl = generate_numbered_puzzle(
+                6,
+                6,
+                num_colors,
+                rng=rng,
+                fill_all=True,
+                forbid_self_touch=True,
+                min_path_len=3,
+                require_hints_for_uniqueness=True,
+                strict_unique=True,
+                max_attempts=60,
+                cache=session,
+            )
+            if lvl is None:
+                continue
+            key = _canonical_numbered_key(lvl["puzzle"], lvl["length_hints"], True, 6, 6)
+            ckey = canonical_corpus_dedupe_key(lvl)
+            if key in seen_keys or session.has_emitted(ckey):
+                continue
+            seen_keys.add(key)
+            session.record_emitted(ckey)
+            levels.append(lvl)
 
-    # Part 1: fill_all=True numbered levels.
-    full_colors = (4, 5, 5, 6)
-    attempts = 0
-    while len(levels) < fill_all_count and attempts < fill_all_count * 80:
-        attempts += 1
-        num_colors = full_colors[len(levels) % len(full_colors)]
-        lvl = generate_numbered_puzzle(
-            6,
-            6,
-            num_colors,
-            rng=rng,
-            fill_all=True,
-            forbid_self_touch=True,
-            min_path_len=3,
-            require_hints_for_uniqueness=True,
-            strict_unique=True,
-            max_attempts=60,
-        )
-        if lvl is None:
-            continue
-        key = _canonical_numbered_key(lvl["puzzle"], lvl["length_hints"], True, 6, 6)
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        levels.append(lvl)
+        if len(levels) != fill_all_count:
+            raise RuntimeError(f"Generated only {len(levels)}/{fill_all_count} fill_all=True numbered levels")
 
-    if len(levels) != fill_all_count:
-        raise RuntimeError(f"Generated only {len(levels)}/{fill_all_count} fill_all=True numbered levels")
+        # Part 2: per-level fill_all=False numbered deduction levels.
+        partial_colors = (5, 5, 6, 6)
+        partial_added = 0
+        attempts = 0
+        while partial_added < partial_count and attempts < partial_count * 120:
+            attempts += 1
+            num_colors = partial_colors[partial_added % len(partial_colors)]
+            lvl = generate_numbered_puzzle(
+                6,
+                6,
+                num_colors,
+                rng=rng,
+                fill_all=False,
+                forbid_self_touch=True,
+                min_path_len=3,
+                max_path_len=8,
+                require_hints_for_uniqueness=True,
+                strict_unique=True,
+                min_empty_cells=3,
+                max_empty_cells=10,
+                max_attempts=80,
+                cache=session,
+            )
+            if lvl is None:
+                continue
+            key = _canonical_numbered_key(lvl["puzzle"], lvl["length_hints"], False, 6, 6)
+            ckey = canonical_corpus_dedupe_key(lvl)
+            if key in seen_keys or session.has_emitted(ckey):
+                continue
+            seen_keys.add(key)
+            session.record_emitted(ckey)
+            levels.append(lvl)
+            partial_added += 1
 
-    # Part 2: per-level fill_all=False numbered deduction levels.
-    partial_colors = (5, 5, 6, 6)
-    partial_added = 0
-    attempts = 0
-    while partial_added < partial_count and attempts < partial_count * 120:
-        attempts += 1
-        num_colors = partial_colors[partial_added % len(partial_colors)]
-        lvl = generate_numbered_puzzle(
-            6,
-            6,
-            num_colors,
-            rng=rng,
-            fill_all=False,
-            forbid_self_touch=True,
-            min_path_len=3,
-            max_path_len=8,
-            require_hints_for_uniqueness=True,
-            strict_unique=True,
-            min_empty_cells=3,
-            max_empty_cells=10,
-            max_attempts=80,
-        )
-        if lvl is None:
-            continue
-        key = _canonical_numbered_key(lvl["puzzle"], lvl["length_hints"], False, 6, 6)
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        levels.append(lvl)
-        partial_added += 1
-
-    if partial_added != partial_count:
-        raise RuntimeError(
-            f"Generated only {partial_added}/{partial_count} fill_all=False numbered levels"
-        )
+        if partial_added != partial_count:
+            raise RuntimeError(
+                f"Generated only {partial_added}/{partial_count} fill_all=False numbered levels"
+            )
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     levels.sort(key=lambda item: float(item["metrics"]["fun_score"]))
     pack_levels: list[dict[str, Any]] = []

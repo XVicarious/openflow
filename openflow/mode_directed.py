@@ -17,6 +17,13 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_grid_puzzle_sig,
+    grid_board_key,
+    normalize_pack_id,
+)
 from openflow.generators import generate_partition, generate_partition_rewire
 from openflow.geometry import (
     Coord,
@@ -621,12 +628,18 @@ def generate_directed_puzzle(
     strict_unique: bool = True,
     max_attempts: int = 250,
     max_nodes: int = 100000,
+    cache: CacheSession | None = None,
 ) -> dict[str, Any] | None:
     """Generate a unique One-Way Arrows puzzle with verified directed edge constraints."""
     rgen = rng if rng is not None else random.Random()
     if max_arrows < min_arrows:
         max_arrows = min_arrows
     check_nst = False if (strict_unique and forbid_self_touch) else forbid_self_touch
+    bkey = (
+        grid_board_key(rows, cols, fill_all=fill_all, mode="directed")
+        if cache is not None
+        else b""
+    )
 
     for _ in range(max_attempts):
         part = None
@@ -728,31 +741,68 @@ def generate_directed_puzzle(
                 chosen_set.add(e)
 
         pairs = sorted(chosen_set)
-        sols, nodes, hit = solve_puzzle_directed(
-            rows,
-            cols,
-            endpoints,
-            pairs,
-            fill_all=fill_all,
-            forbid_self_touch=forbid_self_touch,
-            max_solutions=2,
-            max_nodes=max_nodes,
+        psig = (
+            canonical_grid_puzzle_sig(rows, cols, endpoints, directed_edges=pairs)
+            if cache is not None
+            else b""
         )
-        if hit or len(sols) != 1 or sols[0] != sol:
-            continue
+        nodes = 0
+        need_solve = True
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=forbid_self_touch,
+                strict_unique=strict_unique,
+                max_solver_nodes=max_nodes,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                need_solve = False
 
-        if strict_unique and forbid_self_touch:
-            strict_sols, _, strict_hit = solve_puzzle_directed(
+        if need_solve:
+            sols, nodes, hit = solve_puzzle_directed(
                 rows,
                 cols,
                 endpoints,
                 pairs,
                 fill_all=fill_all,
-                forbid_self_touch=False,
+                forbid_self_touch=forbid_self_touch,
                 max_solutions=2,
                 max_nodes=max_nodes,
             )
-            if strict_hit or len(strict_sols) != 1 or strict_sols[0] != sol:
+            s_strict = len(sols) if forbid_self_touch else -1
+            c_strict = bool(hit) if forbid_self_touch else False
+            s_loose = -1 if forbid_self_touch else len(sols)
+            c_loose = False if forbid_self_touch else bool(hit)
+            if not hit and len(sols) == 1 and strict_unique and forbid_self_touch:
+                strict_sols, _, strict_hit = solve_puzzle_directed(
+                    rows,
+                    cols,
+                    endpoints,
+                    pairs,
+                    fill_all=fill_all,
+                    forbid_self_touch=False,
+                    max_solutions=2,
+                    max_nodes=max_nodes,
+                )
+                s_loose = len(strict_sols)
+                c_loose = bool(strict_hit)
+            if cache is not None:
+                cache.record_solve(
+                    bkey,
+                    psig,
+                    solutions_strict=s_strict,
+                    solutions_loose=s_loose,
+                    strict_capped=c_strict,
+                    loose_capped=c_loose,
+                    max_nodes=max_nodes,
+                )
+            if hit or len(sols) != 1 or sols[0] != sol:
+                continue
+            if strict_unique and forbid_self_touch and (c_loose or s_loose != 1):
                 continue
 
         ok, _ = verify_directed_solution(
@@ -839,43 +889,56 @@ def build_directed_pack(
     out_path: Path | None = None,
     count: int = 20,
     seed: int = 20260811,
+    cache: CacheSession | None = None,
 ) -> bytes:
     """Generate and encode the 20-level 6x6 One-Way Arrows FLPK v2 pack."""
     rng = random.Random(seed)
     levels: list[dict[str, Any]] = []
     seen_keys: set[tuple[object, ...]] = set()
     color_cycle = (4, 5, 5, 6)
+    pid = normalize_pack_id(out_path) if out_path is not None else "directed-6x6"
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id=pid, replace_pack=True)
+    try:
+        attempts = 0
+        while len(levels) < count and attempts < count * 80:
+            attempts += 1
+            num_colors = color_cycle[len(levels) % len(color_cycle)]
+            min_arrows = 3 + (len(levels) % 3)
+            lvl = generate_directed_puzzle(
+                6,
+                6,
+                num_colors,
+                rng=rng,
+                fill_all=True,
+                forbid_self_touch=True,
+                min_path_len=3,
+                min_arrows=min_arrows,
+                max_arrows=7,
+                require_arrows_for_uniqueness=True,
+                strict_unique=True,
+                max_attempts=40,
+                cache=session,
+            )
+            if lvl is None:
+                continue
+            pairs = normalize_directed_edges(lvl["directed_edges"], 6, 6)
+            key = _canonical_directed_key(lvl["puzzle"], pairs, 6, 6)
+            ckey = canonical_corpus_dedupe_key(lvl)
+            if key in seen_keys or session.has_emitted(ckey):
+                continue
+            seen_keys.add(key)
+            session.record_emitted(ckey)
+            levels.append(lvl)
 
-    attempts = 0
-    while len(levels) < count and attempts < count * 80:
-        attempts += 1
-        num_colors = color_cycle[len(levels) % len(color_cycle)]
-        min_arrows = 3 + (len(levels) % 3)
-        lvl = generate_directed_puzzle(
-            6,
-            6,
-            num_colors,
-            rng=rng,
-            fill_all=True,
-            forbid_self_touch=True,
-            min_path_len=3,
-            min_arrows=min_arrows,
-            max_arrows=7,
-            require_arrows_for_uniqueness=True,
-            strict_unique=True,
-            max_attempts=40,
-        )
-        if lvl is None:
-            continue
-        pairs = normalize_directed_edges(lvl["directed_edges"], 6, 6)
-        key = _canonical_directed_key(lvl["puzzle"], pairs, 6, 6)
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        levels.append(lvl)
-
-    if len(levels) != count:
-        raise RuntimeError(f"Generated only {len(levels)}/{count} directed levels")
+        if len(levels) != count:
+            raise RuntimeError(f"Generated only {len(levels)}/{count} directed levels")
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     levels.sort(key=lambda item: float(item["metrics"]["fun_score"]))
     pack_levels: list[dict[str, Any]] = []

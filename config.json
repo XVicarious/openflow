@@ -19,7 +19,7 @@
   "rotate_seed": true,
   "debug": false,
   "use_cache": true,
-  "cache_file": "cache.db",
+  "cache_file": "auto",
   "output_file": "levels.jsonl.gz",
   "color_sampling": "cycle"
 }

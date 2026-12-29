@@ -17,6 +17,12 @@ from itertools import combinations, permutations, product
 from pathlib import Path
 from typing import Any
 
+from openflow.cache import (
+    CacheSession,
+    blake2b_16,
+    canonical_corpus_dedupe_key,
+    canonical_graph_puzzle_sig,
+)
 from openflow.pack import compute_fun_score, encode_pack_v2
 from openflow.solvers import sat_available
 
@@ -964,6 +970,7 @@ def generate_voxel_puzzle(
     max_attempts: int = 400,
     min_interlayer_colors: int = 2,
     prefer_sat: bool = True,
+    cache: CacheSession | None = None,
 ) -> dict[str, Any] | None:
     """Generate a uniquely-solvable 3D voxel level dict ready for FLPK v2 encoding."""
     if layers < 2 or height < 1 or width < 1:
@@ -972,6 +979,11 @@ def generate_voxel_puzzle(
     rows = layers * height
     cols = width
     min_cross = min(min_interlayer_colors, num_colors)
+    bkey = (
+        blake2b_16(f"voxel:v1:{layers}x{height}x{width}:fill={int(bool(fill_all))}")
+        if cache is not None
+        else b""
+    )
 
     for _ in range(max_attempts):
         res = _partition_voxel_grid(
@@ -1009,18 +1021,53 @@ def generate_voxel_puzzle(
         if not ok:
             continue
 
-        sols, _nodes, hit_limit = solve_voxel_puzzle(
-            layers,
-            height,
-            width,
-            eps_flat,
-            fill_all=fill_all,
-            forbid_self_touch=forbid_self_touch,
-            max_solutions=2,
-            prefer_sat=prefer_sat,
+        psig = (
+            canonical_graph_puzzle_sig(
+                layers * height * width,
+                eps_flat,
+                symmetry_key=canon_voxel_puzzle(eps_flat, layers, height, width),
+            )
+            if cache is not None
+            else b""
         )
-        if hit_limit or len(sols) != 1:
-            continue
+        need_solve = True
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=forbid_self_touch,
+                strict_unique=False,
+                max_solver_nodes=200000,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                need_solve = False
+
+        if need_solve:
+            sols, _nodes, hit_limit = solve_voxel_puzzle(
+                layers,
+                height,
+                width,
+                eps_flat,
+                fill_all=fill_all,
+                forbid_self_touch=forbid_self_touch,
+                max_solutions=2,
+                prefer_sat=prefer_sat,
+            )
+            if cache is not None:
+                cache.record_solve(
+                    bkey,
+                    psig,
+                    solutions_strict=len(sols) if forbid_self_touch else -1,
+                    solutions_loose=-1 if forbid_self_touch else len(sols),
+                    strict_capped=bool(hit_limit) if forbid_self_touch else False,
+                    loose_capped=False if forbid_self_touch else bool(hit_limit),
+                    max_nodes=200000,
+                )
+            if hit_limit or len(sols) != 1:
+                continue
 
         puzzle_2d = [[-1] * cols for _ in range(rows)]
         endpoints_2d: dict[int, list[list[int]]] = {}
@@ -1054,53 +1101,65 @@ def generate_voxel_pack(
     seed: int = 20260402,
     title: str = "3D Voxel Layers",
     prefer_sat: bool = True,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Generate unique `3x3x3` and `4x4x4` voxel levels and encode as FLPK v2."""
     rng = random.Random(seed)
     all_levels: list[dict[str, Any]] = []
-
-    specs: list[tuple[int, int, int, int, tuple[int, ...], int]] = [
-        (3, 3, 3, count_3x3x3, (5, 6), 2),
-        (4, 4, 4, count_4x4x4, (11, 12, 13, 14), 5),
-    ]
-    for layers, height, width, target, color_choices, min_inter in specs:
-        seen_canon: set[tuple[int, ...]] = set()
-        batch: list[dict[str, Any]] = []
-        budget = target * 120
-        tries = 0
-        while len(batch) < target and tries < budget:
-            tries += 1
-            nc = color_choices[len(batch) % len(color_choices)]
-            lvl = generate_voxel_puzzle(
-                layers=layers,
-                height=height,
-                width=width,
-                num_colors=nc,
-                rng=rng,
-                fill_all=True,
-                forbid_self_touch=True,
-                min_path_len=3,
-                max_attempts=120,
-                min_interlayer_colors=min_inter,
-                prefer_sat=prefer_sat,
-            )
-            if lvl is None:
-                continue
-            eps_flat = {
-                int(c): (p[0][0] * width + p[0][1], p[1][0] * width + p[1][1])
-                for c, p in lvl["endpoints"].items()
-            }
-            key = canon_voxel_puzzle(eps_flat, layers, height, width)
-            if key in seen_canon:
-                continue
-            seen_canon.add(key)
-            batch.append(lvl)
-        if len(batch) < target:
-            raise RuntimeError(
-                f"Generated only {len(batch)}/{target} unique {layers}x{height}x{width} voxel levels"
-            )
-        batch.sort(key=lambda item: (item["num_colors"], compute_fun_score(item)))
-        all_levels.extend(batch)
+    owns_cache = cache is None
+    session = cache if cache is not None else CacheSession(pack_id="voxel3d-sample", replace_pack=True)
+    try:
+        specs: list[tuple[int, int, int, int, tuple[int, ...], int]] = [
+            (3, 3, 3, count_3x3x3, (5, 6), 2),
+            (4, 4, 4, count_4x4x4, (11, 12, 13, 14), 5),
+        ]
+        for layers, height, width, target, color_choices, min_inter in specs:
+            seen_canon: set[tuple[int, ...]] = set()
+            batch: list[dict[str, Any]] = []
+            budget = target * 120
+            tries = 0
+            while len(batch) < target and tries < budget:
+                tries += 1
+                nc = color_choices[len(batch) % len(color_choices)]
+                lvl = generate_voxel_puzzle(
+                    layers=layers,
+                    height=height,
+                    width=width,
+                    num_colors=nc,
+                    rng=rng,
+                    fill_all=True,
+                    forbid_self_touch=True,
+                    min_path_len=3,
+                    max_attempts=120,
+                    min_interlayer_colors=min_inter,
+                    prefer_sat=prefer_sat,
+                    cache=session,
+                )
+                if lvl is None:
+                    continue
+                eps_flat = {
+                    int(c): (p[0][0] * width + p[0][1], p[1][0] * width + p[1][1])
+                    for c, p in lvl["endpoints"].items()
+                }
+                key = canon_voxel_puzzle(eps_flat, layers, height, width)
+                ckey = canonical_corpus_dedupe_key(lvl)
+                if key in seen_canon or session.has_emitted(ckey):
+                    continue
+                seen_canon.add(key)
+                session.record_emitted(ckey)
+                batch.append(lvl)
+            if len(batch) < target:
+                raise RuntimeError(
+                    f"Generated only {len(batch)}/{target} unique {layers}x{height}x{width} voxel levels"
+                )
+            batch.sort(key=lambda item: (item["num_colors"], compute_fun_score(item)))
+            all_levels.extend(batch)
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     raw = encode_pack_v2(
         all_levels,

@@ -1537,8 +1537,12 @@ def _decode_pack_to_dicts(pack: dict) -> list[dict]:
                 "solutions": [sol],
             }
             if is_graph:
+                t_idx = int(rec["topology_index"])
                 lvl["board_kind"] = "topology"
-                lvl["topology_index"] = int(rec["topology_index"])
+                lvl["topology_index"] = t_idx
+                topo = pack["topologies"][t_idx]
+                if "edges" in topo:
+                    lvl["edges"] = topo["edges"]
             if blocked:
                 lvl["blocked"] = blocked
             if rec.get("walls"):

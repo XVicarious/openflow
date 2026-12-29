@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from collections import deque
 
+from openflow.cache import canonical_grid_puzzle_sig
 from openflow.geometry import (
     Coord,
     WallEdge,
@@ -1914,7 +1915,7 @@ def _roll_partition_worker(
             gen_capped = fb_capped
     if part is None:
         return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": gen_capped}
-    _, endpoints = part
+    sol_grid, endpoints = part
     links: list[WallEdge] = []
     if links_preset is not None:
         links = links_preset
@@ -1930,16 +1931,21 @@ def _roll_partition_worker(
     sig = canonical_endpoint_signature(
         rows, cols, endpoints, as_blob=True, walls=walls, warps=warps, links=links
     )
+    puzzle_sig = canonical_grid_puzzle_sig(
+        rows, cols, endpoints, walls=walls, warps=warps, links=links
+    )
     return {
         "roll": roll,
         "ok": True,
         "gen_nodes": gen_nodes,
         "gen_capped": gen_capped,
+        "sol": sol_grid,
         "endpoints": endpoints,
         "walls": walls,
         "warps": warps,
         "links": links,
         "sig": sig,
+        "puzzle_sig": puzzle_sig,
     }
 
 
@@ -2012,6 +2018,12 @@ def _solve_worker(
         )
         if ok:
             verified_sols.append(sol)
+
+    strict_count = len(verified_sols) if forbid_self_touch else -1
+    strict_capped_flag = bool(solve_capped) if forbid_self_touch else False
+    loose_count = -1 if forbid_self_touch else len(verified_sols)
+    loose_capped_flag = False if forbid_self_touch else bool(solve_capped)
+
     if strict_unique and forbid_self_touch and len(verified_sols) == 1 and not solve_capped:
         loose_max = max(2, max_solutions)
         if use_cpsat:
@@ -2052,10 +2064,19 @@ def _solve_worker(
                 warps=warps,
             )
         solve_nodes += loose_nodes
+        loose_capped_flag = bool(loose_capped)
+        verified_loose = [
+            ls
+            for ls in loose_sols
+            if verify_solution_paths(
+                ls, puzzle_grid, rows, cols, fill_all, False, walls=walls, warps=warps, links=links
+            )[0]
+        ]
+        loose_count = len(verified_loose)
         if loose_capped:
             solve_capped = True
-        elif len(loose_sols) > 1:
-            for ls in loose_sols:
+        elif len(verified_loose) > 1:
+            for ls in verified_loose:
                 if ls != verified_sols[0]:
                     verified_sols.append(ls)
                     break
@@ -2070,6 +2091,10 @@ def _solve_worker(
         "sols": verified_sols,
         "solve_nodes": solve_nodes,
         "solve_capped": solve_capped,
+        "solutions_strict": strict_count,
+        "solutions_loose": loose_count,
+        "strict_capped": strict_capped_flag,
+        "loose_capped": loose_capped_flag,
     }
 
 

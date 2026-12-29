@@ -16,6 +16,12 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_grid_puzzle_sig,
+    grid_board_key,
+)
 from openflow.geometry import (
     Coord,
     blocked_to_json,
@@ -817,10 +823,12 @@ def generate_silhouette_puzzle(
     forbid_self_touch: bool = True,
     max_attempts: int = 120,
     strict_unique: bool = True,
+    cache: CacheSession | None = None,
 ) -> dict[str, Any] | None:
     """Generate a strictly unique masked Flow puzzle for a named silhouette preset."""
     blocked = generate_silhouette_mask(rows, cols, preset)
     blocked_json = blocked_to_json(blocked, rows, cols)
+    bkey = grid_board_key(rows, cols, fill_all=True, mode="standard") if cache is not None else b""
 
     for _ in range(max_attempts):
         part = _generate_silhouette_partition(
@@ -848,17 +856,55 @@ def generate_silhouette_puzzle(
         if not ok:
             continue
 
-        sols, solve_nodes, solve_capped = _solve_masked_grid(
-            rows, cols, eps, blocked, forbid_self_touch=forbid_self_touch, max_solutions=2
+        psig = (
+            canonical_grid_puzzle_sig(rows, cols, eps, blocked=blocked)
+            if cache is not None
+            else b""
         )
-        if solve_capped or len(sols) != 1:
-            continue
-        if strict_unique and forbid_self_touch:
-            loose_sols, loose_nodes, loose_capped = _solve_masked_grid(
-                rows, cols, eps, blocked, forbid_self_touch=False, max_solutions=2
+        solve_nodes = 0
+        need_solve = True
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=forbid_self_touch,
+                strict_unique=strict_unique,
+                max_solver_nodes=120000,
             )
-            solve_nodes += loose_nodes
-            if loose_capped or len(loose_sols) != 1:
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                need_solve = False
+
+        if need_solve:
+            sols, solve_nodes, solve_capped = _solve_masked_grid(
+                rows, cols, eps, blocked, forbid_self_touch=forbid_self_touch, max_solutions=2
+            )
+            s_strict = len(sols) if forbid_self_touch else -1
+            c_strict = bool(solve_capped) if forbid_self_touch else False
+            s_loose = -1 if forbid_self_touch else len(sols)
+            c_loose = False if forbid_self_touch else bool(solve_capped)
+            if not solve_capped and len(sols) == 1 and strict_unique and forbid_self_touch:
+                loose_sols, loose_nodes, loose_capped = _solve_masked_grid(
+                    rows, cols, eps, blocked, forbid_self_touch=False, max_solutions=2
+                )
+                solve_nodes += loose_nodes
+                s_loose = len(loose_sols)
+                c_loose = bool(loose_capped)
+            if cache is not None:
+                cache.record_solve(
+                    bkey,
+                    psig,
+                    solutions_strict=s_strict,
+                    solutions_loose=s_loose,
+                    strict_capped=c_strict,
+                    loose_capped=c_loose,
+                    max_nodes=120000,
+                )
+            if solve_capped or len(sols) != 1:
+                continue
+            if strict_unique and forbid_self_touch and (c_loose or s_loose != 1):
                 continue
 
         level: dict[str, Any] = {
@@ -894,6 +940,8 @@ def generate_silhouette_puzzle(
 def build_party_animals_pack(
     seed: int = 20260402,
     levels_per_preset: int = 3,
+    *,
+    cache: CacheSession | None = None,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Generate and FLPK v2-encode the 'Party & Animal Shapes' pack across all 7 presets."""
     rng = random.Random(seed)
@@ -910,49 +958,65 @@ def build_party_animals_pack(
 
     levels: list[dict[str, Any]] = []
     seen_sigs: set[tuple[str, bytes]] = set()
-    for preset in SILHOUETTE_PRESETS:
-        cfgs = preset_configs[preset]
-        label = preset.replace("_", " ").title()
-        built = 0
-        tries = 0
-        while built < levels_per_preset and tries < levels_per_preset * 25:
-            tries += 1
-            rows, cols, nc = cfgs[built % len(cfgs)]
-            lvl = generate_silhouette_puzzle(
-                rows,
-                cols,
-                preset,
-                num_colors=nc,
-                rng=rng,
-                min_path_len=3,
-                forbid_self_touch=True,
-                max_attempts=60,
-                strict_unique=True,
-            )
-            if lvl is None:
-                continue
-            eps_dict: dict[int, tuple[Coord, Coord]] = {}
-            puz = lvl["puzzle"]
-            by_c: dict[int, list[Coord]] = {}
-            for r in range(rows):
-                for c in range(cols):
-                    v = puz[r][c]
-                    if v >= 0:
-                        by_c.setdefault(v, []).append((r, c))
-            for c, pair in by_c.items():
-                eps_dict[c] = (pair[0], pair[1])
-            sig = canonical_endpoint_signature(rows, cols, eps_dict, as_blob=True)
-            key = (preset, sig if isinstance(sig, bytes) else bytes(str(sig), "utf-8"))
-            if key in seen_sigs:
-                continue
-            seen_sigs.add(key)
-            built += 1
-            lvl["name"] = f"{label} #{built}"
-            levels.append(lvl)
-        if built < levels_per_preset:
-            raise RuntimeError(
-                f"Only generated {built}/{levels_per_preset} unique levels for preset {preset!r}"
-            )
+    owns_cache = cache is None
+    session = (
+        cache
+        if cache is not None
+        else CacheSession(pack_id="shapes-party-animals", replace_pack=True)
+    )
+    try:
+        for preset in SILHOUETTE_PRESETS:
+            cfgs = preset_configs[preset]
+            label = preset.replace("_", " ").title()
+            built = 0
+            tries = 0
+            while built < levels_per_preset and tries < levels_per_preset * 25:
+                tries += 1
+                rows, cols, nc = cfgs[built % len(cfgs)]
+                lvl = generate_silhouette_puzzle(
+                    rows,
+                    cols,
+                    preset,
+                    num_colors=nc,
+                    rng=rng,
+                    min_path_len=3,
+                    forbid_self_touch=True,
+                    max_attempts=60,
+                    strict_unique=True,
+                    cache=session,
+                )
+                if lvl is None:
+                    continue
+                eps_dict: dict[int, tuple[Coord, Coord]] = {}
+                puz = lvl["puzzle"]
+                by_c: dict[int, list[Coord]] = {}
+                for r in range(rows):
+                    for c in range(cols):
+                        v = puz[r][c]
+                        if v >= 0:
+                            by_c.setdefault(v, []).append((r, c))
+                for c, pair in by_c.items():
+                    eps_dict[c] = (pair[0], pair[1])
+                sig = canonical_endpoint_signature(rows, cols, eps_dict, as_blob=True)
+                key = (preset, sig if isinstance(sig, bytes) else bytes(str(sig), "utf-8"))
+                ckey = canonical_corpus_dedupe_key(lvl)
+                if key in seen_sigs or session.has_emitted(ckey):
+                    continue
+                seen_sigs.add(key)
+                session.record_emitted(ckey)
+                built += 1
+                lvl["name"] = f"{label} #{built}"
+                levels.append(lvl)
+            if built < levels_per_preset:
+                raise RuntimeError(
+                    f"Only generated {built}/{levels_per_preset} unique levels for preset {preset!r}"
+                )
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     raw = encode_pack_v2(
         levels,

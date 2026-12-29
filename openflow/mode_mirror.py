@@ -7,6 +7,13 @@ import random
 import struct
 from pathlib import Path
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_grid_puzzle_sig,
+    grid_board_key,
+    normalize_pack_id,
+)
 from openflow.geometry import (
     Coord,
     build_grid_neighbors,
@@ -781,90 +788,135 @@ def generate_mirror_pack(
     cols: int = 6,
     seed: int = 20260401,
     title: str = "Mirror Symmetry",
+    cache: CacheSession | None = None,
 ) -> list[dict]:
     """Generate and write a verified FLPK v2 Mirror Symmetry pack."""
     rng = random.Random(seed)
     levels: list[dict] = []
     seen_sigs: set[bytes | str] = set()
+    owns_cache = cache is None
+    session = (
+        cache
+        if cache is not None
+        else CacheSession(pack_id=normalize_pack_id(output_path), replace_pack=True)
+    )
+    try:
+        for axis in VALID_MIRROR_AXES:
+            bkey = grid_board_key(rows, cols, fill_all=True, mode=f"mirror_{axis}")
+            axis_levels: list[dict] = []
+            attempts = 0
+            max_attempts = levels_per_axis * 800
+            while len(axis_levels) < levels_per_axis and attempts < max_attempts:
+                attempts += 1
+                num_colors = 6 if len(axis_levels) < (levels_per_axis * 2) // 3 else 8
+                part = generate_partition_mirror(
+                    rows=rows,
+                    cols=cols,
+                    num_colors=num_colors,
+                    axis=axis,
+                    fill_all=True,
+                    forbid_self_touch=True,
+                    min_path_len=3,
+                    rng=rng,
+                    max_nodes=8000,
+                    require_midline_crossing=(axis == MIRROR_AXIS_ROT180),
+                )
+                if part is None:
+                    continue
+                sol, endpoints = part
+                puzzle = endpoints_to_grid(rows, cols, endpoints)
+                sig = canonical_endpoint_signature(rows, cols, endpoints)
+                if sig in seen_sigs:
+                    continue
 
-    for axis in VALID_MIRROR_AXES:
-        axis_levels: list[dict] = []
-        attempts = 0
-        max_attempts = levels_per_axis * 800
-        while len(axis_levels) < levels_per_axis and attempts < max_attempts:
-            attempts += 1
-            num_colors = 6 if len(axis_levels) < (levels_per_axis * 2) // 3 else 8
-            part = generate_partition_mirror(
-                rows=rows,
-                cols=cols,
-                num_colors=num_colors,
-                axis=axis,
-                fill_all=True,
-                forbid_self_touch=True,
-                min_path_len=3,
-                rng=rng,
-                max_nodes=8000,
-                require_midline_crossing=(axis == MIRROR_AXIS_ROT180),
-            )
-            if part is None:
-                continue
-            sol, endpoints = part
-            puzzle = endpoints_to_grid(rows, cols, endpoints)
-            sig = canonical_endpoint_signature(rows, cols, endpoints)
-            if sig in seen_sigs:
-                continue
+                ok, _reason = verify_mirror_solution(sol, puzzle, rows, cols, axis)
+                if not ok:
+                    continue
 
-            ok, _reason = verify_mirror_solution(sol, puzzle, rows, cols, axis)
-            if not ok:
-                continue
+                psig = canonical_grid_puzzle_sig(rows, cols, endpoints, mirror_axis=axis)
+                verdict, _, _ = session.evaluate_solve(
+                    bkey,
+                    psig,
+                    uniqueness="unique",
+                    forbid_self_touch=True,
+                    strict_unique=True,
+                    max_solver_nodes=50000,
+                )
+                if verdict == "skip":
+                    continue
+                if verdict != "eligible":
+                    sols_strict, _nodes, hit_limit = solve_puzzle_mirror(
+                        rows,
+                        cols,
+                        endpoints,
+                        axis=axis,
+                        fill_all=True,
+                        forbid_self_touch=True,
+                        max_solutions=2,
+                        max_nodes=50000,
+                    )
+                    if hit_limit or len(sols_strict) != 1:
+                        session.record_solve(
+                            bkey,
+                            psig,
+                            solutions_strict=len(sols_strict),
+                            strict_capped=bool(hit_limit),
+                            max_nodes=50000,
+                        )
+                        continue
 
-            sols_strict, _nodes, hit_limit = solve_puzzle_mirror(
-                rows,
-                cols,
-                endpoints,
-                axis=axis,
-                fill_all=True,
-                forbid_self_touch=True,
-                max_solutions=2,
-                max_nodes=50000,
-            )
-            if hit_limit or len(sols_strict) != 1:
-                continue
+                    sols_loose, _nodes2, hit_limit2 = solve_puzzle_mirror(
+                        rows,
+                        cols,
+                        endpoints,
+                        axis=axis,
+                        fill_all=True,
+                        forbid_self_touch=False,
+                        max_solutions=2,
+                        max_nodes=50000,
+                    )
+                    session.record_solve(
+                        bkey,
+                        psig,
+                        solutions_strict=1,
+                        solutions_loose=len(sols_loose),
+                        loose_capped=bool(hit_limit2),
+                        max_nodes=50000,
+                    )
+                    if hit_limit2 or len(sols_loose) != 1:
+                        continue
 
-            sols_loose, _nodes2, hit_limit2 = solve_puzzle_mirror(
-                rows,
-                cols,
-                endpoints,
-                axis=axis,
-                fill_all=True,
-                forbid_self_touch=False,
-                max_solutions=2,
-                max_nodes=50000,
-            )
-            if hit_limit2 or len(sols_loose) != 1:
-                continue
+                lvl: dict = {
+                    "rows": rows,
+                    "cols": cols,
+                    "num_colors": num_colors,
+                    "fill_all": True,
+                    "forbid_self_touch": True,
+                    "puzzle": puzzle,
+                    "solutions": [sol],
+                    "endpoints": {str(c): [[p1[0], p1[1]], [p2[0], p2[1]]] for c, (p1, p2) in endpoints.items()},
+                    "mirror_axis": axis,
+                    "extra_tlvs": [(TLV_MIRROR_AXIS, encode_mirror_axis_tlv(axis))],
+                }
+                ckey = canonical_corpus_dedupe_key(lvl)
+                if session.has_emitted(ckey):
+                    continue
+                seen_sigs.add(sig)
+                session.record_emitted(ckey)
+                axis_levels.append(lvl)
 
-            seen_sigs.add(sig)
-            lvl: dict = {
-                "rows": rows,
-                "cols": cols,
-                "num_colors": num_colors,
-                "fill_all": True,
-                "forbid_self_touch": True,
-                "puzzle": puzzle,
-                "solutions": [sol],
-                "endpoints": {str(c): [[p1[0], p1[1]], [p2[0], p2[1]]] for c, (p1, p2) in endpoints.items()},
-                "mirror_axis": axis,
-                "extra_tlvs": [(TLV_MIRROR_AXIS, encode_mirror_axis_tlv(axis))],
-            }
-            axis_levels.append(lvl)
-
-        if len(axis_levels) < levels_per_axis:
-            raise RuntimeError(
-                f"Only generated {len(axis_levels)}/{levels_per_axis} mirror levels for axis={axis}"
-            )
-        axis_levels.sort(key=compute_fun_score)
-        levels.extend(axis_levels)
+            if len(axis_levels) < levels_per_axis:
+                raise RuntimeError(
+                    f"Only generated {len(axis_levels)}/{levels_per_axis} mirror levels for axis={axis}"
+                )
+            axis_levels.sort(key=compute_fun_score)
+            levels.extend(axis_levels)
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     pack_levels = [{k: v for k, v in lvl.items() if k != "mirror_axis"} for lvl in levels]
     raw = encode_pack_v2(pack_levels, title=title, fill_all=True, forbid_self_touch=True)

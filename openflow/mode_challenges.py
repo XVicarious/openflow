@@ -7,6 +7,13 @@ import random
 import struct
 from pathlib import Path
 
+from openflow.cache import (
+    CacheSession,
+    canonical_corpus_dedupe_key,
+    canonical_grid_puzzle_sig,
+    grid_board_key,
+    normalize_pack_id,
+)
 from openflow.generators import generate_partition_links_single_line
 from openflow.geometry import (
     Coord,
@@ -413,8 +420,20 @@ def generate_one_stroke_puzzle(
     rounds: int | None = None,
     require_unique_without_walls: bool = True,
     max_attempts: int = 200,
+    cache: CacheSession | None = None,
 ) -> dict | None:
     """Generate a strictly unique One-Stroke Challenge level built on generate_partition_links_single_line."""
+    bkey = (
+        grid_board_key(
+            rows,
+            cols,
+            fill_all=fill_all,
+            mode="one_stroke",
+            extra=f"nw={int(require_unique_without_walls)}",
+        )
+        if cache is not None
+        else b""
+    )
     for _ in range(max_attempts):
         part, sl_walls, sl_links, _steps, _capped = generate_partition_links_single_line(
             rows=rows,
@@ -445,36 +464,30 @@ def generate_one_stroke_puzzle(
         if not ok:
             continue
 
-        sols_strict, _n1, h1 = solve_one_stroke_puzzle(
-            rows,
-            cols,
-            endpoints,
-            sl_links,
-            fill_all=fill_all,
-            forbid_self_touch=True,
-            max_solutions=2,
-            max_nodes=60000,
-            walls=sl_walls,
+        psig = (
+            canonical_grid_puzzle_sig(
+                rows, cols, endpoints, walls=sl_walls, links=sl_links
+            )
+            if cache is not None
+            else b""
         )
-        if h1 or len(sols_strict) != 1 or sols_strict[0] != sol:
-            continue
+        need_solve = True
+        if cache is not None:
+            verdict, _, _ = cache.evaluate_solve(
+                bkey,
+                psig,
+                uniqueness="unique",
+                forbid_self_touch=True,
+                strict_unique=True,
+                max_solver_nodes=60000,
+            )
+            if verdict == "skip":
+                continue
+            if verdict == "eligible":
+                need_solve = False
 
-        sols_loose, _n2, h2 = solve_one_stroke_puzzle(
-            rows,
-            cols,
-            endpoints,
-            sl_links,
-            fill_all=fill_all,
-            forbid_self_touch=False,
-            max_solutions=2,
-            max_nodes=60000,
-            walls=sl_walls,
-        )
-        if h2 or len(sols_loose) != 1:
-            continue
-
-        if require_unique_without_walls:
-            sols_nowalls, _n3, h3 = solve_one_stroke_puzzle(
+        if need_solve:
+            sols_strict, _n1, h1 = solve_one_stroke_puzzle(
                 rows,
                 cols,
                 endpoints,
@@ -483,10 +496,73 @@ def generate_one_stroke_puzzle(
                 forbid_self_touch=True,
                 max_solutions=2,
                 max_nodes=60000,
-                walls=None,
+                walls=sl_walls,
             )
-            if h3 or len(sols_nowalls) != 1:
+            if h1 or len(sols_strict) != 1 or sols_strict[0] != sol:
+                if cache is not None:
+                    cache.record_solve(
+                        bkey,
+                        psig,
+                        solutions_strict=len(sols_strict),
+                        strict_capped=bool(h1),
+                        max_nodes=60000,
+                    )
                 continue
+
+            sols_loose, _n2, h2 = solve_one_stroke_puzzle(
+                rows,
+                cols,
+                endpoints,
+                sl_links,
+                fill_all=fill_all,
+                forbid_self_touch=False,
+                max_solutions=2,
+                max_nodes=60000,
+                walls=sl_walls,
+            )
+            if h2 or len(sols_loose) != 1:
+                if cache is not None:
+                    cache.record_solve(
+                        bkey,
+                        psig,
+                        solutions_strict=1,
+                        solutions_loose=len(sols_loose),
+                        loose_capped=bool(h2),
+                        max_nodes=60000,
+                    )
+                continue
+
+            if require_unique_without_walls:
+                sols_nowalls, _n3, h3 = solve_one_stroke_puzzle(
+                    rows,
+                    cols,
+                    endpoints,
+                    sl_links,
+                    fill_all=fill_all,
+                    forbid_self_touch=True,
+                    max_solutions=2,
+                    max_nodes=60000,
+                    walls=None,
+                )
+                if h3 or len(sols_nowalls) != 1:
+                    if cache is not None:
+                        cache.record_solve(
+                            bkey,
+                            psig,
+                            solutions_strict=2 if len(sols_nowalls) > 1 else 0,
+                            strict_capped=bool(h3),
+                            max_nodes=60000,
+                        )
+                    continue
+
+            if cache is not None:
+                cache.record_solve(
+                    bkey,
+                    psig,
+                    solutions_strict=1,
+                    solutions_loose=1,
+                    max_nodes=60000,
+                )
 
         lvl: dict = {
             "rows": rows,
@@ -515,43 +591,59 @@ def generate_one_stroke_pack(
     cols: int = 6,
     seed: int = 20260403,
     title: str = "One-Stroke Challenge",
+    cache: CacheSession | None = None,
 ) -> list[dict]:
     """Generate and write a verified FLPK v2 One-Stroke Challenge pack."""
     rng = random.Random(seed)
     levels: list[dict] = []
     seen_sigs: set[bytes | str] = set()
     color_cycle = [4, 5, 6, 5, 6]
+    owns_cache = cache is None
+    session = (
+        cache
+        if cache is not None
+        else CacheSession(pack_id=normalize_pack_id(output_path), replace_pack=True)
+    )
+    try:
+        attempts = 0
+        max_attempts = count * 80
+        while len(levels) < count and attempts < max_attempts:
+            num_colors = color_cycle[attempts % len(color_cycle)]
+            attempts += 1
+            lvl = generate_one_stroke_puzzle(
+                rows=rows,
+                cols=cols,
+                num_colors=num_colors,
+                rng=rng,
+                fill_all=True,
+                forbid_self_touch=True,
+                min_path_len=3,
+                require_unique_without_walls=True,
+                max_attempts=40,
+                cache=session,
+            )
+            if lvl is None:
+                continue
+            eps: dict[int, tuple[Coord, Coord]] = {
+                int(k): ((int(v[0][0]), int(v[0][1])), (int(v[1][0]), int(v[1][1])))
+                for k, v in lvl["endpoints"].items()
+            }
+            sig = canonical_endpoint_signature(rows, cols, eps)
+            ckey = canonical_corpus_dedupe_key(lvl)
+            if sig in seen_sigs or session.has_emitted(ckey):
+                continue
+            seen_sigs.add(sig)
+            session.record_emitted(ckey)
+            levels.append(lvl)
 
-    attempts = 0
-    max_attempts = count * 80
-    while len(levels) < count and attempts < max_attempts:
-        num_colors = color_cycle[attempts % len(color_cycle)]
-        attempts += 1
-        lvl = generate_one_stroke_puzzle(
-            rows=rows,
-            cols=cols,
-            num_colors=num_colors,
-            rng=rng,
-            fill_all=True,
-            forbid_self_touch=True,
-            min_path_len=3,
-            require_unique_without_walls=True,
-            max_attempts=40,
-        )
-        if lvl is None:
-            continue
-        eps: dict[int, tuple[Coord, Coord]] = {
-            int(k): ((int(v[0][0]), int(v[0][1])), (int(v[1][0]), int(v[1][1])))
-            for k, v in lvl["endpoints"].items()
-        }
-        sig = canonical_endpoint_signature(rows, cols, eps)
-        if sig in seen_sigs:
-            continue
-        seen_sigs.add(sig)
-        levels.append(lvl)
-
-    if len(levels) < count:
-        raise RuntimeError(f"Only generated {len(levels)}/{count} One-Stroke Challenge levels")
+        if len(levels) < count:
+            raise RuntimeError(f"Only generated {len(levels)}/{count} One-Stroke Challenge levels")
+        if owns_cache and session.db is not None:
+            session.flush()
+            session.db.replace_pack_corpus(session.pack_id, session._session_emitted)
+    finally:
+        if owns_cache:
+            session.close()
 
     levels.sort(key=compute_fun_score)
     raw = encode_pack_v2(levels, title=title, fill_all=True, forbid_self_touch=True)
