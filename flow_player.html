@@ -135,10 +135,12 @@
         <div class="grid grid-cols-2 gap-1.5 text-[11px]">
           <select id="packDifficultyFilter" aria-label="Filter packs by difficulty" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-300 focus:outline-none focus:border-indigo-500">
             <option value="all">All difficulties</option>
+            <option value="Very Easy">Very Easy</option>
             <option value="Easy">Easy</option>
             <option value="Medium">Medium</option>
             <option value="Hard">Hard</option>
             <option value="Expert">Expert</option>
+            <option value="Master">Master</option>
           </select>
           <select id="packScopeFilter" aria-label="Filter packs by length or status" class="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-[11px] text-zinc-300 focus:outline-none focus:border-indigo-500">
             <option value="all">All packs</option>
@@ -5106,15 +5108,36 @@
         title.textContent = entry.title || id;
         const meta = document.createElement('div');
         meta.className = 'text-[11px] font-mono text-zinc-400 truncate mt-0.5';
-        const parts = [];
-        if (entry.levels) parts.push(`${solvedCnt}/${entry.levels}`);
-        if (Array.isArray(entry.sizes) && entry.sizes.length) parts.push(entry.sizes.join(', '));
-        if (entry.difficulty) parts.push(entry.difficulty);
-        if (entry.fill_all === false) parts.push('partial');
-        if (isSamplePack(entry) && !String(entry.title || '').toLowerCase().includes('sample')) parts.push('sample');
+        const diffTint = {
+          'Very Easy': 'text-cyan-300',
+          Easy: 'text-emerald-300',
+          Medium: 'text-zinc-300',
+          Hard: 'text-amber-300',
+          Expert: 'text-rose-200',
+          Master: 'text-indigo-400 font-semibold',
+        };
+        const appendSep = () => {
+          if (meta.childNodes.length) meta.appendChild(document.createTextNode(' · '));
+        };
+        const appendPart = (txt, cls = '') => {
+          appendSep();
+          if (cls) {
+            const sp = document.createElement('span');
+            sp.className = cls;
+            sp.textContent = txt;
+            meta.appendChild(sp);
+          } else {
+            meta.appendChild(document.createTextNode(txt));
+          }
+        };
+        if (entry.levels) appendPart(`${solvedCnt}/${entry.levels}`);
+        if (Array.isArray(entry.sizes) && entry.sizes.length) appendPart(entry.sizes.join(', '));
+        if (entry.difficulty) appendPart(entry.difficulty, diffTint[entry.difficulty] || '');
+        if (entry.fill_all === false) appendPart('partial');
+        if (isSamplePack(entry) && !String(entry.title || '').toLowerCase().includes('sample')) appendPart('sample');
         const sz = formatBytes(entry.bytes);
-        if (sz) parts.push(sz);
-        meta.textContent = parts.join(' · ') || entry.file;
+        if (sz) appendPart(sz);
+        if (!meta.childNodes.length) meta.textContent = entry.file;
         left.appendChild(title);
         left.appendChild(meta);
 

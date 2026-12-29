@@ -1387,6 +1387,32 @@ def test_required_edges_and_new_shapes() -> None:
     assert any(tag == pack_levels.TLV_TOPO_REQUIRED for tag, _, _ in decoded["topologies"][0]["tlvs"])
 
 
+def test_recalibrated_6tier_difficulty_ordering() -> None:
+    manifest = json.loads((ROOT / "packs" / "manifest.json").read_text(encoding="utf-8"))
+    by_id = {entry["id"]: entry for entry in manifest["packs"]}
+
+    assert by_id["kids-4x4"]["difficulty"] == "Very Easy"
+    assert by_id["kids-4x4"]["avg_fun_score"] < 25.0
+
+    std5 = by_id["standard-5x5"]
+    std5_tier = pack_levels.DIFFICULTY_TIER_IDS[std5["difficulty"]]
+    for harder_id in (
+        "cube3d-4x4",
+        "torus3d-sample",
+        "mobius3d-sample",
+        "voxel3d-sample",
+        "celtic-knots",
+    ):
+        entry = by_id[harder_id]
+        assert entry["avg_fun_score"] > std5["avg_fun_score"], f"{harder_id} score <= standard-5x5"
+        assert pack_levels.DIFFICULTY_TIER_IDS[entry["difficulty"]] > std5_tier, (
+            f"{harder_id} ({entry['difficulty']}) not in higher tier than standard-5x5 ({std5['difficulty']})"
+        )
+
+    assert by_id["standard-16x16"]["difficulty"] == "Master"
+
+
+
 
 
 

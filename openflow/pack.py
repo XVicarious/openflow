@@ -1029,7 +1029,7 @@ def encode_pack_v2(
             turns = min(65535, int(m.get("total_turns", 0)))
             nodes = int(m.get("solver_nodes", 0))
             fscore = float(m.get("fun_score", 0.0))
-            tier = {"Easy": 0, "Medium": 1, "Hard": 2, "Expert": 3}.get(difficulty_label(fscore), 0)
+            tier = DIFFICULTY_TIER_IDS.get(difficulty_label(fscore), 0)
             tlvs.append((TLV_METRICS, V2_METRICS_STRUCT.pack(turns, nodes, min(65535, round(fscore * 100)), tier)))
         if lvl.get("par_moves") is not None or lvl.get("target_time_s") is not None:
             tlvs.append((TLV_PAR_TIME, V2_PAR_TIME_STRUCT.pack(int(lvl.get("par_moves", 0)), int(lvl.get("target_time_s", 0)))))
@@ -1382,7 +1382,12 @@ def build_manifest(packs_dir: Path) -> dict:
                     size_set.add(f"{lvl['rows']}x{lvl['cols']}")
                 else:
                     size_set.add(topos[lvl["topology_index"]]["name"])
-                if isinstance(lvl.get("metrics"), dict) and "fun_score" in lvl["metrics"]:
+                if (
+                    not lvl.get("has_solution")
+                    and isinstance(lvl.get("metrics"), dict)
+                    and "total_turns" not in lvl["metrics"]
+                    and "fun_score" in lvl["metrics"]
+                ):
                     scores.append(float(lvl["metrics"]["fun_score"]))
                 else:
                     scores.append(_compute_v2_level_fun_score(lvl, topos))
@@ -1750,28 +1755,97 @@ def audit_levels(levels: list[dict], size: str | None = None) -> dict:
     }
 
 
+DIFFICULTY_TIERS: tuple[str, ...] = (
+    "Very Easy",
+    "Easy",
+    "Medium",
+    "Hard",
+    "Expert",
+    "Master",
+)
+DIFFICULTY_TIER_IDS: dict[str, int] = {name: idx for idx, name in enumerate(DIFFICULTY_TIERS)}
+
+
 def difficulty_label(score: float) -> str:
-    """Bucket a fun/difficulty score into a player-facing tier."""
-    if score < 35.0:
+    """Bucket a fun/difficulty score into one of 6 player-facing tiers."""
+    if score < 25.0:
+        return "Very Easy"
+    if score < 38.0:
         return "Easy"
-    if score < 45.0:
+    if score < 52.0:
         return "Medium"
-    if score < 55.0:
+    if score < 66.0:
         return "Hard"
-    return "Expert"
+    if score < 80.0:
+        return "Expert"
+    return "Master"
+
+
+def _has_non_orientable_warps(rows: int, cols: int, warps: list) -> bool:
+    """Return True if boundary warps wrap opposite edges with inverted orientation (Mobius/Klein)."""
+    if len(warps) < 2 or rows < 2 or cols < 2:
+        return False
+    horiz: list[tuple[int, int]] = []
+    vert: list[tuple[int, int]] = []
+    for w in warps:
+        if not isinstance(w, (list, tuple)) or len(w) < 2:
+            continue
+        p1, p2 = w[0], w[1]
+        if not (isinstance(p1, (list, tuple)) and isinstance(p2, (list, tuple)) and len(p1) >= 2 and len(p2) >= 2):
+            continue
+        r1, c1 = int(p1[0]), int(p1[1])
+        r2, c2 = int(p2[0]), int(p2[1])
+        if {c1, c2} == {0, cols - 1}:
+            horiz.append((r1, r2) if c1 == 0 else (r2, r1))
+        if {r1, r2} == {0, rows - 1}:
+            vert.append((c1, c2) if r1 == 0 else (c2, c1))
+    for pairs in (horiz, vert):
+        if len(pairs) >= 2:
+            pairs.sort()
+            if pairs[0][1] > pairs[-1][1]:
+                return True
+    return False
+
+
+def _mode_complexity_bonus(lvl: dict) -> float:
+    """Shared cognitive-load bonus for rule-twist modes and multi-layer boards."""
+    axis = lvl.get("mirror_axis")
+    mirror_bonus = 12.0 if axis == 3 else (5.0 if axis in (1, 2) else 0.0)
+    prism_nodes = lvl.get("prism_nodes") or []
+    prism_bonus = max(8.0, len(prism_nodes) * 4.0) if prism_nodes else 0.0
+    directed_bonus = min(18.0, len(lvl.get("directed_edges") or []) * 1.2)
+    hints_bonus = min(12.0, len(lvl.get("length_hints") or {}) * 1.0)
+    partial_bonus = 8.0 if lvl.get("fill_all", True) is False else 0.0
+    stroke_bonus = 10.0 if lvl.get("mode") == "one_stroke" else 0.0
+    layers = int(lvl.get("layer_count") or 1)
+    voxel_bonus = (12.0 + 2.5 * (layers - 2)) if layers >= 2 else 0.0
+    return (
+        mirror_bonus
+        + prism_bonus
+        + directed_bonus
+        + hints_bonus
+        + partial_bonus
+        + stroke_bonus
+        + voxel_bonus
+    )
 
 
 def _compute_v2_level_fun_score(lvl: dict, topologies: list[dict]) -> float:
-    """Compute a fallback fun/difficulty score for FLPK v2 levels lacking TLV_METRICS."""
+    """Compute calibrated 6-tier fun/difficulty score for an FLPK v2 level."""
     cells = lvl["cells"]
     if lvl["board_kind"] == "grid":
         rows, cols = int(lvl["rows"]), int(lvl["cols"])
         puzzle = [[-1] * cols for _ in range(rows)]
         sol = [[-1] * cols for _ in range(rows)]
+        blocked: list[list[int]] = []
         for idx, b in enumerate(cells):
-            if b == VOID_BYTE or b == EMPTY_BYTE:
-                continue
             r, c = divmod(idx, cols)
+            if b == VOID_BYTE:
+                puzzle[r][c] = -2
+                blocked.append([r, c])
+                continue
+            if b == EMPTY_BYTE:
+                continue
             color = b & 0x7F
             sol[r][c] = color
             if b & ENDPOINT_BIT:
@@ -1779,8 +1853,11 @@ def _compute_v2_level_fun_score(lvl: dict, topologies: list[dict]) -> float:
         tmp = {
             "rows": rows,
             "cols": cols,
+            "fill_all": lvl.get("fill_all", True),
+            "mode": lvl.get("mode"),
             "puzzle": puzzle,
-            "solutions": [sol],
+            "solutions": [sol] if lvl.get("has_solution", True) else [],
+            "blocked": blocked,
             "walls": lvl.get("walls") or [],
             "warps": lvl.get("warps") or [],
             "links": lvl.get("links") or [],
@@ -1790,15 +1867,19 @@ def _compute_v2_level_fun_score(lvl: dict, topologies: list[dict]) -> float:
             "prism_nodes": lvl.get("prism_nodes") or [],
             "mirror_axis": lvl.get("mirror_axis"),
             "layer_count": lvl.get("layer_count"),
+            "metrics": lvl.get("metrics"),
         }
         return compute_fun_score(tmp)
 
     topo = topologies[int(lvl["topology_index"])]
-    n_cells = len(cells)
-    area = max(1, n_cells)
-    adj: list[list[int]] = [[] for _ in range(n_cells)]
+    n_total = len(cells)
+    active_cells = sum(1 for b in cells if b != VOID_BYTE)
+    n_cells = max(1, active_cells)
+    norm_area = max(25, n_cells)
+    size_bonus = max(0.0, (n_cells - 25) * 0.18)
+    adj: list[list[int]] = [[] for _ in range(n_total)]
     for u, v in topo["edges"]:
-        if 0 <= u < n_cells and 0 <= v < n_cells:
+        if 0 <= u < n_total and 0 <= v < n_total:
             adj[u].append(v)
             adj[v].append(u)
     ep_cells = 0
@@ -1811,46 +1892,56 @@ def _compute_v2_level_fun_score(lvl: dict, topologies: list[dict]) -> float:
             ep_cells += 1
             if len(adj[i]) >= 4:
                 interior_eps += 1
-    # Estimate bendiness via same-color neighbor pairs plus topology complexity bonus.
+    # Estimate bendiness via same-color neighbor pairs (or TLV_METRICS fallback if solution stripped).
     turns = 0
-    for i, col in enumerate(colors):
-        if col < 0:
-            continue
-        same_n = [nb for nb in adj[i] if colors[nb] == col]
-        if len(same_n) == 2:
-            cx, cy = topo["centers"][i]
-            x1, y1 = topo["centers"][same_n[0]]
-            x2, y2 = topo["centers"][same_n[1]]
-            v1x, v1y = x1 - cx, y1 - cy
-            v2x, v2y = x2 - cx, y2 - cy
-            mag = ((v1x * v1x + v1y * v1y) * (v2x * v2x + v2y * v2y)) ** 0.5
-            if mag > 1e-6 and (v1x * v2x + v1y * v2y) / mag > -0.85:
-                turns += 1
+    if lvl.get("has_solution", True):
+        for i, col in enumerate(colors):
+            if col < 0:
+                continue
+            same_n = [nb for nb in adj[i] if colors[nb] == col]
+            if len(same_n) == 2:
+                cx, cy = topo["centers"][i]
+                x1, y1 = topo["centers"][same_n[0]]
+                x2, y2 = topo["centers"][same_n[1]]
+                v1x, v1y = x1 - cx, y1 - cy
+                v2x, v2y = x2 - cx, y2 - cy
+                mag = ((v1x * v1x + v1y * v1y) * (v2x * v2x + v2y * v2y)) ** 0.5
+                if mag > 1e-6 and (v1x * v2x + v1y * v2y) / mag > -0.85:
+                    turns += 1
+    elif isinstance(lvl.get("metrics"), dict) and isinstance(lvl["metrics"].get("total_turns"), (int, float)):
+        turns = int(lvl["metrics"]["total_turns"])
     interior_ratio = (interior_eps / ep_cells) if ep_cells else 0.0
     topo_tags = {int(entry[0]) for entry in (topo.get("tlvs") or [])}
-    topo_bonus = 6.0 if TLV_TOPO_MESH3D in topo_tags else 3.0
-    if TLV_TOPO_LAYER_Z in topo_tags:
-        topo_bonus += 4.0
+    topo_name = str(topo.get("name") or "").lower()
+    topo_bonus = 14.0 if TLV_TOPO_MESH3D in topo_tags else 3.0
+    if "mobius" in topo_name or "klein" in topo_name:
+        topo_bonus += 10.0
+    if "torus3d" in topo_name:
+        topo_bonus += 12.0
+    if TLV_TOPO_LAYER_Z in topo_tags and not lvl.get("layer_count"):
+        topo_bonus += 12.0
     feat_bonus = (
         len(lvl.get("edge_walls") or []) * 0.4
         + len(lvl.get("warps") or []) * 0.6
         + len(lvl.get("links") or []) * 0.8
-        + len(lvl.get("graph_bridges") or []) * 1.5
-        + len(lvl.get("directed_edges") or []) * 0.7
-        + len(lvl.get("length_hints") or {}) * 0.5
-        + len(lvl.get("prism_nodes") or []) * 1.5
-        + (3.0 if lvl.get("mirror_axis") else 0.0)
-        + (4.0 if (lvl.get("layer_count") or 1) >= 2 else 0.0)
+        + len(lvl.get("graph_bridges") or []) * 4.0
+        + _mode_complexity_bonus(lvl)
         + topo_bonus
+        + size_bonus
     )
-    return round((turns / area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
+    return round((turns / norm_area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
 
 
 def compute_fun_score(lvl: dict) -> float:
-    """Heuristic curation score (higher = richer/harder puzzle)."""
+    """Heuristic curation & 6-tier difficulty score (higher = richer/harder puzzle)."""
     rows, cols = int(lvl["rows"]), int(lvl["cols"])
     puzzle = lvl["puzzle"]
-    area = max(1, rows * cols)
+    blocked_set = {
+        (int(b[0]), int(b[1]))
+        for b in (lvl.get("blocked") or [])
+        if isinstance(b, (list, tuple)) and len(b) >= 2
+    }
+    active_cells = 0
     ep_cells = 0
     interior_eps = 0
     rows_m1 = rows - 1
@@ -1859,10 +1950,17 @@ def compute_fun_score(lvl: dict) -> float:
         puz_r = puzzle[r]
         is_int_r = 0 < r < rows_m1
         for c in range(cols):
-            if puz_r[c] >= 0:
+            v = puz_r[c]
+            if v == -2 or (r, c) in blocked_set:
+                continue
+            active_cells += 1
+            if v >= 0:
                 ep_cells += 1
                 if is_int_r and 0 < c < cols_m1:
                     interior_eps += 1
+    n_cells = max(1, active_cells)
+    norm_area = max(25, n_cells)
+    size_bonus = max(0.0, (n_cells - 25) * 0.18)
     interior_ratio = (interior_eps / ep_cells) if ep_cells else 0.0
     turns = 0
     sols = lvl.get("solutions") or []
@@ -1881,18 +1979,20 @@ def compute_fun_score(lvl: dict) -> float:
                     (sol_up is not None and sol_up[c] == v) or (sol_dn is not None and sol_dn[c] == v)
                 ):
                     turns += 1
+    elif isinstance(lvl.get("metrics"), dict) and isinstance(lvl["metrics"].get("total_turns"), (int, float)):
+        turns = int(lvl["metrics"]["total_turns"])
+    warps = lvl.get("warps") or []
+    non_orient_bonus = 10.0 if _has_non_orientable_warps(rows, cols, warps) else 0.0
     feat_bonus = (
         len(lvl.get("walls") or []) * 0.4
-        + len(lvl.get("warps") or []) * 0.6
+        + len(warps) * 0.6
         + len(lvl.get("links") or []) * 0.8
         + len(lvl.get("bridges") or []) * 1.5
-        + len(lvl.get("directed_edges") or []) * 0.7
-        + len(lvl.get("length_hints") or {}) * 0.5
-        + len(lvl.get("prism_nodes") or []) * 1.5
-        + (3.0 if lvl.get("mirror_axis") else 0.0)
-        + (4.0 if (lvl.get("layer_count") or 1) >= 2 else 0.0)
+        + non_orient_bonus
+        + _mode_complexity_bonus(lvl)
+        + size_bonus
     )
-    return round((turns / area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
+    return round((turns / norm_area) * 100.0 + interior_ratio * 20.0 + feat_bonus, 2)
 
 
 def main() -> None:

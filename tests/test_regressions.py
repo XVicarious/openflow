@@ -225,13 +225,17 @@ def test_flpk_v2_all_tlvs_unknown_preservation_and_void() -> None:
 
 
 def test_difficulty_label_and_audit_d4_dedupe() -> None:
-    assert pack.difficulty_label(0.0) == "Easy"
-    assert pack.difficulty_label(34.99) == "Easy"
-    assert pack.difficulty_label(35.0) == "Medium"
-    assert pack.difficulty_label(44.99) == "Medium"
-    assert pack.difficulty_label(45.0) == "Hard"
-    assert pack.difficulty_label(54.99) == "Hard"
-    assert pack.difficulty_label(55.0) == "Expert"
+    assert pack.difficulty_label(0.0) == "Very Easy"
+    assert pack.difficulty_label(24.99) == "Very Easy"
+    assert pack.difficulty_label(25.0) == "Easy"
+    assert pack.difficulty_label(37.99) == "Easy"
+    assert pack.difficulty_label(38.0) == "Medium"
+    assert pack.difficulty_label(51.99) == "Medium"
+    assert pack.difficulty_label(52.0) == "Hard"
+    assert pack.difficulty_label(65.99) == "Hard"
+    assert pack.difficulty_label(66.0) == "Expert"
+    assert pack.difficulty_label(79.99) == "Expert"
+    assert pack.difficulty_label(80.0) == "Master"
 
     base = {
         "rows": 3,
@@ -425,8 +429,8 @@ def test_flpk_v2_novel_tlvs_roundtrip_dicts_and_fun_scores() -> None:
     assert dicts[3]["mirror_axis"] == 2
     assert dicts[3]["layer_count"] == 2
 
-    # Fun-score bonuses: +0.7*2 (directed) +0.5*2 (hints) +1.5*2 (prisms) +3.0 (mirror) +4.0 (layers) = +12.4
-    expected_grid_delta = round(0.7 * 2 + 0.5 * 2 + 1.5 * 2 + 3.0 + 4.0, 2)
+    # Fun-score bonuses on grid_rich: +1.2*2 (directed) +1.0*2 (hints) +4.0*2 (prisms) +5.0 (H-mirror) +12.0 (2 layers) = +29.4
+    expected_grid_delta = round(1.2 * 2 + 1.0 * 2 + 4.0 * 2 + 5.0 + 12.0, 2)
     assert round(pack.compute_fun_score(dicts[3]) - pack.compute_fun_score(dicts[2]), 2) == expected_grid_delta
     assert round(
         pack._compute_v2_level_fun_score(r_rich_dec, topos)
@@ -434,8 +438,8 @@ def test_flpk_v2_novel_tlvs_roundtrip_dicts_and_fun_scores() -> None:
         2,
     ) == expected_grid_delta
 
-    # Topology level also has +1.5*1 graph_bridges on top of +12.4 = +13.9
-    expected_topo_delta = round(expected_grid_delta + 1.5, 2)
+    # Topology level g_rich has rot180 mirror (+12.0 vs +5.0), one_stroke (+10.0), and 1 graph_bridge (+4.0) = +50.4
+    expected_topo_delta = round(1.2 * 2 + 1.0 * 2 + 4.0 * 2 + 12.0 + 12.0 + 10.0 + 4.0, 2)
     assert round(
         pack._compute_v2_level_fun_score(g_rich_dec, topos)
         - pack._compute_v2_level_fun_score(g_base_dec, topos),
