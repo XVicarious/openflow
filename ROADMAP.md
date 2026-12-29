@@ -44,25 +44,29 @@ Tracking completed work and remaining future ideas.
   - `.github/workflows/pages.yml` deployed on `setup-python@v6`, `upload-pages-artifact@v4`, `deploy-pages@v4`.
   - Automated `pytest` suite (**204 total tests**: 176 unit/regression/property/server tests, 18 headless Chromium Playwright E2E tests, and 10 benchmarks), `pyright` type checking, inline JS `node --check`, and `ruff` linting.
 
-## v1.0.0 Launch
+## v1.0.0 Launch (`v1.0.0-rc.1`..`rc.N` testing → Saturday `v1.0.0`)
 
-Detailed specs and pack lineup live in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+Detailed specs, schemas, and pack lineup live in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
 - [x] Remove legacy Daily/Weekly buttons from v1.0 UI (backend kept dormant for 1.1+ redesign).
-- [ ] Build version badge for self-hosted Docker / server.
+- [ ] Build version badge for self-hosted Docker / server (`v1.0.0-rc.1`..`v1.0.0` tag support).
 - [ ] Deployment & environment edge-case audit (CSP, `BASE_PATH` / SW bugs, gzip, `file://`, mobile PWA).
 - [ ] Recalibrate difficulty ratings (6 tiers: `Very Easy` to `Master`).
-- [ ] Redesign `flow-gen` CLI with subcommands, registry, wizard, and full mode coverage (deprecate legacy flat flags with migration hint).
-- [ ] Finalize 1.0 pack lineup (43 full D4 packs ready; expand Tier B grid shoe-ins; keep cut/untested novel modes as `-sample` teasers).
-- [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`) & external full-pack hosting.
+- [ ] Achievements UI overhaul (`#achievementsModal`, progress bars, unlock toast) & expanded `1.0` catalog.
+- [ ] Unified static SQLite generation cache DB (`<repo>/.cache/openflow_cache.db`, all generators, hard `pytest` isolation — strictly before pack generation).
+- [ ] Redesign `flow-gen` CLI with subcommands, registry, `cache` commands, wizard, and legacy deprecation hints.
+- [ ] Fresh `FLPK v2` 1.0 pack regeneration (**42** Tier A D4 packs + Tier B shoe-ins + `-sample` teasers; move `mega-5x5` to `tests/fixtures/`).
+- [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`), external full-pack hosting, and code hygiene / readability / docstrings pass.
+- [ ] Cut `v1.0.0-rc.1` (`1.0.0rc1`), iterate `rc.2+` during weekday playtesting, and tag **`v1.0.0`** on Saturday.
 
-## Post-1.0 (1.1+)
+## Post-1.0 (1.1+, Week-by-Week)
 
-- [ ] Pack filtering follow-ups (`Knots`/`Partial` tabs, multi-tag combo matching).
-- [ ] Per-level solve timer (normal levels; invalidated by Peek or Hint).
-- [ ] Daily / Weekly / Monthly challenge tracks (difficulty-budgeted, streaks, achievements, leaderboards, better UI).
-- [ ] Mirror Symmetry rethink (`openflow/mode_mirror.py`).
-- [ ] Multi-solution discovery mode (`fill_all=True` and `fill_all=False` kept separate; grid-size-scaled cap).
-- [ ] Promote playtested teaser packs to full ≥ 120-level packs.
-- [ ] *(In progress elsewhere)* Fog of war / spotlight mode.
-- [ ] *(In progress elsewhere)* Python GUI frontend.
+- [ ] **Week 1** — Per-level solve timer (normal levels; invalidated by Peek or Hint) + speed achievements.
+- [ ] **Week 2** — Daily / Weekly / Monthly challenge tracks (difficulty-budgeted, streaks, achievements, leaderboards, better UI).
+- [ ] **Week 3** — Pack Wave 1 (`partial-6x6/8x8`, `shapes-hex-r3..r5`, `shapes-amoeba-7x7`, `shapes-party-animals` → ≥ 120) + pack filtering follow-ups (`Partial` tab, multi-tag combo matching).
+- [ ] **Week 4** — Pack Wave 2: playtest & promote rule-twist grids (`directed-6x6`, `numbered-6x6`, `one-stroke-6x6`, optional `rainbow-progression` / `extreme-14x16` → ≥ 120).
+- [ ] **Week 5** — Mirror Symmetry rethink (`openflow/mode_mirror.py`) + full ≥ 120-level Mirror pack.
+- [ ] **Week 6** — Pack Wave 3: playtest UX & promote crossing knots, prisms, and 3D modes (`celtic-knots`, `prism-6x6`, `cube3d-4x4`, passing 3D samples → ≥ 120) + `Knots` tab check.
+- [ ] **Week 7** — Multi-solution discovery mode (`fill_all=True` and `fill_all=False` kept separate; grid-size-scaled cap).
+- [ ] *(In progress elsewhere — merge when ready)* Fog of war / spotlight mode.
+- [ ] *(Optional / in progress elsewhere)* Python GUI frontend.

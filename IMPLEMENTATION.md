@@ -4,16 +4,18 @@ Detailed technical blueprint for every remaining item in [ROADMAP.md](ROADMAP.md
 
 ---
 
-## Release Scope: v1.0.0 vs Post-1.0
+## Release Scope: v1.0.0 (`v1.0.0-rc.1` → Saturday `v1.0.0`) vs Post-1.0
 
 ```mermaid
 flowchart LR
-  V1A["v1.0.0 A: Fixes & Metadata<br/>(Items 1, 2, 4)"]
-  V1B["v1.0.0 B: Tooling<br/>(Item 11: CLI Refactor)"]
-  V1C["v1.0.0 C: 1.0 Pack Lineup<br/>(Item 9: Tier A + B, Teasers)"]
-  V1D["v1.0.0 D: Repo Layout<br/>(Item 10: Monorepo Split)"]
-  POST["Post-1.0 (1.1+)<br/>(Items 3, 5, 6, 7, 8 + GUI + FoW)"]
-  V1A --> V1B --> V1C --> V1D --> POST
+  V1A["v1.0 A: Fixes, Difficulty<br/>& Achievements UI (#1, #2, #4, #13)"]
+  V1B["v1.0 B: Static SQLite Cache<br/>& CLI Refactor (#12, #11)"]
+  V1C["v1.0 C: Fresh FLPK v2<br/>1.0 Packs (#9: 42 Tier A + B)"]
+  V1D["v1.0 D: Monorepo Split +<br/>Code Hygiene (#10, #14)"]
+  RC["v1.0.0-rc.1..rc.N<br/>Weekday Testing"]
+  GA["Saturday Launch<br/>v1.0.0"]
+  POST["Post-1.0 (7 Weeks)<br/>(#5, #6, #3, #7, #8, Pack Waves)"]
+  V1A --> V1B --> V1C --> V1D --> RC --> GA --> POST
 ```
 
 | Release | # | Item | Primary Areas | Size |
@@ -21,20 +23,56 @@ flowchart LR
 | **v1.0.0** | 1 | Build version badge (Docker / server) | `Dockerfile`, `docker-compose.yml`, `openflow_server/app.py`, `tests/test_server.py` | S |
 | **v1.0.0** | 2 | Deployment & environment edge-case audit | `flow_player.html`, `service-worker.js`, `openflow_server/app.py`, docs | S–M |
 | **v1.0.0** | 4 | Recalibrate difficulty ratings (6 tiers) | `openflow/pack.py`, `flow_player.html`, `packs/manifest.json` | M |
-| **v1.0.0** | 11 | Unified `flow-gen` CLI redesign | `openflow/cli.py`, `openflow/cli_registry.py`, `flow_generator.py`, `pyproject.toml` | M–L |
-| **v1.0.0** | 9 | Curated 1.0 pack lineup (43 ready + Tier B; cut modes ship as `-sample` teasers) | `packs/`, generator modules | L |
-| **v1.0.0** | 10 | Monorepo module layout & pack hosting | repo root, CI, Pages, Docker, imports | XL (refactor) |
-| **1.1+** | 3 | Pack filtering follow-ups | `flow_player.html`, `openflow/pack.py` | S |
-| **1.1+** | 5 | Per-level solve timer (normal levels) | `flow_player.html`, `openflow_server/{schema.sql,db.py,app.py}` | M |
-| **1.1+** | 6 | Daily / Weekly / Monthly challenge tracks | `flow_player.html`, `openflow_server/{schema.sql,achievements.py,db.py,app.py}` | L |
-| **1.1+** | 7 | Mirror Symmetry rethink | `openflow/mode_mirror.py`, `flow_player.html` | L |
+| **v1.0.0** | 13 | Achievements UI overhaul & expanded `1.0` catalog | `flow_player.html`, `openflow_server/achievements.py` | M |
+| **v1.0.0** | 12 | Unified static SQLite generation cache DB *(before pack gen)* | `openflow/cache.py`, `flow_generator.py`, all `openflow/` generators, `tests/conftest.py` | M–L |
+| **v1.0.0** | 11 | Unified `flow-gen` CLI redesign (incl. `flow-gen cache`) | `openflow/cli.py`, `openflow/cli_registry.py`, `flow_generator.py`, `pyproject.toml` | M–L |
+| **v1.0.0** | 9 | Fresh `FLPK v2` 1.0 pack regeneration (**42** Tier A + Tier B + teasers; `mega-5x5` → `tests/fixtures/`) | `packs/`, `tests/fixtures/`, generator modules | L |
+| **v1.0.0** | 10 | Monorepo module layout & external pack hosting | repo root, CI, Pages, Docker, imports | XL |
+| **v1.0.0** | 14 | Code hygiene, human readability, comments & docstrings *(with #10/#11)* | all modules (`flow_player.html`, `openflow/`, `openflow_server/`) | M–L |
+| **1.1+** | 5 | Per-level solve timer (normal levels) + speed achievements | `flow_player.html`, `openflow_server/{schema.sql,db.py,app.py}` | M |
+| **1.1+** | 6 | Daily / Weekly / Monthly challenge tracks + streak achievements | `flow_player.html`, `openflow_server/{schema.sql,achievements.py,db.py,app.py}` | L |
+| **1.1+** | 3 | Pack filtering follow-ups (`Partial`/`Knots` tabs, multi-tag) | `flow_player.html`, `openflow/pack.py` | S |
+| **1.1+** | 7 | Mirror Symmetry rethink + full Mirror pack | `openflow/mode_mirror.py`, `flow_player.html` | L |
 | **1.1+** | 8 | Multi-solution discovery mode | `openflow/pack.py`, `openflow/solvers.py`, new `openflow/mode_multisolution.py`, `flow_player.html` | L |
-| **1.1+** | — | Python GUI & Fog of War / spotlight | *(in progress elsewhere)* | — |
+| **1.1+** | — | Fog of War / spotlight *(merge when ready)* & optional Python GUI | *(in progress elsewhere)* | — |
 
-### v1.0.0 Pack Lineup Policy
-- **Ship full in v1.0.0 (Tier A — 43 packs, already ≥ 150 levels & D4-verified)**: `standard-5x5..16x16` + `mega-5x5`, `courtyard-5x5..16x16`, `warps-h-5x5..16x16`, `warps-torus-5x5..12x12`, `links-chain-5x5..12x12`, `links-loop-6x6..16x16`, `links-2loop-6x6/8x8`, `links-line-6x6/8x8`, `bridges-6x6/8x8`.
-- **Expand to ≥ 120 for v1.0.0 (Tier B — D4/grid shoe-ins)**: `warps-torus-16x16` (40→120), `combined-walls-warps-6x6` (10→120), `interval-5x8` (10→120), `tower-9x4` (10→120), and `kids-4x4` (expand to unique 4×4 ceiling, or mark `-sample` if <120).
+### Pre-Release & Saturday `v1.0.0` Versioning Policy
+- Ship the first complete `1.0` build as git tag **`v1.0.0-rc.1`** (`version = "1.0.0rc1"` in `pyproject.toml` for PEP 440 compatibility).
+- Increment **`v1.0.0-rc.2`**, **`v1.0.0-rc.3`**, … (`1.0.0rc2`, `1.0.0rc3`) for any weekday test revisions (keeps SemVer 2.0 and `setuptools`/`uv` valid without a 4th numeric segment; `#buildVersionBadge` automatically displays `v1.0.0-rc.1 (<sha>)`).
+- Cut official **`v1.0.0`** (`version = "1.0.0"`) on **Saturday**.
+
+### v1.0.0 Pack Lineup Policy (Fresh `FLPK v2` Regeneration)
+- **Clean-slate 1.0 regeneration**: Drop the old 60 KB root `cache.db` and regenerate all `v1.0.0` packs fresh with the `1.0` generator + unified static cache DB (`<repo>/.cache/openflow_cache.db`) + `FLPK v2` + calibrated 6-tier difficulty sorting.
+- **Exclude experimental `mega-5x5` from live packs**: Relocate `packs/mega-5x5.flp.gz` → `tests/fixtures/mega-5x5.flp.gz` so FLPK v1 backward-compat decoding, ≥16 KB Web Worker decode/fallback, 200-level pagination (`tests/test_e2e.py`), and `tests/test_benchmarks.py` keep full coverage.
+- **Ship full in v1.0.0 (Tier A — 42 packs, 150 levels each, D4-verified)**: `standard-5x5..16x16` (7), `courtyard-5x5..16x16` (7), `warps-h-5x5..16x16` (7), `warps-torus-5x5..12x12` (5), `links-chain-5x5..12x12` (5), `links-loop-6x6..16x16` (5), `links-2loop-6x6/8x8` (2), `links-line-6x6/8x8` (2), `bridges-6x6/8x8` (2).
+- **Expand to ≥ 120 for v1.0.0 (Tier B — D4/grid shoe-ins)**: `warps-torus-16x16`, `combined-walls-warps-6x6`, `interval-5x8`, `tower-9x4`, and `kids-4x4` (expand to unique 4×4 ceiling, or mark `-sample` if <120).
 - **Keep as `-sample` teasers in v1.0.0 (anything cut/untested)**: `extreme-14x16`, `rainbow-progression`, and all Tier C novel modes (`partial-6x6/8x8`, `directed-6x6`, `numbered-6x6`, `one-stroke-6x6`, `shapes-hex-r3/r4/r5`, `shapes-amoeba-7x7`, `shapes-party-animals`, `prism-6x6`, `celtic-knots`, `cube3d-4x4`, `mirror-6x6`), plus the 17 existing `-sample` packs. Promote to ≥ 120 full packs in 1.1+ after playtesting.
+
+### Post-1.0 Weekly Schedule (Option A — 7 Weeks Interleaved)
+
+Alternates code-heavy feature weeks with hands-on mobile/desktop playtesting + `flow-gen` pack-promotion waves (excluding the optional Python GUI; Fog of War can merge between any two weeks when ready).
+
+```mermaid
+flowchart LR
+  W1["Week 1<br/>Solve Timer (#5)"]
+  W2["Week 2<br/>Challenge Tracks (#6)"]
+  W3["Week 3<br/>Pack Wave 1 + Filters (#3, #9)"]
+  W4["Week 4<br/>Pack Wave 2 (#9)"]
+  W5["Week 5<br/>Mirror Rethink (#7, #9)"]
+  W6["Week 6<br/>Pack Wave 3 (#3, #9)"]
+  W7["Week 7<br/>Multi-Solution (#8)"]
+  W1 --> W2 --> W3 --> W4 --> W5 --> W6 --> W7
+```
+
+| Week | Milestone | Items | Deliverables | Suggested Tag |
+|---|---|---|---|---|
+| **Week 1** | Per-Level Solve Timer | #5 | Stopwatch starting on first board pointerdown; Hint/Peek invalidation (persisted across Reset, cleared on Replay); `best_time_ms` DB migration + HUD/solve-banner/tooltip display. *(Unblocks Week 2 challenge timing.)* | `v1.1.0` |
+| **Week 2** | Daily / Weekly / Monthly Challenge Tracks | #6 | Shared JS/Python PRNG; difficulty-budgeted track builder; Challenge Banner + `#challengesModal` with UTC reset countdowns; `challenge_streaks` & `challenge_runs` tables, streak achievements, and leaderboards. | `v1.2.0` |
+| **Week 3** | Pack Wave 1 (2D Shapes & Partial) + Filter Tweaks | #9, #3 | Playtest, tune, and expand `partial-6x6`, `partial-8x8`, `shapes-hex-r3/r4/r5`, `shapes-amoeba-7x7`, and `shapes-party-animals` to ≥ 120 levels. Decide `Partial` tab + multi-tag `packCategoriesOf()` + `manifest.json` `tags` with real full packs live. | `v1.2.1` / `v1.3.0` |
+| **Week 4** | Pack Wave 2 (Rule-Twist Grids) | #9 | Playtest, tune, and expand `directed-6x6`, `numbered-6x6`, and `one-stroke-6x6` (plus `rainbow-progression` / `extreme-14x16` if playtesting & compute pass) to ≥ 120 audited levels. | `v1.3.1` |
+| **Week 5** | Mirror Symmetry Rethink + Full Mirror Pack | #7, #9 | Short 4-level V/H intro, asymmetric walls/blocked cells on V/H boards, 180° rotational centerpiece across `6×6`–`10×10`, optional 90° 4-way / self-mirroring colors; ship full ≥ 120-level Mirror pack. | `v1.4.0` |
+| **Week 6** | Pack Wave 3 (Knots, Prisms & 3D) | #9, #3 | Playtest touch/orbit/readability ergonomics on `celtic-knots`, `prism-6x6`, `cube3d-4x4`, and 3D samples (`voxel3d`, `mobius3d`, `torus3d`); polish UX rough edges, promote passing modes to ≥ 120 levels, and check `Knots` tab need. | `v1.4.1` |
+| **Week 7** | Multi-Solution Discovery Mode | #8 | `V2_MODE_IDS["multi_solution"] = 9` & `TLV_MULTI_SOLUTIONS = 0x90`; `mode_multisolution.py` with grid-size-scaled caps & Hamming-distance floor; `Found X / N` slots & unfound-solution Hint/Peek; strictly separate `fill_all=True` (preferred) and `fill_all=False` packs. | `v1.5.0` |
 
 ---
 
@@ -292,13 +330,20 @@ Scale the required solution count with playable grid area `N`:
 
 ## Phase 4: Scale & Layout
 
-### 9. Non-Sample Pack Size Floor (≥ 120 Levels)
-Current `packs/manifest.json` audit found **28 IDs** under 120 levels (10 already have `-sample` in their ID).
+### 9. 1.0 & Post-1.0 Pack Lineup, Fresh Regeneration & ≥ 120-Level Floor
 
 #### Step A: Rename the 7 Tiny `(Sample)`-Titled Packs *(Done — `42ba5a0`)*
-Renamed `shapes-{corners,cross,diamond,donut,lshape}-6x6.flp.gz` and `warps-{klein,mobius}-6x6.flp.gz` to `*-sample.flp.gz` and updated `packs/manifest.json`. *(Optional follow-up: alias old progress keys in `loadProgress()` if preserving old player saves matters.)*
+Renamed `shapes-{corners,cross,diamond,donut,lshape}-6x6.flp.gz` and `warps-{klein,mobius}-6x6.flp.gz` to `*-sample.flp.gz` and updated `packs/manifest.json`.
 
-#### Step B: Expand the Remaining 21 Non-Sample Packs to ≥ 120 Verified Levels
+#### Step B: Relocate Experimental `mega-5x5` to Test Fixtures *(v1.0.0)*
+- `git mv packs/mega-5x5.flp.gz tests/fixtures/mega-5x5.flp.gz` and remove `mega-5x5` from `packs/manifest.json`.
+- Update `tests/test_benchmarks.py` and the two worker/pagination tests in `tests/test_e2e.py` to load `tests/fixtures/mega-5x5.flp.gz` so FLPK v1 decoding, ≥16 KB worker fallback, and 200-level pagination remain tested.
+
+#### Step C: Fresh `FLPK v2` Regeneration of v1.0.0 Full Packs & Teasers *(v1.0.0 — after Items 12 & 11)*
+- Regenerate the **42 Tier A** D4 packs (150 levels each) + **Tier B** shoe-ins (`warps-torus-16x16`, `combined-walls-warps-6x6`, `interval-5x8`, `tower-9x4`, `kids-4x4` up to unique ceiling) + `-sample` teasers cleanly using the `1.0` generator and fresh static cache DB (`<repo>/.cache/openflow_cache.db`).
+- Rename any deferred Tier B/C packs to `*-sample.flp.gz` for `v1.0.0`.
+
+#### Step D: Post-1.0 Waves 1–3 — Playtest & Expand Novel Packs to ≥ 120 Verified Levels *(1.1+)*
 Grouped by generator module (run with `--workers auto` and optional `--solver sat` / `ortools` on desktop):
 - `openflow/knots.py`: `celtic-knots` (16 → 120)
 - `flow_generator.py` / `openflow/generators.py`: `combined-walls-warps-6x6` (10 → 120), `interval-5x8` (10 → 120), `kids-4x4` (10 → 120; verify whether 4×4 unique space supports 120 distinct levels), `tower-9x4` (10 → 120), `warps-torus-16x16` (40 → 120)
@@ -388,6 +433,52 @@ openflow/
 #### [MODIFY] flow_generator.py & pyproject.toml
 - Keep `flow_generator.py` as the classic grid engine and backward-compatible shim (emitting the same deprecation warning when invoked directly with legacy flags).
 - Point `[project.scripts] flow-gen` in `pyproject.toml` to `openflow.cli:main`.
+
+---
+
+### 12. Unified Static SQLite Generation Cache (`openflow/cache.py`) *(do strictly before Item 9 Step C)*
+Why the current `SQLiteCache` isn't truly static or universal:
+- `color_rules_key()` (`flow_generator.py:354`) fragments entries by generator sampling ranges (`color_min..color_max`, `wall_mode`, `wall_count`), causing duplicate solves across runs.
+- `layout_cache` mixes permanent solver math (`solutions_found`, `capped`, `max_solver_nodes`) with mutable pack emission (`emitted`).
+- 12+ extra generators (`graph_shapes`, `knots`, `large_boards`, `mobius3d`, `mode_*`, `partial_fill`, `silhouettes`) bypass SQLite completely.
+- Relative `"cache.db"` scatters DB files by CWD, and `load_skippable_sigs()` dumps entire partitions into RAM.
+
+#### [MODIFY] openflow/cache.py & tests/conftest.py
+- **Deterministic static path**: `--cache-file` → `OPENFLOW_CACHE_FILE` → `<repo_root>/.cache/openflow_cache.db` (gitignored; fallback `~/.local/share/openflow/cache.db`). Drop the old 60 KB root `cache.db`.
+- **Hard test guard**: raise `RuntimeError` if `PYTEST_CURRENT_TEST` (or `OPENFLOW_TEST_MODE=1`) resolves to the static cache path; add an `autouse` `conftest.py` fixture routing tests to `tmp_path` / `:memory:`.
+- **Two-layer `WITHOUT ROWID` schema**:
+  - `solve_cache(board_key BLOB, puzzle_sig BLOB, status INT, solutions_strict INT, solutions_loose INT, max_nodes INT, fun_score_x100 INT, PRIMARY KEY (board_key, puzzle_sig))` using 16-byte `BLAKE2b` canonical symmetry-orbit digests (immutable math forever).
+  - `emitted_corpus(dedupe_key TEXT PRIMARY KEY, pack_id TEXT NOT NULL, added_at INT NOT NULL)` tracking shipped levels across packs.
+  - `generator_runs(preset_key TEXT PRIMARY KEY, run_count INT NOT NULL DEFAULT 0)`.
+- **SQLite tuning**: `WAL`, `synchronous=NORMAL`, `temp_store=MEMORY`, `cache_size=-65536` (64 MiB), `mmap_size=268435456` (256 MiB), `journal_size_limit=67108864` (64 MiB), `busy_timeout=30000`, batched `IN (...)` lookups + batched commits instead of full-table RAM preload.
+- **Universal `CacheSession` + CLI (`flow-gen cache`)**: wire every generator in `cli_registry.py` through `CacheSession`, and expose `flow-gen cache stats | seed-packs | clear-pack <id> | optimize`.
+
+---
+
+### 13. Achievements UI Overhaul & Expanded Catalog (`v1.0.0` + `1.1+`)
+Currently `flow_player.html:5696–5724` renders 7 tiny unlabeled pills buried in `#settingsModal` (including orphaned `Streak: 0` / `Streak 3+`), with no progress bars, no unlock toast, and out of sync with `openflow_server/achievements.py`.
+
+#### [MODIFY] flow_player.html & openflow_server/achievements.py
+- **Dedicated `#achievementsModal` & header `#btnAchievements` (`🏆 X/Y`)**:
+  - Summary stat cards (`Solved`, `Perfect ★`, `Packs Cleared`, `Packs Explored`, `Trial Best`; remove orphaned `Streak: 0` from Settings until `1.1+` Week 2).
+  - `All` / `Unlocked` / `Locked` filter tabs and category-grouped cards showing title, description, `current / target` progress bar, and unlock badge.
+- **Live unlock toast**: persist unlocked codes + timestamps in `openflow:achievements_v1` (included in Cloud Sync & Export/Import Save); fire celebration toast + chime on newly crossed thresholds after `handleLevelSolved()` and `stopTimeTrial(true)`.
+- **Unified `v1.0.0` catalog** (keep `streak_*` / `weekly_*` dormant in DB until `1.1+` Week 2):
+  - *Solves*: `first_flow` (1), `solved_10`, `solved_50`, `solved_100`, `solved_250`, `solved_500`, `solved_1000`, `solved_2500`.
+  - *Mastery*: `perfect_1`, `perfect_10`, `perfect_50`, `perfect_150`, `min_line_1`, `min_line_25`.
+  - *Packs*: `explorer_5`, `explorer_15`, `explorer_30`, `pack_clear_1`, `pack_clear_5`, `pack_perfected_1`, `sampler_5`.
+  - *Mechanics & Giants*: `walls_25`, `warps_25`, `links_25`, `bridges_25`, `giant_1` (`15×15`+ no hints), `giant_25`.
+  - *Time Trial*: `sprinter_5`, `sprinter_10`, `sprinter_15`.
+- **Incremental `1.1+` additions**: speed badges (Week 1), Daily/Weekly/Monthly streak badges (Week 2), novel-mechanic badges (Weeks 3–6), and multi-solution badges (Week 7).
+
+---
+
+### 14. Code Hygiene, Human Readability, Comments & Docstrings Pass *(with Items 11 & 10, before `v1.0.0-rc.1`)*
+Audit and clean the 27.4k-LOC codebase while touching every module during the CLI & Monorepo refactors:
+- **`openflow-player/` (`flow_player.html`, 6.6k LOC)**: replace leftover iteration comments (`// --- Step 6: ...`) with clean subsystem headers; add JSDoc `@typedef` blocks (`Pack`, `Level`, `GraphTopology`, `ProgressRecord`); document non-obvious rendering/input invariants (3D perspective culling, over/under bridge tracks, deferred move/undo state).
+- **`flow-gen/` (`openflow/`, 20k LOC)**: split `pack.py` (2,030 LOC) wire-format codec from manifest/audit/scoring if helpful; add concise docstrings + byte-layout tables for `FLPK v1/v2` structs & TLVs (`0x01..0x90`), D4/D6 orbit canonicalization, SAT CEGAR cuts, and dead-region flood pruning (explain *why*, avoid noisy restatement comments).
+- **`openflow-server/` (`app.py`, 1,037 LOC)**: split routes into clean `APIRouter` modules (`auth`, `sync`, `leaderboards`, `admin`) with clear docstrings on `BASE_PATH`, cookie scope, and WebAuthn RP/origin validation.
+- **Workspace & lint hygiene**: remove/archive untracked scratch files (`gen.py`, `gen2.py`, `levels.jsonl.gz`, root `cache.db`, `packs/.shapes-graph-mega.jsonl`), add `.cache/` to `.gitignore`, and ensure `ruff check` + `pyright` pass cleanly.
 
 ---
 
