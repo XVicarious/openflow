@@ -389,7 +389,7 @@
           <div class="flex items-center justify-between">
             <div class="text-[11px] font-mono uppercase tracking-wider text-zinc-400">Inspect Level</div>
             <div class="flex items-center gap-1.5">
-              <button id="btnOpenEditor" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer">Editor</button>
+              <button id="btnOpenEditor" title="Open Grid Builder (square D4 grids &amp; shape masks only)" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Grid Builder</button>
               <button id="btnCopyLevelJson" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Copy JSON</button>
               <button id="btnDownloadLevelJson" class="px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Save .json</button>
             </div>
@@ -418,10 +418,13 @@
   </div>
 
   <!-- Custom Level / Shape Editor Modal -->
-  <div id="editorModal" role="dialog" aria-modal="true" aria-label="Level editor" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
+  <div id="editorModal" role="dialog" aria-modal="true" aria-label="Grid Builder" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
     <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
       <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between shrink-0">
-        <h2 class="text-sm font-semibold text-zinc-100">Custom Level Editor</h2>
+        <div>
+          <h2 class="text-sm font-semibold text-zinc-100">Grid Builder</h2>
+          <p class="text-[10px] font-mono text-zinc-400">New D4 square grid &amp; shape mask (does not edit non-grid modes)</p>
+        </div>
         <button id="btnCloseEditor" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
       </div>
       <div class="p-4 space-y-3 text-xs overflow-y-auto">
@@ -5541,8 +5544,26 @@
       return out;
     }
 
+    function isD4GridLevel(lvl) {
+      return Boolean(lvl && !lvl.graph && !isVoxelGrid(lvl));
+    }
+
     function openSettingsModal() {
       renderSettingsModal();
+      const edBtn = $('btnOpenEditor');
+      if (edBtn) {
+        const ok = isD4GridLevel(currentLevel());
+        edBtn.disabled = !ok;
+        edBtn.className = ok
+          ? 'px-2 py-0.5 text-[10px] font-mono rounded-md bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-400 text-indigo-200 cursor-pointer'
+          : 'px-2 py-0.5 text-[10px] font-mono rounded-md bg-zinc-900 border border-zinc-800 text-zinc-500';
+        edBtn.style.opacity = ok ? '' : '0.4';
+        edBtn.style.cursor = ok ? '' : 'not-allowed';
+        edBtn.style.pointerEvents = ok ? '' : 'auto';
+        edBtn.title = ok
+          ? 'Open Grid Builder (new D4 square grid & shape mask)'
+          : 'Grid Builder is only available on standard D4 grids (not graph, 3D, or voxel levels)';
+      }
       showOverlay($('settingsModal'));
     }
 
@@ -6033,6 +6054,7 @@
     }
 
     $('btnOpenEditor').addEventListener('click', () => {
+      if (!isD4GridLevel(currentLevel())) return;
       hideOverlay($('settingsModal'));
       showOverlay($('editorModal'));
       renderEditor();
