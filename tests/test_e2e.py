@@ -774,3 +774,46 @@ def test_e2e_subpath_strict_csp_transparent_gunzip_and_file_protocol(browser: An
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+@pytest.mark.e2e
+def test_e2e_achievements_modal_toast_and_6tier_filter(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=kids-4x4.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => pack && currentPackId === 'kids-4x4'", timeout=10000)
+
+        assert (page.locator("#headerAchievementsCount").text_content() or "").strip() == "0/30"
+
+        # 6-tier difficulty filter shows Very Easy -> kids-4x4 and Master -> 16x16 packs
+        page.click("#btnOpenPacks")
+        page.select_option("#packDifficultyFilter", "Very Easy")
+        very_easy_text = page.locator("#packsList").text_content() or ""
+        assert "Kids Pack (4x4)" in very_easy_text
+        page.select_option("#packDifficultyFilter", "Master")
+        master_text = page.locator("#packsList").text_content() or ""
+        assert "16x16" in master_text
+        page.select_option("#packDifficultyFilter", "all")
+        page.click("#btnClosePacks")
+
+        # Solve level 0 cleanly -> unlocks First Flow + Clean Sweep with live toast
+        _solve_via_solution(page)
+        assert (page.locator("#headerAchievementsCount").text_content() or "").strip() == "2/30"
+        toast_text = page.locator("#toast").text_content() or ""
+        assert "🏆" in toast_text and "First Flow" in toast_text
+
+        # Open #achievementsModal and test Unlocked / Locked filter tabs
+        page.click("#btnAchievements")
+        assert page.locator("#achievementsModal").is_visible()
+        assert page.locator('#achievementsBody [data-ach-code]').count() == 30
+
+        page.click('#achievementsFilterTabs button[data-ach-filter="unlocked"]')
+        assert page.locator('#achievementsBody [data-ach-code]').count() == 2
+        page.click('#achievementsFilterTabs button[data-ach-filter="locked"]')
+        assert page.locator('#achievementsBody [data-ach-code]').count() == 28
+        page.click("#btnCloseAchievements")
+        assert not page.locator("#achievementsModal").is_visible()
+        assert errors == []
+    finally:
+        page.context.close()
+

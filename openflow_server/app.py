@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from openflow.pack import decode_pack, write_manifest
-from openflow_server.achievements import CATALOG
+from openflow_server.achievements import V1_CATALOG
 from openflow_server.db import SESSION_COOKIE, PostgresStore
 
 
@@ -698,9 +698,11 @@ def create_app(
                     "code": a.code,
                     "title": a.title,
                     "description": a.description,
+                    "category": a.category,
+                    "target": a.target,
                     "unlocked": a.code in unlocked,
                 }
-                for a in CATALOG
+                for a in V1_CATALOG
             ]
         }
 

@@ -901,9 +901,10 @@ def test_server_password_tokens_and_achievements() -> None:
     raw, hsh = db.new_session_token()
     assert raw != hsh and db.hash_session_token(raw) == hsh
 
-    # Exact threshold boundaries for all 15 achievements
+    # Exact threshold boundaries for all 35 achievements (30 active v1.0 + 5 dormant challenge badges)
     expected_codes = {a.code for a in achievements.CATALOG}
-    assert len(expected_codes) == 15
+    assert len(expected_codes) == 35
+    assert len(achievements.V1_CATALOG) == 30
     zero = achievements.evaluate_achievements(
         total_solved=0, packs_touched=0, perfect_count=0, best_streak=0, weekly_count=0, best_trial_score=0
     )
@@ -911,13 +912,39 @@ def test_server_password_tokens_and_achievements() -> None:
     just_below = achievements.evaluate_achievements(
         total_solved=9, packs_touched=4, perfect_count=9, best_streak=2, weekly_count=0, best_trial_score=4
     )
-    assert just_below == ["first_flow"]
+    assert just_below == ["first_flow", "perfect_1"]
     all_hit = set(
         achievements.evaluate_achievements(
-            total_solved=500, packs_touched=15, perfect_count=10, best_streak=30, weekly_count=4, best_trial_score=10
+            total_solved=2500,
+            packs_touched=30,
+            perfect_count=150,
+            best_streak=30,
+            weekly_count=4,
+            best_trial_score=15,
+            min_line_count=25,
+            packs_cleared=5,
+            packs_perfected=1,
+            sample_packs_touched=5,
+            walls_solved=25,
+            warps_solved=25,
+            links_solved=25,
+            bridges_solved=25,
+            giant_solved=25,
         )
     )
     assert all_hit == expected_codes
+
+    # Client flow_player.html V1_ACHIEVEMENTS & 6-tier difficulty filter stay in 1-to-1 sync
+    html = (ROOT / "flow_player.html").read_text(encoding="utf-8")
+    js_pairs = [
+        (m.group(1), int(m.group(2)))
+        for m in re.finditer(r"\{\s*code:\s*'([a-z0-9_]+)'[^}]*?target:\s*(\d+)\s*\}", html)
+    ]
+    assert js_pairs == [(a.code, a.target) for a in achievements.V1_CATALOG]
+    for tier_name in pack.DIFFICULTY_TIERS:
+        assert f'<option value="{tier_name}">{tier_name}</option>' in html
+    assert "· Streak:" not in html
+    assert "Streak 3+" not in html
 
 
 def test_schema_sql_and_admin_html_syntax() -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from openflow_server.achievements import CATALOG, evaluate_achievements
+from openflow_server.achievements import CATALOG, V1_CATALOG, evaluate_achievements
 from openflow_server.db import hash_password, hash_session_token, new_session_token, verify_password
 
 
@@ -47,6 +47,7 @@ def test_evaluate_achievements() -> None:
         "solved_10",
         "solved_50",
         "explorer_5",
+        "perfect_1",
         "perfect_10",
         "streak_3",
         "streak_7",
@@ -56,6 +57,25 @@ def test_evaluate_achievements() -> None:
     }.issubset(unlocked)
     assert "solved_100" not in unlocked
     assert "streak_30" not in unlocked
+
+    v1_unlocked = set(
+        evaluate_achievements(
+            total_solved=2500,
+            packs_touched=30,
+            perfect_count=150,
+            best_trial_score=15,
+            min_line_count=25,
+            packs_cleared=5,
+            packs_perfected=1,
+            sample_packs_touched=5,
+            walls_solved=25,
+            warps_solved=25,
+            links_solved=25,
+            bridges_solved=25,
+            giant_solved=25,
+        )
+    )
+    assert v1_unlocked == {a.code for a in V1_CATALOG}
 
 
 class _FakeStore:
@@ -202,10 +222,17 @@ def test_server_api_auth_sync_and_leaderboard_visibility() -> None:
     assert authed["detailed"] is True
     assert authed["entries"][0]["packs_touched"] == 1
 
-    # Save progress
+    # Save progress & inspect active v1.0 achievement catalog endpoint
     pr = client.post("/api/progress", json={"pack_id": "kids-4x4", "level_idx": 0, "moves": 3, "is_perfect": True})
     assert pr.status_code == 200
     assert "first_flow" in pr.json()["achievements"]
+
+    ach_res = client.get("/api/achievements")
+    assert ach_res.status_code == 200
+    ach_items = ach_res.json()["achievements"]
+    assert [item["code"] for item in ach_items] == [a.code for a in V1_CATALOG]
+    assert all(not item["code"].startswith(("streak_", "weekly_")) for item in ach_items)
+    assert next(item for item in ach_items if item["code"] == "first_flow")["unlocked"] is True
 
 
 def test_server_hardening_helpers_and_metrics_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:

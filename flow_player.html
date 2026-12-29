@@ -98,6 +98,9 @@
     </div>
 
     <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btnAchievements" title="Achievements (A)" aria-label="Achievements" class="px-2 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1.5">
+        <span aria-hidden="true">🏆</span><span id="headerAchievementsCount" class="text-[11px] font-mono text-amber-300">0/30</span>
+      </button>
       <button id="btnSound" title="Toggle sound effects" aria-label="Toggle sound effects" class="px-2 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center justify-center"></button>
       <button id="btnSettings" title="Settings (S)" aria-label="Settings" class="px-2 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center justify-center">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
@@ -351,7 +354,10 @@
             </div>
           </div>
           <div id="settingsStatsSummary" class="text-[11px] font-mono text-zinc-300"></div>
-          <div id="settingsBadges" class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono"></div>
+          <div class="flex items-center justify-between gap-2 pt-0.5">
+            <div id="settingsBadges" class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono"></div>
+            <button id="btnSettingsOpenAchievements" type="button" class="px-2.5 py-1 text-[10px] font-mono rounded-lg bg-amber-500/15 hover:bg-amber-500/20 border border-amber-400/40 text-amber-200 cursor-pointer shrink-0">View All 🏆</button>
+          </div>
         </div>
         <div id="serverSyncSection" class="hidden pt-2 border-t border-zinc-800 space-y-2">
           <div class="flex items-center justify-between">
@@ -416,6 +422,28 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Achievements Modal -->
+  <div id="achievementsModal" role="dialog" aria-modal="true" aria-label="Achievements" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <h2 class="text-sm font-semibold text-zinc-100">Achievements</h2>
+          <span id="achievementsSummaryPill" class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-amber-500/15 border border-amber-400/40 text-amber-300">0 / 30</span>
+        </div>
+        <button id="btnCloseAchievements" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+      </div>
+      <div class="px-4 py-2.5 border-b border-zinc-800 space-y-2.5 shrink-0">
+        <div id="achievementsStatCards" class="grid grid-cols-5 gap-1.5 text-center"></div>
+        <div id="achievementsFilterTabs" class="flex items-center gap-1.5 text-[11px] font-medium">
+          <button type="button" data-ach-filter="all" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">All</button>
+          <button type="button" data-ach-filter="unlocked" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Unlocked</button>
+          <button type="button" data-ach-filter="locked" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Locked</button>
+        </div>
+      </div>
+      <div id="achievementsBody" class="flex-1 p-4 overflow-y-auto space-y-4 text-xs"></div>
     </div>
   </div>
 
@@ -804,7 +832,7 @@
         else if (kind === 'connect') navigator.vibrate(18);
         else if (kind === 'link') navigator.vibrate([12, 24, 16]);
         else if (kind === 'block') navigator.vibrate([20, 20, 20]);
-        else if (kind === 'solve') navigator.vibrate([20, 30, 25, 30, 45]);
+        else if (kind === 'solve' || kind === 'achievement') navigator.vibrate([20, 30, 25, 30, 45]);
       } catch {}
     }
 
@@ -863,6 +891,9 @@
         } else if (kind === 'solve') {
           const notes = extra ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
           notes.forEach((f, i) => playTone(ctx, f * 0.94, f, i * 0.07, 0.19, 0.11));
+        } else if (kind === 'achievement') {
+          const notes = [587.33, 739.99, 880, 1174.66];
+          notes.forEach((f, i) => playTone(ctx, f * 0.96, f, i * 0.065, 0.22, 0.115, 'triangle'));
         } else if (kind === 'block') {
           playTone(ctx, 135, 95, 0, 0.055, 0.055, 'triangle');
         }
@@ -4384,6 +4415,14 @@
       }
     }
 
+    function isGiantBoardLevel(lvl) {
+      if (!lvl) return false;
+      if (lvl.graph) return Array.isArray(lvl.graph.polygons) && lvl.graph.polygons.length >= 224;
+      const r = Number(lvl.rows) || 0;
+      const c = Number(lvl.cols) || 0;
+      return (r >= 15 && c >= 15) || (r * c >= 224);
+    }
+
     function handleLevelSolved() {
       solved = true;
       renderBoard(); // Reveal blind-mode pipes on solve
@@ -4391,7 +4430,25 @@
       const prev = progress[levelIdx];
       const bestMoves = Math.min(moves, prev?.moves ?? moves);
       const bestStrokes = prev?.strokes != null ? Math.min(strokes, prev.strokes) : strokes;
-      progress[levelIdx] = { solved: true, moves: bestMoves, strokes: bestStrokes };
+      const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
+      const minLines = hasLinks ? countLinkComponents(lvl) : 0;
+      const perfectNow = hintsUsed === 0 && moves <= levelColorCount(lvl);
+      const minLineNow = hasLinks && strokes <= minLines;
+      const noHintSolved = Boolean(prev?.noHint || hintsUsed === 0 || prev?.perfect || perfectNow);
+      const rec = {
+        solved: true,
+        moves: bestMoves,
+        strokes: bestStrokes,
+        perfect: Boolean(prev?.perfect || perfectNow),
+        noHint: noHintSolved,
+      };
+      if (prev?.minLine || minLineNow) rec.minLine = true;
+      if (prev?.giant || (noHintSolved && isGiantBoardLevel(lvl))) rec.giant = true;
+      if (prev?.hasWalls || Boolean(lvl.wallPairs?.length || lvl.graph?.edgeWalls?.size)) rec.hasWalls = true;
+      if (prev?.hasWarps || Boolean(lvl.warpPairs?.length)) rec.hasWarps = true;
+      if (prev?.hasLinks || hasLinks) rec.hasLinks = true;
+      if (prev?.hasBridges || Boolean(lvl.bridges?.size || lvl.graph?.bridges?.length)) rec.hasBridges = true;
+      progress[levelIdx] = rec;
       saveProgress();
       if (levelFilter === 'all') {
         const tile = $('levelsGrid').querySelector(`button[data-level-idx="${levelIdx}"]`);
@@ -4402,10 +4459,6 @@
       }
       renderPacksModal();
 
-      const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
-      const minLines = hasLinks ? countLinkComponents(lvl) : 0;
-      const perfectNow = hintsUsed === 0 && moves <= levelColorCount(lvl);
-      const minLineNow = hasLinks && strokes <= minLines;
       playPlop('solve', perfectNow || minLineNow ? 1 : 0);
       const isNewBest = !prev || moves < prev.moves || (hasLinks && prev.strokes != null && strokes < prev.strokes);
       if (isZenActive(lvl)) {
@@ -4453,6 +4506,7 @@
       }
       $('solvedBanner').classList.remove('hidden');
       $('solvedBanner').classList.add('flex');
+      if (typeof checkAchievements === 'function') checkAchievements({ toast: true });
     }
 
     function onPointerUp() {
@@ -5287,9 +5341,10 @@
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
       if (e.key === 'Escape') {
         hideOverlay($('settingsModal'));
+        hideOverlay($('achievementsModal'));
         hideOverlay($('editorModal'));
         if (!isDesktopLayout()) {
           hideOverlay($('levelsModal'));
@@ -5302,6 +5357,9 @@
       if (k === 's') {
         if ($('settingsModal').classList.contains('hidden')) openSettingsModal();
         else hideOverlay($('settingsModal'));
+      } else if (k === 'a') {
+        if ($('achievementsModal').classList.contains('hidden')) openAchievementsModal();
+        else hideOverlay($('achievementsModal'));
       } else if (k === 'p') {
         if (!isDesktopLayout()) {
           if ($('packsModal').classList.contains('hidden')) openPacksModal();
@@ -5396,6 +5454,7 @@
       probeServer();
       manifestPacks = await fetchManifest();
       renderPacksModal();
+      checkAchievements({ toast: false });
       const params = new URLSearchParams(location.search);
       const customRaw = params.get('custom');
       if (customRaw) {
@@ -5690,10 +5749,12 @@
       }
     });
 
-    // --- Step 6: Time Trial, Stats/Achievements, Zoom/Pan (Daily/Weekly UI deferred to Post-1.0) ---
+    // --- Time Trial, Achievements Catalog & Modal, Board Zoom/Pan ---
     const DAILY_KEY = 'openflow:daily_v1';
     const WEEKLY_KEY = 'openflow:weekly_v1';
     const TRIAL_KEY = 'openflow:timetrial_v1';
+    const ACHIEVEMENTS_KEY = 'openflow:achievements_v1';
+    let achievementsFilter = 'all';
     let timeTrialActive = false;
     let timeTrialEndsAt = 0;
     let timeTrialScore = 0;
@@ -5702,11 +5763,75 @@
     const activeTouches = new Map();
     let pinchStartDist = 0, pinchStartZoom = 1, pinchMid = null;
 
+    const ACHIEVEMENT_CATEGORIES = [
+      { id: 'solves', label: 'Solves' },
+      { id: 'mastery', label: 'Mastery' },
+      { id: 'packs', label: 'Packs' },
+      { id: 'mechanics', label: 'Mechanics & Giants' },
+      { id: 'timetrial', label: 'Time Trial' },
+    ];
+
+    const V1_ACHIEVEMENTS = [
+      // Solves (8)
+      { code: 'first_flow', title: 'First Flow', desc: 'Solve your first puzzle.', cat: 'solves', stat: 'totalSolved', target: 1 },
+      { code: 'solved_10', title: 'Getting Flowing', desc: 'Solve 10 puzzles.', cat: 'solves', stat: 'totalSolved', target: 10 },
+      { code: 'solved_50', title: 'Pipe Pro', desc: 'Solve 50 puzzles.', cat: 'solves', stat: 'totalSolved', target: 50 },
+      { code: 'solved_100', title: 'Flow Master', desc: 'Solve 100 puzzles.', cat: 'solves', stat: 'totalSolved', target: 100 },
+      { code: 'solved_250', title: 'Conduit Veteran', desc: 'Solve 250 puzzles.', cat: 'solves', stat: 'totalSolved', target: 250 },
+      { code: 'solved_500', title: 'Grand Plumber', desc: 'Solve 500 puzzles.', cat: 'solves', stat: 'totalSolved', target: 500 },
+      { code: 'solved_1000', title: 'Grid Architect', desc: 'Solve 1,000 puzzles.', cat: 'solves', stat: 'totalSolved', target: 1000 },
+      { code: 'solved_2500', title: 'Infinite Flow', desc: 'Solve 2,500 puzzles.', cat: 'solves', stat: 'totalSolved', target: 2500 },
+      // Mastery (6)
+      { code: 'perfect_1', title: 'Clean Sweep', desc: 'Earn your first perfect (N-move, no-hint) solve.', cat: 'mastery', stat: 'perfectCount', target: 1 },
+      { code: 'perfect_10', title: 'Perfectionist', desc: 'Earn 10 perfect (N-move, no-hint) solves.', cat: 'mastery', stat: 'perfectCount', target: 10 },
+      { code: 'perfect_50', title: 'Precision Engineer', desc: 'Earn 50 perfect solves.', cat: 'mastery', stat: 'perfectCount', target: 50 },
+      { code: 'perfect_150', title: 'Flawless Master', desc: 'Earn 150 perfect solves.', cat: 'mastery', stat: 'perfectCount', target: 150 },
+      { code: 'min_line_1', title: 'Single Stroke', desc: 'Solve a Linked puzzle in the minimum number of lines.', cat: 'mastery', stat: 'minLineCount', target: 1 },
+      { code: 'min_line_25', title: 'Chain Virtuoso', desc: 'Solve 25 Linked puzzles in the minimum number of lines.', cat: 'mastery', stat: 'minLineCount', target: 25 },
+      // Packs (7)
+      { code: 'explorer_5', title: 'Explorer', desc: 'Solve levels in 5 different packs.', cat: 'packs', stat: 'packsTouched', target: 5 },
+      { code: 'explorer_15', title: 'Cartographer', desc: 'Solve levels in 15 different packs.', cat: 'packs', stat: 'packsTouched', target: 15 },
+      { code: 'explorer_30', title: 'World Traveler', desc: 'Solve levels in 30 different packs.', cat: 'packs', stat: 'packsTouched', target: 30 },
+      { code: 'pack_clear_1', title: 'Pack Finisher', desc: 'Complete every level in a full pack.', cat: 'packs', stat: 'packsCleared', target: 1 },
+      { code: 'pack_clear_5', title: 'Pack Conqueror', desc: 'Complete every level in 5 full packs.', cat: 'packs', stat: 'packsCleared', target: 5 },
+      { code: 'pack_perfected_1', title: 'Golden Pack', desc: 'Earn a perfect ★ solve on every level in a full pack.', cat: 'packs', stat: 'packsPerfected', target: 1 },
+      { code: 'sampler_5', title: 'Taste Tester', desc: 'Solve levels in 5 different Sample packs.', cat: 'packs', stat: 'samplePacksTouched', target: 5 },
+      // Mechanics & Giants (6)
+      { code: 'walls_25', title: 'Wall Runner', desc: 'Solve 25 levels in Walls packs.', cat: 'mechanics', stat: 'wallsSolved', target: 25 },
+      { code: 'warps_25', title: 'Portal Jumper', desc: 'Solve 25 levels in Warps packs.', cat: 'mechanics', stat: 'warpsSolved', target: 25 },
+      { code: 'links_25', title: 'Chain Linker', desc: 'Solve 25 levels in Links packs.', cat: 'mechanics', stat: 'linksSolved', target: 25 },
+      { code: 'bridges_25', title: 'Bridge Builder', desc: 'Solve 25 levels in Bridges or Knots packs.', cat: 'mechanics', stat: 'bridgesSolved', target: 25 },
+      { code: 'giant_1', title: 'Giant Slayer', desc: 'Solve a 15×15+ board without hints.', cat: 'mechanics', stat: 'giantSolved', target: 1 },
+      { code: 'giant_25', title: 'Colossus', desc: 'Solve 25 boards of size 15×15+ without hints.', cat: 'mechanics', stat: 'giantSolved', target: 25 },
+      // Time Trial (3)
+      { code: 'sprinter_5', title: 'Sprinter', desc: 'Score 5+ in a 90s Time Trial.', cat: 'timetrial', stat: 'trialBest', target: 5 },
+      { code: 'sprinter_10', title: 'Speed Demon', desc: 'Score 10+ in a 90s Time Trial.', cat: 'timetrial', stat: 'trialBest', target: 10 },
+      { code: 'sprinter_15', title: 'Lightning Reflexes', desc: 'Score 15+ in a 90s Time Trial.', cat: 'timetrial', stat: 'trialBest', target: 15 },
+    ];
+    const V1_ACHIEVEMENT_BY_CODE = new Map(V1_ACHIEVEMENTS.map((a) => [a.code, a]));
+
     function loadDailyState() {
       return Object.assign({}, storeGetObj(DAILY_KEY) || {});
     }
     function saveDailyState(st) {
       storeSetObj(DAILY_KEY, st);
+    }
+
+    function loadUnlockedAchievements() {
+      const raw = storeGetObj(ACHIEVEMENTS_KEY);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      const out = {};
+      for (const [code, ts] of Object.entries(raw)) {
+        if (typeof code === 'string' && code.length <= 64) {
+          const n = Number(ts);
+          out[code] = Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
+        }
+      }
+      return out;
+    }
+
+    function saveUnlockedAchievements(map) {
+      storeSetObj(ACHIEVEMENTS_KEY, map);
     }
 
     function stopTimeTrial(finished = false) {
@@ -5718,6 +5843,7 @@
         const best = Number(storeGet(TRIAL_KEY) || 0);
         $('btnTimeTrial').textContent = `Trial Best: ${best}`;
         if (typeof syncPostTrial === 'function' && currentPackId) syncPostTrial(currentPackId, timeTrialScore, 90);
+        checkAchievements({ toast: true });
       }
     }
     function toggleTimeTrial() {
@@ -5737,35 +5863,317 @@
       timeTrialTimer = setInterval(tick, 250);
     }
 
-    function renderStatsPanel() {
-      let totalSolved = 0, packsTouched = 0;
-      for (const k of storeKeysWithPrefix(STORAGE_PREFIX)) {
-        try {
-          const obj = storeGetObj(k) || {};
-          let cnt = 0;
-          for (const rec of Object.values(obj)) {
-            if (rec && rec.solved) cnt++;
+    function isGiantSizeSpec(sizes, packId) {
+      if (Array.isArray(sizes)) {
+        for (const sz of sizes) {
+          const m = String(sz).match(/^(\d+)x(\d+)$/);
+          if (m) {
+            const r = Number(m[1]), c = Number(m[2]);
+            if ((r >= 15 && c >= 15) || r * c >= 224) return true;
           }
-          if (cnt > 0) { packsTouched++; totalSolved += cnt; }
-        } catch {}
+        }
       }
-      const daily = loadDailyState();
-      const streak = Number(daily.streak || 0);
-      const trialBest = Number(storeGet(TRIAL_KEY) || 0);
-      $('settingsStatsSummary').textContent = `Solved: ${totalSolved} · Packs: ${packsTouched} · Streak: ${streak} · Trial Best: ${trialBest}`;
-      const badges = [
-        ['First Flow', totalSolved >= 1],
-        ['10 Solved', totalSolved >= 10],
-        ['50 Solved', totalSolved >= 50],
-        ['100 Solved', totalSolved >= 100],
-        ['Explorer (5+)', packsTouched >= 5],
-        ['Streak 3+', Number(daily.bestStreak || 0) >= 3],
-        ['Sprinter (5+)', trialBest >= 5],
-      ];
-      $('settingsBadges').innerHTML = badges.map(([label, ok]) =>
-        `<span class="px-2 py-0.5 rounded-lg border ${ok ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200' : 'bg-zinc-950 border-zinc-800 text-zinc-500'}">${ok ? '★ ' : ''}${label}</span>`
-      ).join('');
+      return Boolean(packId && /(15x15|16x16|14x16)/.test(packId));
     }
+
+    function computeAchievementStats() {
+      let totalSolved = 0, perfectCount = 0, minLineCount = 0;
+      let packsTouched = 0, packsCleared = 0, packsPerfected = 0, samplePacksTouched = 0;
+      let wallsSolved = 0, warpsSolved = 0, linksSolved = 0, bridgesSolved = 0, giantSolved = 0;
+
+      const manifestById = new Map();
+      const manifestByLegacy = new Map();
+      for (const entry of manifestPacks) {
+        const id = entry.id || entry.file;
+        if (id) manifestById.set(id, entry);
+        manifestByLegacy.set(legacyProgressKey(entry.title || id, entry.levels), entry);
+      }
+
+      const idPrefix = `${STORAGE_PREFIX}id:`;
+      const allKeys = storeKeysWithPrefix(STORAGE_PREFIX);
+      const seenIds = new Set();
+      for (const k of allKeys) {
+        if (k.startsWith(idPrefix)) seenIds.add(k.slice(idPrefix.length));
+      }
+
+      for (const k of allKeys) {
+        let packId = null;
+        let meta = null;
+        if (k.startsWith(idPrefix)) {
+          packId = k.slice(idPrefix.length);
+          meta = manifestById.get(packId) || null;
+        } else {
+          meta = manifestByLegacy.get(k) || null;
+          if (meta) {
+            const mappedId = meta.id || meta.file;
+            if (mappedId && seenIds.has(mappedId)) continue;
+            packId = mappedId || null;
+          }
+        }
+
+        const obj = storeGetObj(k);
+        if (!obj || typeof obj !== 'object') continue;
+
+        const isSample = meta ? isSamplePack(meta) : Boolean(packId && /(?:^|-)sample$/i.test(packId));
+        const isGiantPack = isGiantSizeSpec(meta?.sizes, packId);
+        const packHasWalls = Boolean(meta?.has_walls) || Boolean(packId && /^(courtyard-|combined-walls-|partial-)/.test(packId));
+        const packHasWarps = Boolean(meta?.has_warps) || Boolean(packId && /^(warps-|combined-walls-warps-)/.test(packId));
+        const packHasLinks = Boolean(meta?.has_links) || Boolean(packId && /^(links-|one-stroke-)/.test(packId));
+        const packHasBridges = Boolean(meta?.has_bridges) || Boolean(packId && /^(bridges-|celtic-knots|weave-overpass)/.test(packId));
+
+        let packSolved = 0, packPerfect = 0;
+        for (const rec of Object.values(obj)) {
+          if (!rec || !rec.solved) continue;
+          packSolved++;
+          totalSolved++;
+          if (rec.perfect) {
+            packPerfect++;
+            perfectCount++;
+          }
+          if (rec.minLine) minLineCount++;
+          if (rec.hasWalls || packHasWalls) wallsSolved++;
+          if (rec.hasWarps || packHasWarps) warpsSolved++;
+          if (rec.hasLinks || packHasLinks) linksSolved++;
+          if (rec.hasBridges || packHasBridges) bridgesSolved++;
+          if (rec.giant || (isGiantPack && rec.noHint !== false)) giantSolved++;
+        }
+
+        if (packSolved > 0) {
+          packsTouched++;
+          if (isSample) samplePacksTouched++;
+          const totalLvls = Number(meta?.levels) || (pack && ((packId && packId === currentPackId) || (!packId && !currentPackId && k === legacyProgressKey(pack.title, pack.levels.length))) ? pack.levels.length : 0);
+          if (!isSample && totalLvls > 0 && packSolved >= totalLvls) {
+            packsCleared++;
+            if (packPerfect >= totalLvls) packsPerfected++;
+          }
+        }
+      }
+
+      const trialBest = Number(storeGet(TRIAL_KEY) || 0);
+      return {
+        totalSolved,
+        perfectCount,
+        minLineCount,
+        packsTouched,
+        packsCleared,
+        packsPerfected,
+        samplePacksTouched,
+        wallsSolved,
+        warpsSolved,
+        linksSolved,
+        bridgesSolved,
+        giantSolved,
+        trialBest,
+      };
+    }
+
+    function updateAchievementsHeaderBadge(unlockedMap) {
+      let unlockedCount = 0;
+      for (const a of V1_ACHIEVEMENTS) {
+        if (unlockedMap[a.code]) unlockedCount++;
+      }
+      const cntEl = $('headerAchievementsCount');
+      if (cntEl) cntEl.textContent = `${unlockedCount}/${V1_ACHIEVEMENTS.length}`;
+      const pillEl = $('achievementsSummaryPill');
+      if (pillEl) pillEl.textContent = `${unlockedCount} / ${V1_ACHIEVEMENTS.length} unlocked`;
+      return unlockedCount;
+    }
+
+    function checkAchievements({ toast = false } = {}) {
+      const stats = computeAchievementStats();
+      const unlocked = loadUnlockedAchievements();
+      const newlyUnlocked = [];
+      const now = Date.now();
+      for (const ach of V1_ACHIEVEMENTS) {
+        const cur = Number(stats[ach.stat] || 0);
+        if (cur >= ach.target && !unlocked[ach.code]) {
+          unlocked[ach.code] = now;
+          newlyUnlocked.push(ach);
+        }
+      }
+      if (newlyUnlocked.length > 0) {
+        saveUnlockedAchievements(unlocked);
+      }
+      updateAchievementsHeaderBadge(unlocked);
+      if (toast && newlyUnlocked.length > 0) {
+        playPlop('achievement');
+        const label = newlyUnlocked.length === 1
+          ? `🏆 Achievement Unlocked: ${newlyUnlocked[0].title}!`
+          : `🏆 Unlocked ${newlyUnlocked.length} Achievements: ${newlyUnlocked.map((a) => a.title).join(', ')}!`;
+        showToast(label);
+      }
+      if (!$('achievementsModal').classList.contains('hidden')) {
+        renderAchievementsModal(stats, unlocked);
+      }
+      return { stats, unlocked, newlyUnlocked };
+    }
+
+    function renderStatsPanel() {
+      const { stats, unlocked } = checkAchievements({ toast: false });
+      const unlockedCount = V1_ACHIEVEMENTS.filter((a) => Boolean(unlocked[a.code])).length;
+      $('settingsStatsSummary').textContent = `Solved: ${stats.totalSolved} · Perfect: ${stats.perfectCount} · Packs: ${stats.packsTouched} · Trial Best: ${stats.trialBest}`;
+      $('settingsBadges').innerHTML = `<span class="px-2 py-0.5 rounded-lg border ${
+        unlockedCount > 0 ? 'bg-amber-500/15 border-amber-400/40 text-amber-200' : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+      }">🏆 ${unlockedCount} / ${V1_ACHIEVEMENTS.length} unlocked</span>`;
+    }
+
+    function renderAchievementsModal(statsArg = null, unlockedArg = null) {
+      const stats = statsArg || computeAchievementStats();
+      const unlocked = unlockedArg || loadUnlockedAchievements();
+      updateAchievementsHeaderBadge(unlocked);
+
+      const cardsEl = $('achievementsStatCards');
+      if (cardsEl) {
+        const summaryItems = [
+          ['Solved', stats.totalSolved],
+          ['Perfect ★', stats.perfectCount],
+          ['Cleared', stats.packsCleared],
+          ['Explored', stats.packsTouched],
+          ['Trial Best', stats.trialBest],
+        ];
+        cardsEl.innerHTML = summaryItems.map(([lbl, val]) => (
+          `<div class="rounded-xl bg-zinc-950 border border-zinc-800 px-2 py-1.5">` +
+          `<div class="text-xs font-mono font-semibold text-zinc-100">${val}</div>` +
+          `<div class="text-[10px] text-zinc-400 truncate">${lbl}</div>` +
+          `</div>`
+        )).join('');
+      }
+
+      for (const tab of $('achievementsFilterTabs').querySelectorAll('button[data-ach-filter]')) {
+        setFilterTabStyle(tab, tab.dataset.achFilter === achievementsFilter);
+      }
+
+      const body = $('achievementsBody');
+      body.innerHTML = '';
+      let shownCount = 0;
+
+      for (const cat of ACHIEVEMENT_CATEGORIES) {
+        const items = V1_ACHIEVEMENTS.filter((a) => {
+          if (a.cat !== cat.id) return false;
+          const isUnl = Boolean(unlocked[a.code]) || Number(stats[a.stat] || 0) >= a.target;
+          if (achievementsFilter === 'unlocked' && !isUnl) return false;
+          if (achievementsFilter === 'locked' && isUnl) return false;
+          return true;
+        });
+        if (!items.length) continue;
+
+        const sec = document.createElement('div');
+        sec.className = 'space-y-2';
+        const catTotal = V1_ACHIEVEMENTS.filter((a) => a.cat === cat.id);
+        const catDone = catTotal.filter((a) => Boolean(unlocked[a.code]) || Number(stats[a.stat] || 0) >= a.target).length;
+        const heading = document.createElement('div');
+        heading.className = 'flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-zinc-400 px-0.5';
+        heading.innerHTML = `<span>${cat.label}</span><span>${catDone}/${catTotal.length}</span>`;
+        sec.appendChild(heading);
+
+        const grid = document.createElement('div');
+        grid.className = 'grid grid-cols-2 gap-2';
+        for (const ach of items) {
+          shownCount++;
+          const rawCur = Number(stats[ach.stat] || 0);
+          const ts = unlocked[ach.code];
+          const isUnl = Boolean(ts) || rawCur >= ach.target;
+          const displayCur = isUnl ? Math.max(rawCur, ach.target) : rawCur;
+          const pct = Math.min(100, Math.round((displayCur / ach.target) * 100));
+
+          const card = document.createElement('div');
+          card.dataset.achCode = ach.code;
+          card.className = `rounded-xl border p-2.5 flex flex-col justify-between gap-2 ${
+            isUnl
+              ? 'bg-emerald-500/10 border-emerald-500/40 text-zinc-100'
+              : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+          }`;
+
+          const top = document.createElement('div');
+          top.className = 'space-y-1';
+          const titleRow = document.createElement('div');
+          titleRow.className = 'flex items-center justify-between gap-2';
+          const titleEl = document.createElement('div');
+          titleEl.className = 'text-xs font-semibold truncate';
+          titleEl.textContent = ach.title;
+          const badgeEl = document.createElement('span');
+          badgeEl.className = `shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
+            isUnl
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+              : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+          }`;
+          badgeEl.textContent = isUnl ? 'Unlocked ✓' : `${displayCur}/${ach.target}`;
+          titleRow.appendChild(titleEl);
+          titleRow.appendChild(badgeEl);
+
+          const descEl = document.createElement('div');
+          descEl.className = 'text-[11px] text-zinc-400 leading-snug';
+          descEl.textContent = ach.desc;
+          top.appendChild(titleRow);
+          top.appendChild(descEl);
+
+          const progWrap = document.createElement('div');
+          progWrap.className = 'space-y-1';
+          const bar = document.createElement('div');
+          bar.className = 'w-full h-1 rounded-full bg-zinc-800 overflow-hidden';
+          const fill = document.createElement('div');
+          fill.className = isUnl ? 'h-full bg-emerald-400' : 'h-full bg-indigo-500';
+          fill.style.width = `${pct}%`;
+          bar.appendChild(fill);
+          progWrap.appendChild(bar);
+
+          const foot = document.createElement('div');
+          foot.className = 'flex items-center justify-between text-[10px] font-mono text-zinc-500';
+          const leftFoot = document.createElement('span');
+          leftFoot.textContent = `${Math.min(displayCur, ach.target)} / ${ach.target}`;
+          const rightFoot = document.createElement('span');
+          if (isUnl && Number(ts) > 1000000000) {
+            try {
+              rightFoot.textContent = new Date(Number(ts)).toISOString().slice(0, 10);
+            } catch {
+              rightFoot.textContent = `${pct}%`;
+            }
+          } else {
+            rightFoot.textContent = `${pct}%`;
+          }
+          foot.appendChild(leftFoot);
+          foot.appendChild(rightFoot);
+          progWrap.appendChild(foot);
+
+          card.appendChild(top);
+          card.appendChild(progWrap);
+          grid.appendChild(card);
+        }
+        sec.appendChild(grid);
+        body.appendChild(sec);
+      }
+
+      if (shownCount === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'text-xs font-mono text-zinc-400 text-center py-6';
+        empty.textContent = achievementsFilter === 'unlocked'
+          ? 'No achievements unlocked yet — solve a puzzle to earn your first!'
+          : 'All 30 achievements unlocked!';
+        body.appendChild(empty);
+      }
+    }
+
+    function openAchievementsModal() {
+      checkAchievements({ toast: false });
+      renderAchievementsModal();
+      showOverlay($('achievementsModal'));
+    }
+
+    $('btnAchievements').addEventListener('click', openAchievementsModal);
+    $('btnSettingsOpenAchievements')?.addEventListener('click', () => {
+      hideOverlay($('settingsModal'));
+      openAchievementsModal();
+    });
+    $('btnCloseAchievements').addEventListener('click', () => hideOverlay($('achievementsModal')));
+    $('achievementsModal').addEventListener('click', (e) => {
+      if (e.target === $('achievementsModal')) hideOverlay($('achievementsModal'));
+    });
+    $('achievementsFilterTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-ach-filter]');
+      if (!btn) return;
+      achievementsFilter = btn.dataset.achFilter;
+      renderAchievementsModal();
+    });
 
     function applyBoardTransform() {
       const svg = $('boardSvg');
@@ -6227,6 +6635,7 @@
         progress: prog,
         daily: loadDailyState(),
         weekly,
+        achievements: loadUnlockedAchievements(),
         settings: { palette: paletteId, sound: soundEnabled, haptics: hapticsEnabled, cut: flowCutMode, link: flowLinking, labels: showLabels, lockDone: lockCompleted, blind: blindModeSetting, zen: zenModeSetting },
       };
     }
@@ -6246,6 +6655,31 @@
       if (typeof snap.trial_best === 'number') {
         const cur = Number(storeGet(TRIAL_KEY) || 0);
         if (snap.trial_best > cur) storeSet(TRIAL_KEY, String(snap.trial_best));
+      }
+      if (snap.achievements) {
+        const mergedAch = loadUnlockedAchievements();
+        const now = Date.now();
+        let changed = false;
+        if (Array.isArray(snap.achievements)) {
+          for (const code of snap.achievements) {
+            if (typeof code === 'string' && V1_ACHIEVEMENT_BY_CODE.has(code) && !mergedAch[code]) {
+              mergedAch[code] = now;
+              changed = true;
+            }
+          }
+        } else if (typeof snap.achievements === 'object') {
+          for (const [code, ts] of Object.entries(snap.achievements)) {
+            if (typeof code === 'string' && V1_ACHIEVEMENT_BY_CODE.has(code)) {
+              const n = Number(ts);
+              const val = Number.isFinite(n) && n > 0 ? Math.floor(n) : now;
+              if (!mergedAch[code] || (val > 1 && mergedAch[code] > val)) {
+                mergedAch[code] = val;
+                changed = true;
+              }
+            }
+          }
+        }
+        if (changed) saveUnlockedAchievements(mergedAch);
       }
       renderPacksModal();
       renderStatsPanel();
@@ -6535,15 +6969,33 @@
           const st = typeof rec.strokes === 'number' && rec.strokes >= 0 ? Math.floor(rec.strokes) : null;
           const perf = Boolean(rec.perfect);
           if (!prev || !prev.solved) {
-            cur[idxKey] = { solved: true, moves: mv, strokes: st, perfect: perf };
+            const nextRec = { solved: true, moves: mv, strokes: st, perfect: perf };
+            if (rec.noHint !== undefined) nextRec.noHint = Boolean(rec.noHint || perf);
+            if (rec.minLine) nextRec.minLine = true;
+            if (rec.giant) nextRec.giant = true;
+            if (rec.hasWalls) nextRec.hasWalls = true;
+            if (rec.hasWarps) nextRec.hasWarps = true;
+            if (rec.hasLinks) nextRec.hasLinks = true;
+            if (rec.hasBridges) nextRec.hasBridges = true;
+            cur[idxKey] = nextRec;
           } else {
             const bestSt = prev.strokes == null ? st : (st == null ? prev.strokes : Math.min(prev.strokes, st));
-            cur[idxKey] = {
+            const nextRec = {
               solved: true,
               moves: Math.min(prev.moves ?? mv, mv),
               strokes: bestSt,
               perfect: Boolean(prev.perfect || perf),
             };
+            if (prev.noHint !== undefined || rec.noHint !== undefined) {
+              nextRec.noHint = Boolean(prev.noHint || rec.noHint || prev.perfect || perf);
+            }
+            if (prev.minLine || rec.minLine) nextRec.minLine = true;
+            if (prev.giant || rec.giant) nextRec.giant = true;
+            if (prev.hasWalls || rec.hasWalls) nextRec.hasWalls = true;
+            if (prev.hasWarps || rec.hasWarps) nextRec.hasWarps = true;
+            if (prev.hasLinks || rec.hasLinks) nextRec.hasLinks = true;
+            if (prev.hasBridges || rec.hasBridges) nextRec.hasBridges = true;
+            cur[idxKey] = nextRec;
           }
           importedCount++;
         }
@@ -6561,6 +7013,7 @@
         daily: mergedDaily,
         weekly: Array.isArray(raw.weekly) ? raw.weekly : [],
         trial_best: typeof raw.trial_best === 'number' ? raw.trial_best : undefined,
+        achievements: raw.achievements,
       });
       return importedCount;
     }

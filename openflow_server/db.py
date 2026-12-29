@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from openflow_server.achievements import evaluate_achievements
+from openflow_server.achievements import VALID_CODES, evaluate_achievements
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 SESSION_COOKIE = "openflow_session"
@@ -167,12 +167,49 @@ class PostgresStore:
     def _recompute_achievements(self, cur: Any, player_id: int) -> list[str]:
         cur.execute(
             """
-            SELECT COUNT(*), COUNT(DISTINCT pack_id), COUNT(*) FILTER (WHERE is_perfect)
+            SELECT
+                COUNT(*),
+                COUNT(DISTINCT pack_id),
+                COUNT(*) FILTER (WHERE is_perfect),
+                COUNT(DISTINCT pack_id) FILTER (WHERE pack_id LIKE '%%-sample'),
+                COUNT(*) FILTER (WHERE pack_id LIKE 'courtyard-%%' OR pack_id LIKE 'combined-walls-%%' OR pack_id LIKE 'partial-%%'),
+                COUNT(*) FILTER (WHERE pack_id LIKE 'warps-%%' OR pack_id LIKE 'combined-walls-warps-%%'),
+                COUNT(*) FILTER (WHERE pack_id LIKE 'links-%%' OR pack_id LIKE 'one-stroke-%%'),
+                COUNT(*) FILTER (WHERE pack_id LIKE 'bridges-%%' OR pack_id LIKE '%%knot%%' OR pack_id LIKE '%%overpass%%'),
+                COUNT(*) FILTER (WHERE pack_id ~ '(15x15|16x16|14x16)')
             FROM level_progress WHERE player_id = %s
             """,
             (player_id,),
         )
-        total_solved, packs_touched, perfect_count = cur.fetchone()
+        (
+            total_solved,
+            packs_touched,
+            perfect_count,
+            sample_packs_touched,
+            walls_solved,
+            warps_solved,
+            links_solved,
+            bridges_solved,
+            giant_solved,
+        ) = cur.fetchone()
+        cur.execute(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE s.cnt >= p.level_count),
+                COUNT(*) FILTER (WHERE s.perf_cnt >= p.level_count)
+            FROM (
+                SELECT pack_id, COUNT(*) AS cnt, COUNT(*) FILTER (WHERE is_perfect) AS perf_cnt
+                FROM level_progress
+                WHERE player_id = %s
+                GROUP BY pack_id
+            ) s
+            JOIN packs p ON p.pack_id = s.pack_id
+            WHERE p.level_count > 0 AND p.pack_id NOT LIKE '%%-sample'
+            """,
+            (player_id,),
+        )
+        prow = cur.fetchone()
+        packs_cleared, packs_perfected = (prow[0] or 0, prow[1] or 0) if prow else (0, 0)
         cur.execute("SELECT COALESCE(best_streak, 0) FROM daily_state WHERE player_id = %s", (player_id,))
         row = cur.fetchone()
         best_streak = row[0] if row else 0
@@ -188,6 +225,14 @@ class PostgresStore:
             best_streak=best_streak,
             weekly_count=weekly_count,
             best_trial_score=best_trial,
+            packs_cleared=packs_cleared,
+            packs_perfected=packs_perfected,
+            sample_packs_touched=sample_packs_touched,
+            walls_solved=walls_solved,
+            warps_solved=warps_solved,
+            links_solved=links_solved,
+            bridges_solved=bridges_solved,
+            giant_solved=giant_solved,
         )
         for code in codes:
             cur.execute(
@@ -450,6 +495,17 @@ class PostgresStore:
                             updated_at = NOW()
                         """,
                         (player_id, json.dumps(raw_settings)),
+                    )
+                raw_achs = payload.get("achievements")
+                client_codes: list[str] = []
+                if isinstance(raw_achs, dict):
+                    client_codes = [c for c in raw_achs.keys() if isinstance(c, str) and c in VALID_CODES]
+                elif isinstance(raw_achs, list):
+                    client_codes = [c for c in raw_achs if isinstance(c, str) and c in VALID_CODES]
+                if client_codes:
+                    cur.executemany(
+                        "INSERT INTO achievements (player_id, code) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                        [(player_id, c) for c in client_codes],
                     )
                 self._recompute_achievements(cur, player_id)
             conn.commit()
