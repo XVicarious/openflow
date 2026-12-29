@@ -346,6 +346,33 @@ def test_e2e_player_mega_pack_worker_and_pagination(browser: Any, static_server_
 
 
 @pytest.mark.e2e
+def test_e2e_player_mega_pack_worker_fallback_on_error(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.add_init_script(
+            """() => {
+                window.Worker = class FailingWorker {
+                    postMessage() {
+                        setTimeout(() => {
+                            if (typeof this.onerror === 'function') this.onerror(new Event('error'));
+                        }, 0);
+                    }
+                    terminate() {}
+                };
+            }"""
+        )
+        page.goto(f"{static_server_url}/flow_player.html?pack=mega-5x5.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=15000)
+        info = page.evaluate("() => ({ levels: pack.levels.length, disabled: packWorkerDisabled, workerDecodes: workerDecodeCount })")
+        assert info["levels"] >= 20000
+        assert info["disabled"] is True
+        assert info["workerDecodes"] == 0
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
 def test_e2e_player_indexeddb_persistence_and_migration(browser: Any, static_server_url: str) -> None:
     page, errors = _new_page(browser, static_server_url)
     try:

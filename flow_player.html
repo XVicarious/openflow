@@ -1605,11 +1605,29 @@
     const WORKER_DECODE_MIN_BYTES = 16 * 1024;
     let packWorker = null;
     let packWorkerUrl = null;
+    let packWorkerDisabled = false;
     let packWorkerSeq = 0;
     let workerDecodeCount = 0;
     const packWorkerPending = new Map();
 
+    function disablePackWorker(w, reason) {
+      packWorkerDisabled = true;
+      for (const pending of packWorkerPending.values()) {
+        const errObj = new Error(reason || 'Worker error');
+        errObj.workerFatal = true;
+        pending.reject(errObj);
+      }
+      packWorkerPending.clear();
+      try { if (w) w.terminate(); } catch {}
+      if (packWorker === w) packWorker = null;
+      if (packWorkerUrl) {
+        try { URL.revokeObjectURL(packWorkerUrl); } catch {}
+        packWorkerUrl = null;
+      }
+    }
+
     function getPackDecodeWorker() {
+      if (packWorkerDisabled) return null;
       if (packWorker) return packWorker;
       if (
         typeof Worker === 'undefined' ||
@@ -1657,30 +1675,44 @@
           else pending.reject(new Error(error || 'Worker decode failed'));
         };
         w.onerror = (err) => {
+          if (err && typeof err.preventDefault === 'function') err.preventDefault();
           const msg = err && err.message ? err.message : 'Worker error';
-          for (const pending of packWorkerPending.values()) pending.reject(new Error(msg));
-          packWorkerPending.clear();
-          try { w.terminate(); } catch {}
-          packWorker = null;
+          disablePackWorker(w, msg);
+        };
+        w.onmessageerror = () => {
+          disablePackWorker(w, 'Worker message error');
         };
         packWorker = w;
         return packWorker;
       } catch {
+        packWorkerDisabled = true;
         return null;
       }
     }
 
     async function decodePackBuffer(buf, fileName = '') {
-      if (buf && buf.byteLength >= WORKER_DECODE_MIN_BYTES) {
+      if (!packWorkerDisabled && buf && buf.byteLength >= WORKER_DECODE_MIN_BYTES) {
         const w = getPackDecodeWorker();
         if (w) {
           const id = ++packWorkerSeq;
-          const decoded = await new Promise((resolve, reject) => {
-            packWorkerPending.set(id, { resolve, reject });
-            w.postMessage({ id, buf, fileName }, [buf]);
-          });
-          workerDecodeCount++;
-          return decoded;
+          const workerBuf = buf.slice(0);
+          try {
+            const decoded = await new Promise((resolve, reject) => {
+              packWorkerPending.set(id, { resolve, reject });
+              try {
+                w.postMessage({ id, buf: workerBuf, fileName }, [workerBuf]);
+              } catch (postErr) {
+                packWorkerPending.delete(id);
+                disablePackWorker(w, postErr && postErr.message ? postErr.message : 'Worker postMessage failed');
+                postErr.workerFatal = true;
+                reject(postErr);
+              }
+            });
+            workerDecodeCount++;
+            return decoded;
+          } catch (err) {
+            if (!err || !err.workerFatal) throw err;
+          }
         }
       }
       return await decodePackBufferMain(buf, fileName);
