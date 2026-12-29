@@ -237,6 +237,11 @@ def test_e2e_player_pack_search_and_category_filters(browser: Any, static_server
         assert page.locator("#packsList button", has_text="Mirror Symmetry").count() == 1
         assert page.locator("#packsList button", has_text="One-Way Arrows").count() == 1
 
+        page.click("#packFilterTabs button[data-cat='samples']")
+        assert page.locator("#packsList button").count() >= 10
+        assert page.locator("#packsList button", has_text="3D Torus Donut").count() == 1
+        assert page.locator("#packsList button", has_text="Mirror Symmetry").count() == 0
+
         # Text search + empty state + Clear filters
         page.fill("#packSearchInput", "nonexistent-pack-xyz")
         assert page.locator("#packsList", has_text="No packs match your filters.").count() == 1

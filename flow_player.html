@@ -157,6 +157,7 @@
           <button data-cat="shapes" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Shapes</button>
           <button data-cat="3d" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">3D</button>
           <button data-cat="modes" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Modes</button>
+          <button data-cat="samples" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Samples</button>
         </div>
       </div>
       <div id="packsList" class="flex-1 p-3 overflow-y-auto space-y-2"></div>
@@ -4900,6 +4901,12 @@
       renderBoard();
     });
 
+    function isSamplePack(entry) {
+      const id = String(entry.id || entry.file || '').toLowerCase();
+      const title = String(entry.title || '').toLowerCase();
+      return id.includes('sample') || title.includes('sample');
+    }
+
     function packCategoryOf(entry) {
       const id = String(entry.id || entry.file || '').toLowerCase();
       if (/(^|-)(cube3d|cubes|mobius3d|solids3d|torus3d|voxel3d)(-|$)/.test(id)) return '3d';
@@ -4931,7 +4938,7 @@
         entry.has_bridges ? 'bridges' : '',
         entry.has_shapes ? 'shapes' : '',
         /(knots|overpass)/.test(id) ? 'knots' : '',
-        /(sample)/.test(id) || (entry.levels && entry.levels < 20) ? 'sample' : '',
+        isSamplePack(entry) ? 'sample samples' : '',
       ];
       const hay = parts.join(' ').toLowerCase();
       return tokens.every((t) => hay.includes(t));
@@ -4995,13 +5002,14 @@
 
       const filtered = manifestPacks
         .filter((e) => {
-          if (packCategory !== 'all' && packCategoryOf(e) !== packCategory) return false;
+          if (packCategory === 'samples') {
+            if (!isSamplePack(e)) return false;
+          } else if (packCategory !== 'all' && packCategoryOf(e) !== packCategory) {
+            return false;
+          }
           if (packDifficulty !== 'all' && String(e.difficulty || '') !== packDifficulty) return false;
           if (packScope === 'full' && !(Number(e.levels) >= 100)) return false;
-          if (packScope === 'sample') {
-            const id = String(e.id || e.file || '').toLowerCase();
-            if (!id.includes('sample') && !(Number(e.levels) > 0 && Number(e.levels) < 20)) return false;
-          }
+          if (packScope === 'sample' && !isSamplePack(e)) return false;
           if (packScope === 'unsolved') {
             const total = Number(e.levels) || 0;
             if (total > 0 && getPackSolvedCount(e) >= total) return false;
@@ -5010,10 +5018,15 @@
         })
         .slice()
         .sort((a, b) => {
-          const catOrder = { standard: 0, walls: 1, warps: 2, links: 3, bridges: 4, shapes: 5, '3d': 6, modes: 7 };
-          const ca = catOrder[packCategoryOf(a)] ?? 9;
-          const cb = catOrder[packCategoryOf(b)] ?? 9;
+          const catOrder = { standard: 0, walls: 1, warps: 2, links: 3, bridges: 4, shapes: 5, '3d': 6, modes: 7, samples: 8 };
+          const ga = packCategory === 'all' && isSamplePack(a) ? 'samples' : packCategoryOf(a);
+          const gb = packCategory === 'all' && isSamplePack(b) ? 'samples' : packCategoryOf(b);
+          const ca = catOrder[ga] ?? 9;
+          const cb = catOrder[gb] ?? 9;
           if (ca !== cb) return ca - cb;
+          const saSample = isSamplePack(a) ? 1 : 0;
+          const sbSample = isSamplePack(b) ? 1 : 0;
+          if (saSample !== sbSample) return saSample - sbSample;
           const sa = packSizeSortValue(a);
           const sb = packSizeSortValue(b);
           if (sa !== sb) return sa - sb;
@@ -5051,11 +5064,12 @@
         shapes: 'Shapes',
         '3d': '3D',
         modes: 'Modes',
+        samples: 'Samples',
       };
       const catCounts = {};
       if (packCategory === 'all') {
         for (const e of filtered) {
-          const c = packCategoryOf(e);
+          const c = isSamplePack(e) ? 'samples' : packCategoryOf(e);
           catCounts[c] = (catCounts[c] || 0) + 1;
         }
       }
@@ -5063,7 +5077,7 @@
 
       for (const entry of filtered) {
         if (packCategory === 'all') {
-          const curCat = packCategoryOf(entry);
+          const curCat = isSamplePack(entry) ? 'samples' : packCategoryOf(entry);
           if (curCat !== lastCat) {
             lastCat = curCat;
             const heading = document.createElement('div');
@@ -5097,6 +5111,7 @@
         if (Array.isArray(entry.sizes) && entry.sizes.length) parts.push(entry.sizes.join(', '));
         if (entry.difficulty) parts.push(entry.difficulty);
         if (entry.fill_all === false) parts.push('partial');
+        if (isSamplePack(entry) && !String(entry.title || '').toLowerCase().includes('sample')) parts.push('sample');
         const sz = formatBytes(entry.bytes);
         if (sz) parts.push(sz);
         meta.textContent = parts.join(' · ') || entry.file;

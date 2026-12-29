@@ -810,9 +810,9 @@
       "bytes": 496
     },
     {
-      "id": "shapes-corners-6x6",
+      "id": "shapes-corners-6x6-sample",
       "title": "Shape Corners 6x6 (Sample)",
-      "file": "shapes-corners-6x6.flp.gz",
+      "file": "shapes-corners-6x6-sample.flp.gz",
       "levels": 5,
       "sizes": [
         "6x6"
@@ -829,9 +829,9 @@
       "bytes": 195
     },
     {
-      "id": "shapes-cross-6x6",
+      "id": "shapes-cross-6x6-sample",
       "title": "Shape Cross 6x6 (Sample)",
-      "file": "shapes-cross-6x6.flp.gz",
+      "file": "shapes-cross-6x6-sample.flp.gz",
       "levels": 5,
       "sizes": [
         "6x6"
@@ -848,9 +848,9 @@
       "bytes": 194
     },
     {
-      "id": "shapes-diamond-6x6",
+      "id": "shapes-diamond-6x6-sample",
       "title": "Shape Diamond 6x6 (Sample)",
-      "file": "shapes-diamond-6x6.flp.gz",
+      "file": "shapes-diamond-6x6-sample.flp.gz",
       "levels": 5,
       "sizes": [
         "6x6"
@@ -867,9 +867,9 @@
       "bytes": 212
     },
     {
-      "id": "shapes-donut-6x6",
+      "id": "shapes-donut-6x6-sample",
       "title": "Shape Donut 6x6 (Sample)",
-      "file": "shapes-donut-6x6.flp.gz",
+      "file": "shapes-donut-6x6-sample.flp.gz",
       "levels": 5,
       "sizes": [
         "6x6"
@@ -986,9 +986,9 @@
       "bytes": 2733
     },
     {
-      "id": "shapes-lshape-6x6",
+      "id": "shapes-lshape-6x6-sample",
       "title": "Shape Lshape 6x6 (Sample)",
-      "file": "shapes-lshape-6x6.flp.gz",
+      "file": "shapes-lshape-6x6-sample.flp.gz",
       "levels": 5,
       "sizes": [
         "6x6"
@@ -1392,9 +1392,9 @@
       "bytes": 5063
     },
     {
-      "id": "warps-klein-6x6",
+      "id": "warps-klein-6x6-sample",
       "title": "Klein 6x6 (Sample)",
-      "file": "warps-klein-6x6.flp.gz",
+      "file": "warps-klein-6x6-sample.flp.gz",
       "levels": 5,
       "sizes": [
         "6x6"
@@ -1411,9 +1411,9 @@
       "bytes": 218
     },
     {
-      "id": "warps-mobius-6x6",
+      "id": "warps-mobius-6x6-sample",
       "title": "Mobius 6x6 (Sample)",
-      "file": "warps-mobius-6x6.flp.gz",
+      "file": "warps-mobius-6x6-sample.flp.gz",
       "levels": 5,
       "sizes": [
         "6x6"
