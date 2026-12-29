@@ -56,8 +56,8 @@ Detailed specs, schemas, and pack lineup live in [IMPLEMENTATION.md](IMPLEMENTAT
 - [ ] Unified static SQLite generation cache DB (`<repo>/.cache/openflow_cache.db`, all generators, hard `pytest` isolation — strictly before pack generation).
 - [ ] Redesign `flow-gen` CLI with subcommands, registry, `cache` commands, wizard, and legacy deprecation hints.
 - [ ] Fresh `FLPK v2` 1.0 pack regeneration (**42** Tier A D4 packs + Tier B shoe-ins + `-sample` teasers; move `mega-5x5` to `tests/fixtures/`).
-- [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`), external full-pack hosting, and code hygiene / readability / docstrings pass.
-- [ ] Cut `v1.0.0-rc.1` (`1.0.0rc1`), iterate `rc.2+` during weekday playtesting, and tag **`v1.0.0`** on Saturday.
+- [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`), external full-pack hosting, and touched-file code hygiene / docstrings pass.
+- [ ] Cut `v1.0.0-rc.1` (`1.0.0rc1`), iterate `rc.2+` during weekday playtesting, apply **Stage 1 UI rebrand** (tentatively **`LibreLinks`**, pending legal review), and tag **`v1.0.0`** on Saturday.
 
 ## Post-1.0 (1.1+, Week-by-Week)
 
@@ -68,5 +68,6 @@ Detailed specs, schemas, and pack lineup live in [IMPLEMENTATION.md](IMPLEMENTAT
 - [ ] **Week 5** — Mirror Symmetry rethink (`openflow/mode_mirror.py`) + full ≥ 120-level Mirror pack.
 - [ ] **Week 6** — Pack Wave 3: playtest UX & promote crossing knots, prisms, and 3D modes (`celtic-knots`, `prism-6x6`, `cube3d-4x4`, passing 3D samples → ≥ 120) + `Knots` tab check.
 - [ ] **Week 7** — Multi-solution discovery mode (`fill_all=True` and `fill_all=False` kept separate; grid-size-scaled cap).
+- [ ] **Post-1.0 Rebrand & Hygiene** — Stage 2 full internal rebrand (repo slug, package/CLI/folder names, storage migration once name is legally locked) + remaining untouched-module docstring sweep.
 - [ ] *(In progress elsewhere — merge when ready)* Fog of war / spotlight mode.
 - [ ] *(Optional / in progress elsewhere)* Python GUI frontend.

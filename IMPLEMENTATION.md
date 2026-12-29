@@ -28,18 +28,28 @@ flowchart LR
 | **v1.0.0** | 11 | Unified `flow-gen` CLI redesign (incl. `flow-gen cache`) | `openflow/cli.py`, `openflow/cli_registry.py`, `flow_generator.py`, `pyproject.toml` | M–L |
 | **v1.0.0** | 9 | Fresh `FLPK v2` 1.0 pack regeneration (**42** Tier A + Tier B + teasers; `mega-5x5` → `tests/fixtures/`) | `packs/`, `tests/fixtures/`, generator modules | L |
 | **v1.0.0** | 10 | Monorepo module layout & external pack hosting | repo root, CI, Pages, Docker, imports | XL |
-| **v1.0.0** | 14 | Code hygiene, human readability, comments & docstrings *(with #10/#11)* | all modules (`flow_player.html`, `openflow/`, `openflow_server/`) | M–L |
+| **v1.0.0** | 14 | Code hygiene, readability, comments & docstrings *(touched files pre-Sat; rest post-reset)* | touched modules (`flow_player.html`, `openflow/`, `openflow_server/`) | M |
+| **v1.0.0** | 15A | Stage 1 UI & brand rebrand on Saturday `v1.0.0` cut *(tentative `LibreLinks`, pending legal review)* | ~11 UI/manifest/docs/test files | S |
 | **1.1+** | 5 | Per-level solve timer (normal levels) + speed achievements | `flow_player.html`, `openflow_server/{schema.sql,db.py,app.py}` | M |
 | **1.1+** | 6 | Daily / Weekly / Monthly challenge tracks + streak achievements | `flow_player.html`, `openflow_server/{schema.sql,achievements.py,db.py,app.py}` | L |
 | **1.1+** | 3 | Pack filtering follow-ups (`Partial`/`Knots` tabs, multi-tag) | `flow_player.html`, `openflow/pack.py` | S |
 | **1.1+** | 7 | Mirror Symmetry rethink + full Mirror pack | `openflow/mode_mirror.py`, `flow_player.html` | L |
 | **1.1+** | 8 | Multi-solution discovery mode | `openflow/pack.py`, `openflow/solvers.py`, new `openflow/mode_multisolution.py`, `flow_player.html` | L |
+| **1.1+** | 15B | Stage 2 full internal rebrand (repo slug, packages, CLI, storage migration) | repo-wide once final name is locked | M–L |
 | **1.1+** | — | Fog of War / spotlight *(merge when ready)* & optional Python GUI | *(in progress elsewhere)* | — |
+
+### Token-Budgeted 4-Day Execution Schedule (Fits Inside 50% Weekly Quota Before Saturday ~13:30 Reset)
+- **Rules**: Start a **fresh conversation** per session (`"Execute Session N in IMPLEMENTATION.md"` to avoid `O(turns²)` history burn); run pack generation locally in terminal (**0% tokens**); script `git mv` + import rewrites; limit pre-Saturday docstring sweeps to files already touched in Sessions 1–3; use medium/lighter effort on mechanical edits.
+- **Session 1 (Tue — ~8–10% weekly, fresh chat)**: **#1** Docker `/version.json`, **#2** `service-worker.js` + `admin.html` `BASE_PATH` fixes + CSP docs, **#4** 6-tier difficulty (`Very Easy`..`Master`), **#13** `#achievementsModal` + unlock toast + `1.0` catalog.
+- **Session 2 (Tue PM / Wed — ~12–14% weekly, fresh chat)**: **#12** Static SQLite Cache (`<repo>/.cache/openflow_cache.db`, 2-layer schema, `pytest` guard), **#11** `flow-gen` subcommand CLI + `scripts/build_v1_packs.py` batch runner, **#9B** `git mv` `mega-5x5` → `tests/fixtures/`.
+- **Local CPU Phase (Wed / Thu — 0% tokens, terminal only)**: **#9C** Run `build_v1_packs.py` / `flow-gen` locally to regenerate all **42** Tier A + Tier B + `-sample` packs in `FLPK v2`, audit, and rebuild `manifest.json`.
+- **Session 3 (Thu — ~10–12% weekly, fresh chat)**: **#10** Scripted `git mv` Monorepo Split (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`), **#14** touched-file hygiene + scratch cleanup + `.gitignore`, bump `1.0.0rc1`, tag **`v1.0.0-rc.1`**.
+- **Reserve & Saturday Launch (Fri → Sat — ~14–20% weekly buffer, then 100% reset Sat ~13:30)**: **Fri** playtest & surgical `v1.0.0-rc.2+` fixes; **Sat** apply **#15A Stage 1 UI rebrand** (`LibreLinks` or counsel's final name, ~3–4% weekly) and tag **`v1.0.0`**.
 
 ### Pre-Release & Saturday `v1.0.0` Versioning Policy
 - Ship the first complete `1.0` build as git tag **`v1.0.0-rc.1`** (`version = "1.0.0rc1"` in `pyproject.toml` for PEP 440 compatibility).
 - Increment **`v1.0.0-rc.2`**, **`v1.0.0-rc.3`**, … (`1.0.0rc2`, `1.0.0rc3`) for any weekday test revisions (keeps SemVer 2.0 and `setuptools`/`uv` valid without a 4th numeric segment; `#buildVersionBadge` automatically displays `v1.0.0-rc.1 (<sha>)`).
-- Cut official **`v1.0.0`** (`version = "1.0.0"`) on **Saturday**.
+- Fold in **Stage 1 UI rebrand** (tentatively **`LibreLinks`**, pending legal review) and cut official **`v1.0.0`** (`version = "1.0.0"`) on **Saturday**.
 
 ### v1.0.0 Pack Lineup Policy (Fresh `FLPK v2` Regeneration)
 - **Clean-slate 1.0 regeneration**: Drop the old 60 KB root `cache.db` and regenerate all `v1.0.0` packs fresh with the `1.0` generator + unified static cache DB (`<repo>/.cache/openflow_cache.db`) + `FLPK v2` + calibrated 6-tier difficulty sorting.
@@ -473,12 +483,28 @@ Currently `flow_player.html:5696–5724` renders 7 tiny unlabeled pills buried i
 
 ---
 
-### 14. Code Hygiene, Human Readability, Comments & Docstrings Pass *(with Items 11 & 10, before `v1.0.0-rc.1`)*
-Audit and clean the 27.4k-LOC codebase while touching every module during the CLI & Monorepo refactors:
+### 14. Code Hygiene, Human Readability, Comments & Docstrings Pass *(token-scoped: touched files pre-Saturday, untouched sweep post-refresh)*
+Audit and clean the codebase while touching modules during Sessions 1–3 (deferring cosmetic-only docstring passes on untouched `mode_*.py` files until after Saturday's ~13:30 weekly quota refresh):
 - **`openflow-player/` (`flow_player.html`, 6.6k LOC)**: replace leftover iteration comments (`// --- Step 6: ...`) with clean subsystem headers; add JSDoc `@typedef` blocks (`Pack`, `Level`, `GraphTopology`, `ProgressRecord`); document non-obvious rendering/input invariants (3D perspective culling, over/under bridge tracks, deferred move/undo state).
 - **`flow-gen/` (`openflow/`, 20k LOC)**: split `pack.py` (2,030 LOC) wire-format codec from manifest/audit/scoring if helpful; add concise docstrings + byte-layout tables for `FLPK v1/v2` structs & TLVs (`0x01..0x90`), D4/D6 orbit canonicalization, SAT CEGAR cuts, and dead-region flood pruning (explain *why*, avoid noisy restatement comments).
 - **`openflow-server/` (`app.py`, 1,037 LOC)**: split routes into clean `APIRouter` modules (`auth`, `sync`, `leaderboards`, `admin`) with clear docstrings on `BASE_PATH`, cookie scope, and WebAuthn RP/origin validation.
 - **Workspace & lint hygiene**: remove/archive untracked scratch files (`gen.py`, `gen2.py`, `levels.jsonl.gz`, root `cache.db`, `packs/.shapes-graph-mega.jsonl`), add `.cache/` to `.gitignore`, and ensure `ruff check` + `pyright` pass cleanly.
+
+---
+
+### 15. Two-Stage Rebrand (Tentative `LibreLinks`, Pending Legal Review)
+Replaces `"OpenFlow"` (collides with ONF SDN trademark, Snowflake Openflow, and `open-rpa/openflow`) with a Free/Libre FOSS identity (`AGPL-3.0-only`, zero subscriptions/paywalls). Counsel review notes: Abbott Diabetes Care holds registered mobile-app marks on singular `LibreLink` / `FreeStyle LibreLink` (CGM medical app), and `urdadx/librelinks` exists on GitHub as an MIT link-in-bio web app (no PyPI package, not a game).
+
+#### Stage 1 — Saturday `v1.0.0` Launch Cut: UI & Brand Rebrand (~11 files)
+Kept out of `v1.0.0-rc.1..rc.N` weekday test builds while legal review finishes, then applied right before tagging **`v1.0.0`** on Saturday:
+- **`flow_player.html`** (`openflow-player/index.html`): `<title>`, `<meta name="application-name">`, `<meta name="apple-mobile-web-app-title">`, header brand title, `#boardSvg` `aria-label`, footer copyright line, console prefixes, and Settings **About & License** FOSS copy.
+- **`manifest.webmanifest`** (`name`, `short_name`), **`service-worker.js`** (log prefix), **`openflow_server/app.py`** & **`static/admin.html`** (API/page titles).
+- **`README.md`**, **`ROADMAP.md`**, **`IMPLEMENTATION.md`**, and **`tests/test_flowgame.py`** (`manifest["name"]` & `<title>` assertions).
+
+#### Stage 2 — Post-1.0: Full Internal Rebrand *(after final brand name is legally locked)*
+- Rename GitHub repo (`XVicarious/<slug>` — auto-redirects old git remotes/URLs), Pages path, and self-hosted `BASE_PATH`.
+- Rename monorepo folders (`<slug>-gen/`, `<slug>-server/`, `<slug>-player/`, `packs/`), Python packages (`<slug>/`, `<slug>_server/`), `pyproject.toml` `name`, CLI commands (`<slug>-gen`, `<slug>-pack`, `<slug>-server` with deprecation shims), and `<SLUG>_*` env vars.
+- Non-destructively migrate IndexedDB / `localStorage` prefix (`openflow_player_v1` → `<slug>_player_v1`) on first boot; keep `FLPK` magic bytes & `.flp.gz` files unchanged.
 
 ---
 
