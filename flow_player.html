@@ -3324,13 +3324,34 @@
             }
           }
         } else {
+          const hasMask = Boolean(lvl.blocked && lvl.blocked.size > 0);
+          const cellFill = hasMask ? '#232329' : '#18181b';
+          const cellStroke = hasMask ? '#3f3f46' : '#27272a';
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols; c++) {
               const idx = r * cols + c;
               if (lvl.blocked && lvl.blocked.has(idx)) continue;
               const x = pad + c * cell + 3;
               const y = pad + r * cell + 3;
-              baseOut += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="#18181b" stroke="#27272a" stroke-width="2" />`;
+              baseOut += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${cellFill}" stroke="${cellStroke}" stroke-width="2" />`;
+            }
+          }
+          if (hasMask) {
+            const isVoid = (rr, cc) => rr < 0 || rr >= rows || cc < 0 || cc >= cols || lvl.blocked.has(rr * cols + cc);
+            const segs = [];
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; c++) {
+                if (lvl.blocked.has(r * cols + c)) continue;
+                const x0 = pad + c * cell, x1 = x0 + cell;
+                const y0 = pad + r * cell, y1 = y0 + cell;
+                if (isVoid(r - 1, c)) segs.push(`M${x0} ${y0}H${x1}`);
+                if (isVoid(r + 1, c)) segs.push(`M${x0} ${y1}H${x1}`);
+                if (isVoid(r, c - 1)) segs.push(`M${x0} ${y0}V${y1}`);
+                if (isVoid(r, c + 1)) segs.push(`M${x1} ${y0}V${y1}`);
+              }
+            }
+            if (segs.length) {
+              baseOut += `<path d="${segs.join('')}" fill="none" stroke="#52525b" stroke-width="4" stroke-linecap="round" pointer-events="none" />`;
             }
           }
         }
