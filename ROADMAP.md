@@ -45,4 +45,9 @@ Tracking completed work and remaining future ideas.
   - Automated `pytest` suite (**204 total tests**: 176 unit/regression/property/server tests, 18 headless Chromium Playwright E2E tests, and 10 benchmarks), `pyright` type checking, inline JS `node --check`, and `ruff` linting.
 
 ## Remaining / Future
+- [ ] **Non-sample pack size floor (≥ 120 levels)**: expand non-sample packs currently under 120 levels in `packs/manifest.json` so every full (non-sample) pack ships with at least 120 verified levels.
+- [ ] **Mirror Symmetry rethink (`openflow/mode_mirror.py`)**:
+  - Levels 1–12 (vertical/horizontal reflection without crossing) mathematically split into independent 6×3 / 3×6 boards — fine as a brief intro, but repetitive past that; 180° rotational symmetry (level 13+, `require_midline_crossing=True`) weaves across both midlines and is far more engaging.
+  - Explore: keeping a short V/H intro and centering the pack on 180° (and optionally 90° 4-way) rotational symmetry and larger grids; adding **asymmetric walls / blocked cells** to V/H boards so drawing on one side must also dodge obstacles on the mirrored side; and/or supporting **self-mirroring colors** (mirror-paired endpoints meeting across the axis) or midline bridges.
+- [ ] **Deployment & environment edge-case audit**: test and harden against self-hosted / reverse-proxy / strict-browser quirks (e.g., strict CSP headers blocking `blob:` Web Workers, transparent proxy/CDN gzip handling, subpath `BASE_PATH` routing for PWA service worker / manifest / pack URLs / WebAuthn RP origin, `file://` restrictions, and mobile PWA/WebView differences).
 - [ ] *(Maybe)* Fog of war / spotlight mode.
