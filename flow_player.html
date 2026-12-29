@@ -232,8 +232,9 @@
     <p class="hidden sm:block text-[10px] font-mono text-zinc-500 text-center">
       Z Undo · R Reset · H Hint · ←/→ Level · S Settings · Double-tap dot to clear
     </p>
-    <p class="text-[10px] font-mono text-zinc-500 text-center">
-      © 2026 Brian Maurer · <a href="https://github.com/XVicarious/openflow" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition">OpenFlow</a> · AGPL-3.0-only
+    <p class="text-[10px] font-mono text-zinc-500 text-center flex items-center justify-center gap-1.5 flex-wrap">
+      <span>© 2026 Brian Maurer · <a href="https://github.com/XVicarious/openflow" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition">OpenFlow</a> · AGPL-3.0-only</span>
+      <a id="buildVersionBadge" href="https://github.com/XVicarious/openflow/commits/master" target="_blank" rel="noopener noreferrer" title="Build version" class="hidden px-1.5 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 text-[10px] font-mono text-zinc-400 hover:text-zinc-200 transition"></a>
     </p>
     </div>
   </main>
@@ -6468,6 +6469,96 @@
       });
     });
 
+    // --- Build Version Badge (distinguishes app vs packs commits; GitHub API with same-origin fallback) ---
+    const BUILD_COMMIT = '__OPENFLOW_COMMIT__';
+    const BUILD_APP_COMMIT = '__OPENFLOW_APP_COMMIT__';
+    const BUILD_TAG = '__OPENFLOW_TAG__';
+    const GITHUB_APP_COMMITS_URL = 'https://api.github.com/repos/XVicarious/openflow/commits?sha=master&per_page=1&path=flow_player.html';
+
+    function cleanBuildVal(val, maxLen = 0) {
+      if (typeof val !== 'string') return '';
+      const s = val.trim();
+      if (!s || s.startsWith('__OPENFLOW_')) return '';
+      return maxLen > 0 ? s.slice(0, maxLen) : s;
+    }
+
+    function setVersionBadge(label, state, title, href = '') {
+      const el = $('buildVersionBadge');
+      if (!el || !label) return;
+      el.textContent = label;
+      el.title = title || label;
+      if (href) el.href = href;
+      let cls = 'border-zinc-800 bg-zinc-900 text-zinc-400';
+      if (state === 'ok') cls = 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300';
+      else if (state === 'stale') cls = 'border-amber-400/40 bg-amber-500/15 text-amber-300';
+      el.className = `px-1.5 py-0.5 rounded-md border text-[10px] font-mono hover:text-zinc-200 transition ${cls}`;
+    }
+
+    async function checkBuildVersion() {
+      const el = $('buildVersionBadge');
+      if (!el || location.protocol === 'file:') return;
+      const embeddedCommit = cleanBuildVal(BUILD_COMMIT, 7);
+      const embeddedApp = cleanBuildVal(BUILD_APP_COMMIT, 7) || embeddedCommit;
+      const embeddedTag = cleanBuildVal(BUILD_TAG);
+      let localInfo = null;
+      try {
+        const res = await fetch('./version.json', { cache: 'no-cache' });
+        if (res.ok) localInfo = await res.json();
+      } catch {}
+
+      const deployedCommit = cleanBuildVal(localInfo?.commit, 7);
+      const deployedApp = cleanBuildVal(localInfo?.app_commit, 7) || deployedCommit;
+      const deployedPacks = cleanBuildVal(localInfo?.packs_commit, 7);
+      const deployedTag = cleanBuildVal(localInfo?.tag);
+      const currentApp = embeddedApp || deployedApp;
+      const currentCommit = embeddedCommit || deployedCommit;
+      const currentTag = embeddedTag || deployedTag;
+      if (!currentApp && !currentCommit && !currentTag) return;
+
+      const label = currentTag
+        ? (currentApp ? `${currentTag} (${currentApp})` : currentTag)
+        : (currentApp || currentCommit);
+      const href = currentTag
+        ? `https://github.com/XVicarious/openflow/releases/tag/${encodeURIComponent(currentTag)}`
+        : 'https://github.com/XVicarious/openflow/commits/master';
+      const parts = [];
+      if (currentTag) parts.push(`tag: ${currentTag}`);
+      if (currentApp) parts.push(`app: ${currentApp}`);
+      if (deployedPacks) parts.push(`packs: ${deployedPacks}`);
+      else if (currentCommit && currentCommit !== currentApp) parts.push(`repo: ${currentCommit}`);
+
+      // Try GitHub API first for live upstream app commit check; silently fall back on CSP/offline errors.
+      try {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 4000);
+        const ghRes = await fetch(GITHUB_APP_COMMITS_URL, {
+          signal: ctl.signal,
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        clearTimeout(t);
+        if (ghRes.ok) {
+          const data = await ghRes.json();
+          const latestSha = cleanBuildVal(Array.isArray(data) && data[0]?.sha, 7);
+          if (latestSha && currentApp) {
+            const upToDate = latestSha.startsWith(currentApp) || currentApp.startsWith(latestSha);
+            parts.push(upToDate ? `up to date (${latestSha})` : `latest app: ${latestSha}`);
+            setVersionBadge(label, upToDate ? 'ok' : 'stale', parts.join(' · '), href);
+            return;
+          }
+        }
+      } catch {}
+
+      // Same-origin fallback: compare embedded build commit vs server's ./version.json
+      if (embeddedApp && deployedApp) {
+        const upToDate = embeddedApp === deployedApp;
+        parts.push(upToDate ? 'matches server' : `server: ${deployedApp}`);
+        setVersionBadge(label, upToDate ? 'ok' : 'stale', parts.join(' · '), href);
+        return;
+      }
+
+      setVersionBadge(label, 'unknown', parts.join(' · ') || 'Local build', href);
+    }
+
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./service-worker.js")
@@ -6476,6 +6567,7 @@
     }
 
     boot();
+    checkBuildVersion();
   </script>
 </body>
 </html>
