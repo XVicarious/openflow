@@ -56,6 +56,8 @@ Detailed plans live in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - [ ] Daily / Weekly / Monthly challenge tracks (difficulty-budgeted, streaks, achievements, leaderboards, better UI).
 - [ ] Mirror Symmetry rethink (`openflow/mode_mirror.py`).
 - [ ] Multi-solution discovery mode (`fill_all=True` and `fill_all=False` kept separate; grid-size-scaled cap).
-- [ ] Non-sample pack size floor (≥ 120 levels; rename 7 tiny sample packs).
+- [ ] Redesign `flow-gen` CLI with subcommands, registry, wizard, and full mode coverage (deprecate legacy flat flags with migration hint).
+- [ ] Non-sample pack size floor (≥ 120 levels for the remaining 21 non-sample packs; 7 sample renames done).
 - [ ] Monorepo module layout (`flow-gen/`, `openflow-server/`, `openflow-player/`, `packs/`) & external full-pack hosting.
 - [ ] *(In progress elsewhere)* Fog of war / spotlight mode.
+- [ ] *(In progress elsewhere)* Python GUI frontend.

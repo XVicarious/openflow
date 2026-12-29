@@ -25,8 +25,9 @@ flowchart LR
 | 6 | Daily / Weekly / Monthly challenge tracks | `flow_player.html`, `openflow_server/{schema.sql,achievements.py,db.py,app.py}` | L |
 | 7 | Mirror Symmetry rethink | `openflow/mode_mirror.py`, `flow_player.html` | L |
 | 8 | Multi-solution discovery mode | `openflow/pack.py`, `openflow/solvers.py`, new `openflow/mode_multisolution.py`, `flow_player.html` | L |
-| 9 | Non-sample pack size floor (≥ 120 levels) | 21 non-sample packs across 10+ generator modules (+ 7 sample renames) | XL (compute) |
+| 9 | Non-sample pack size floor (≥ 120 levels) | 21 non-sample packs across 10+ generator modules *(7 sample renames done in `42ba5a0`)* | XL (compute) |
 | 10 | Monorepo module layout & pack hosting | repo root, CI, Pages, Docker, imports | XL (refactor) |
+| 11 | Unified `flow-gen` CLI redesign | `openflow/cli.py`, `openflow/cli_registry.py`, `flow_generator.py`, `pyproject.toml` | M–L |
 
 ---
 
@@ -35,7 +36,8 @@ flowchart LR
 - **Difficulty tiers (Item 4)**: 6 tiers — add **Very Easy** (kids/child-friendly intros) at the bottom and **Master** at the top alongside `Easy`, `Medium`, `Hard`, `Expert`.
 - **Challenge track length (Item 6)**: **Difficulty-budgeted** tracks rather than fixed counts — easier puzzles yield longer tracks, harder puzzles yield shorter tracks.
 - **Multi-solution cap (Item 8)**: Scale the target solution count with grid size; keep `fill_all=True` (preferred) strictly separate from `fill_all=False` packs.
-- **Sample packs (Item 9)**: Rename the 7 tiny `(Sample)`-titled packs to include `-sample` in their IDs/filenames so the remaining 21 non-sample packs expand to ≥ 120 verified levels.
+- **Sample packs (Item 9)**: ~~Rename the 7 tiny `(Sample)`-titled packs to include `-sample`~~ *(done in `42ba5a0`)*; expand the remaining 21 non-sample packs to ≥ 120 verified levels.
+- **`flow-gen` CLI redesign (Item 11)**: Keep legacy `flow-gen --rows ...` auto-routing to `grid` with a **deprecation warning printing the new equivalent command**; auto-detect output format from `--output` (`.flp.gz` directly vs `.jsonl.gz`); place subcommand router in `openflow/cli.py` (keeping `flow_generator.py` as classic grid engine + shim); include an optional `flow-gen wizard` alongside subcommands + `flow-gen list`; keep registry reusable by the in-progress Python GUI.
 - **Open (Item 3)**: Decide later whether `Knots` / `Partial` become top-level tabs and whether combo packs match multiple category tabs (`packCategoriesOf()`).
 
 ---
@@ -286,16 +288,8 @@ Scale the required solution count with playable grid area `N`:
 ### 9. Non-Sample Pack Size Floor (≥ 120 Levels)
 Current `packs/manifest.json` audit found **28 IDs** under 120 levels (10 already have `-sample` in their ID).
 
-#### Step A: Rename the 7 Tiny `(Sample)`-Titled Packs
-Rename files + IDs to include `-sample`:
-- `shapes-corners-6x6` → `shapes-corners-6x6-sample` (5)
-- `shapes-cross-6x6` → `shapes-cross-6x6-sample` (5)
-- `shapes-diamond-6x6` → `shapes-diamond-6x6-sample` (5)
-- `shapes-donut-6x6` → `shapes-donut-6x6-sample` (5)
-- `shapes-lshape-6x6` → `shapes-lshape-6x6-sample` (5)
-- `warps-klein-6x6` → `warps-klein-6x6-sample` (5)
-- `warps-mobius-6x6` → `warps-mobius-6x6-sample` (5)
-*(Add optional legacy ID alias mapping in `loadProgress()` if preserving old player saves matters.)*
+#### Step A: Rename the 7 Tiny `(Sample)`-Titled Packs *(Done — `42ba5a0`)*
+Renamed `shapes-{corners,cross,diamond,donut,lshape}-6x6.flp.gz` and `warps-{klein,mobius}-6x6.flp.gz` to `*-sample.flp.gz` and updated `packs/manifest.json`. *(Optional follow-up: alias old progress keys in `loadProgress()` if preserving old player saves matters.)*
 
 #### Step B: Expand the Remaining 21 Non-Sample Packs to ≥ 120 Verified Levels
 Grouped by generator module (run with `--workers auto` and optional `--solver sat` / `ortools` on desktop):
@@ -354,6 +348,39 @@ openflow/
 3. Update `pages.yml` to copy `openflow-player/` into `_site/`, fetch full packs from the latest **GitHub Release** (fallback: `packs/samples/`), run `openflow.pack --manifest _site/packs`, and bake `app_commit` from `git log -n 1 -- openflow-player`.
 4. Update `Dockerfile` / `docker-compose.yml` build context to repo root referencing `openflow-server/` and `openflow-player/`.
 5. Update `ci.yml` path filters so server/gen/player checks run cleanly.
+
+### 11. Unified `flow-gen` CLI Redesign *(do before Item 9 Step B)*
+`flow_generator.py` currently has 40 flat flags and only generates classic grids (+ walls, warps, links). **15+ extra generators** (`graph_shapes`, `knots`, `silhouettes`, `mobius3d`, `mode_voxel`, `mode_directed`, `mode_numbered`, `mode_mirror`, `mode_prism`, `mode_challenges`, `partial_fill`, `large_boards`, upcoming `mode_multisolution`) cannot be invoked through `flow-gen`.
+
+#### [NEW] openflow/cli_registry.py
+- Declarative generator registry mapping `(name, category, description, options_fn, runner_fn)`.
+- Drives `flow-gen list`, `flow-gen --help`, `preset`, `wizard`, `openflow_server/app.py` admin generation jobs, and stays reusable by the in-progress Python GUI.
+
+#### [NEW] openflow/cli.py
+- Entry point (`flow-gen = "openflow.cli:main"` in `pyproject.toml`).
+- Subcommand tree:
+  ```text
+  flow-gen
+  ├── list [--category <cat>]     # Discover all modes, shapes, silhouettes, 3D meshes, presets
+  ├── wizard                      # Optional interactive prompt (mode -> shape/size -> count -> output)
+  ├── grid      [legacy default]  # Classic, walls, warps, links, bridges, partial
+  ├── shape                       # Masked grids (donut, cross, diamond, corners, lshape, amoeba, silhouettes)
+  ├── graph                       # 2D graphs (hex, ring, oval, tri, star, diamond, figure8, capsule, trihex, quatrefoil)
+  ├── knot                        # Crossing knots (celtic-knot, figure8-crossing, weave-overpass)
+  ├── 3d                          # 3D meshes (cube-3, cube6, tetra, octa, dodecahedron, torus3d, mobius3d)
+  ├── voxel                       # Multi-layer voxel grids (3x3x3, 4x4x4, custom LxHxW)
+  ├── mode                        # directed | numbered | mirror | prism | one-stroke | multi-solution
+  ├── large                       # MCMC scramble (extreme-14x16, hex-r5, cube3d-4x4, rainbow-progression)
+  ├── preset <name>               # Rebuild named catalog packs (e.g. `flow-gen preset celtic-knots -n 120`)
+  └── audit <path>                # Delegate to openflow.pack.audit_levels
+  ```
+- **Shared parent flags**: `-n/--count`, `-o/--output` (auto-detects `.flp.gz` directly vs `.jsonl.gz` / `.json`), `--title`, `--seed`, `-j/--workers`, `--solver auto|dfs|sat|cpsat`, `--fill-all / --partial`, `--no-self-touch / --allow-self-touch`, `--strict-unique`, `--max-seconds`, `--plain`, `--config`.
+- **Legacy compatibility & deprecation warning**: when `argv[1:]` doesn't start with a known subcommand (e.g., `flow-gen --rows 5 --cols 8 --warp-mode torus ...`), print a deprecation warning to `stderr` showing the equivalent `flow-gen grid ...` command and delegate to `grid`.
+- **Unified UX**: reuse `openflow/cli_ui.py` (`RichProgressReporter` + plain stdlib fallback) across all generators; clean exit codes (`0` ok, `1` shortfall/failure, `2` usage error).
+
+#### [MODIFY] flow_generator.py & pyproject.toml
+- Keep `flow_generator.py` as the classic grid engine and backward-compatible shim (emitting the same deprecation warning when invoked directly with legacy flags).
+- Point `[project.scripts] flow-gen` in `pyproject.toml` to `openflow.cli:main`.
 
 ---
 
