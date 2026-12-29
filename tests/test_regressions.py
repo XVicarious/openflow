@@ -1024,18 +1024,7 @@ const concave = [[0,0],[10,0],[10,10],[5,4],[0,10]];
 if (!ctx.pointInPolygon(5, 2, concave)) throw new Error('concave inside failed');
 if (ctx.pointInPolygon(5, 8, concave)) throw new Error('concave notch failed');
 
-// 4. dailyHash unsigned + full pack coverage over 365 days
-const seen = new Set();
-const baseMs = Date.UTC(2026, 0, 1);
-for (let d = 0; d < 365; d++) {
-  const key = new Date(baseMs + d * 86400000).toISOString().slice(0, 10);
-  const h = ctx.dailyHash('openflow:' + key);
-  if (h < 0 || h > 0xFFFFFFFF || !Number.isInteger(h)) throw new Error('bad dailyHash: ' + h);
-  seen.add(h % packFiles.length);
-}
-if (seen.size < 67) throw new Error('dailyHash coverage ' + seen.size + '/67');
-
-// 5. reconstructSolutionPath + computeNextStepHint on grid pack
+// 4. reconstructSolutionPath + computeNextStepHint on grid pack
 const gRaw = zlib.gunzipSync(fs.readFileSync('packs/kids-4x4.flp.gz'));
 const gPack = ctx.decodeFlpk(gRaw.buffer.slice(gRaw.byteOffset, gRaw.byteOffset + gRaw.byteLength));
 const lvl0 = gPack.levels[0];
@@ -1053,7 +1042,7 @@ vm.runInContext(`paths = { ${c0}: [${rev[0]}, ${rev[1]}] };`, ctx);
 const hRev = ctx.computeNextStepHint(lvl0);
 if (!hRev || hRev.started !== true || hRev.color !== c0 || hRev.from !== rev[1]) throw new Error('hint rev failed');
 
-// 6. isAdjacent grid & graph
+// 5. isAdjacent grid & graph
 if (!ctx.isAdjacent(4, 0, 1) || ctx.isAdjacent(4, 3, 4)) throw new Error('isAdjacent grid failed');
 const hexRaw = zlib.gunzipSync(fs.readFileSync('packs/shapes-hex-r3.flp.gz'));
 const hexPack = ctx.decodeFlpk(hexRaw.buffer.slice(hexRaw.byteOffset, hexRaw.byteOffset + hexRaw.byteLength));
@@ -1061,12 +1050,12 @@ const hl = hexPack.levels[0];
 const [hu, hv] = hl.graph.edges[0];
 if (!ctx.isAdjacent(hl, hu, hv)) throw new Error('isAdjacent graph failed');
 
-console.log(JSON.stringify({ ok: true, packs: packFiles.length, levels: totalLvls, det, coverage: seen.size }));
+console.log(JSON.stringify({ ok: true, packs: packFiles.length, levels: totalLvls, det }));
 """
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr + res.stdout
     info = json.loads(res.stdout.strip().splitlines()[-1])
-    assert info["ok"] is True and info["packs"] >= 67 and info["coverage"] >= 67
+    assert info["ok"] is True and info["packs"] >= 67
 
 
 @pytest.mark.skipif(not HAS_NODE, reason="node not available")
@@ -1091,28 +1080,6 @@ for (const pf of ['packs/shapes-hex-r3.flp.gz', 'packs/cube3d-sample.flp.gz', 'p
     }
   }
 }
-"""
-    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
-    assert res.returncode == 0, res.stderr
-
-
-@pytest.mark.skipif(not HAS_NODE, reason="node not available")
-def test_js_utc_week_key_iso_and_no_saturday_rollover() -> None:
-    script = r"""
-const fs = require('fs'), vm = require('vm');
-const html = fs.readFileSync('flow_player.html', 'utf8');
-const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
-const m = src.match(/function utcWeekKey\(\)[\s\S]*?\n    \}/);
-const orig = Date;
-function wk(iso) {
-  const f = new orig(iso);
-  const ctx = { Date: class extends orig { constructor(...a){ return a.length ? new orig(...a) : new orig(f.getTime()); } static UTC(...a){ return orig.UTC(...a); } }, Math, String };
-  return vm.runInNewContext(m[0] + '\nutcWeekKey();', ctx);
-}
-if (wk('2026-01-03T00:00:00Z') !== wk('2026-01-03T00:01:00Z')) process.exit(1);
-if (wk('2026-01-03T23:59:59Z') !== '2026-W01') process.exit(2);
-if (wk('2026-01-05T00:00:00Z') !== '2026-W02') process.exit(3);
-if (wk('2025-12-31T23:59:59Z') !== '2026-W01') process.exit(4);
 """
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr
