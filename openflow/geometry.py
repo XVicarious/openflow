@@ -210,8 +210,8 @@ def generate_shape_mask(rows: int, cols: int, shape: str) -> list[int]:
                     out.add(r * cols + c)
     elif s == "cross":
         if rows >= 5 and cols >= 5:
-            cr = max(1, rows // 4)
-            cc = max(1, cols // 4)
+            cr = min(max(1, rows // 3), (rows - 2) // 2)
+            cc = min(max(1, cols // 3), (cols - 2) // 2)
             for r in range(rows):
                 for c in range(cols):
                     if (r < cr or r >= rows - cr) and (c < cc or c >= cols - cc):

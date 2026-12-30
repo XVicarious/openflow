@@ -297,13 +297,32 @@ def test_decode_pack_to_dicts_v2_all_packs() -> None:
 
 
 def test_decode_pack_to_dicts_v1_blocked_all_shape_packs() -> None:
+    # 1. Explicit FLPK v1 round-trip with blocked shape cells (independent of packs/ v1->v2 migration)
+    sol_grid = [[-1] * 6 for _ in range(6)]
+    sol_grid[1][1] = 0
+    sol_grid[1][2] = 0
+    v1_lvl = {
+        "rows": 6,
+        "cols": 6,
+        "num_colors": 1,
+        "fill_all": False,
+        "forbid_self_touch": True,
+        "blocked": [[0, 0], [0, 5], [5, 0], [5, 5]],
+        "endpoints": {"0": [[1, 1], [1, 2]]},
+        "solutions": [sol_grid],
+    }
+    v1_raw = pack.encode_pack([v1_lvl], "V1 Shape Test", False, True)
+    v1_dec = pack.decode_pack(v1_raw)
+    assert v1_dec["version"] == 1 and v1_dec.get("has_shapes")
+    assert pack._decode_pack_to_dicts(v1_dec)[0]["blocked"] == [[0, 0], [0, 5], [5, 0], [5, 5]]
+
+    # 2. Live shape sample packs (v1 or v2) must all preserve blocked masks
     checked = 0
-    for pf in sorted(PACKS_DIR.glob("*.flp.gz")):
+    for pf in sorted(PACKS_DIR.glob("shapes-*-6x6-sample.flp.gz")):
         dec = pack.decode_pack(_load_pack_bytes(pf))
-        if dec["version"] == 1 and dec.get("has_shapes"):
-            dicts = pack._decode_pack_to_dicts(dec)
-            assert dicts and dicts[0].get("blocked"), pf.name
-            checked += 1
+        dicts = pack._decode_pack_to_dicts(dec)
+        assert dicts and dicts[0].get("blocked"), pf.name
+        checked += 1
     assert checked >= 5
 
 
@@ -539,6 +558,23 @@ def test_shape_presets_and_amoeba_invariants() -> None:
         mask = geometry.generate_shape_mask(6, 6, preset)
         assert geometry.normalize_blocked(geometry.blocked_to_json(mask, 6, 6), 6, 6) == sorted(set(mask))
         assert len(mask) < 36
+    # On >=6x6 boards, all named shape presets must produce pairwise-distinct void masks
+    named = [p for p in geometry.SHAPE_PRESETS if p != "none"]
+    for n in (6, 7, 8, 10):
+        masks = {p: tuple(geometry.generate_shape_mask(n, n, p)) for p in named}
+        assert len(set(masks.values())) == len(named), f"collision on {n}x{n}: {masks}"
+        # Cross arms must be >=2 cells wide so no active cell becomes a degree-1 spur
+        cross_void = set(masks["cross"])
+        for u in range(n * n):
+            if u in cross_void:
+                continue
+            r, c = divmod(u, n)
+            deg = sum(
+                1
+                for nr, nc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1))
+                if 0 <= nr < n and 0 <= nc < n and (nr * n + nc) not in cross_void
+            )
+            assert deg >= 2
     m1 = geometry.generate_amoeba_mask(8, 8, 0.70, random.Random(99))
     m2 = geometry.generate_amoeba_mask(8, 8, 0.70, random.Random(99))
     assert m1 == m2
