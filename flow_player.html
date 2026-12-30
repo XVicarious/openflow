@@ -71,6 +71,16 @@
       animation: flowPop 380ms ease-out forwards;
       pointer-events: none;
     }
+    @keyframes flowHiddenPulse {
+      0%, 100% { transform: scale(0.92); opacity: 0.68; }
+      50% { transform: scale(1.15); opacity: 1; }
+    }
+    .flow-hidden-ep-pulse {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: flowHiddenPulse 1.1s ease-in-out infinite;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen lg:h-screen lg:overflow-hidden flex flex-col overflow-x-hidden selection:bg-indigo-500/30">
@@ -2637,6 +2647,7 @@
       const effNormals3d = new Array(n);
       const polys2 = new Array(n);
       const centers2 = new Array(n);
+      const rotCenters3d = new Array(n);
       const lx = 0.35, ly = 0.65, lz = 0.68;
       for (let i = 0; i < n; i++) {
         const n3 = m.normals3d[i];
@@ -2668,6 +2679,7 @@
         }
         polys2[i] = p2;
         centers2[i] = proj([cx3, cy3, cz3]);
+        rotCenters3d[i] = [cx3, cy3, cz3];
         depth[i] = cz3;
         const diff = Math.max(0, rn[0] * lx + rn[1] * ly + rn[2] * lz);
         const lum = Math.round(22 + diff * 34);
@@ -2676,6 +2688,7 @@
       }
       g.polygons = polys2;
       g.centers = centers2;
+      g._rotCenters3d = rotCenters3d;
       g._visMask = visMask;
       g._faceDepth = depth;
       g._faceShade = shades;
@@ -2817,7 +2830,56 @@
       const cy = (i) => g.centers[i][1];
       const cellScale = Math.max(22, Math.min(82, Math.sqrt((vbW * vbH) / Math.max(1, n)) * 0.72));
       const hasGraphBridges = Boolean(lvl.graphBridges && Object.keys(lvl.graphBridges).length > 0);
+      const isInfinityCrossing = Boolean(!g.mesh3d && g.shape && g.shape.startsWith('figure8-crossing') && hasGraphBridges);
       const blindOn = !isPeeking && !solved && isBlindActive(lvl);
+
+      // Compute Celtic/bridge-style narrowed viaduct deck & guardrail geometry for elevated `layerZ > 0` overpass tiles.
+      const buildOverpassDeck = (i) => {
+        const poly = g.polygons[i];
+        const nbrs = g.adj[i] || [];
+        let tx = 0, ty = 1;
+        if (nbrs.length >= 2) {
+          tx = cx(nbrs[1]) - cx(nbrs[0]);
+          ty = cy(nbrs[1]) - cy(nbrs[0]);
+        } else if (nbrs.length === 1) {
+          tx = cx(i) - cx(nbrs[0]);
+          ty = cy(i) - cy(nbrs[0]);
+        }
+        const tLen = Math.hypot(tx, ty) || 1;
+        tx /= tLen; ty /= tLen;
+        const px = -ty, py = tx;
+        const cxi = cx(i), cyi = cy(i);
+        let maxT = 0, maxP = 0;
+        for (const pt of poly) {
+          const dx = pt[0] - cxi, dy = pt[1] - cyi;
+          maxT = Math.max(maxT, Math.abs(dx * tx + dy * ty));
+          maxP = Math.max(maxP, Math.abs(dx * px + dy * py));
+        }
+        if (maxT < 1) maxT = cellScale * 0.5;
+        if (maxP < 1) maxP = cellScale * 0.5;
+        // Extend slightly along travel axis when joining an adjacent elevated overpass tile
+        let negExt = 0, posExt = 0;
+        for (const nb of nbrs) {
+          if ((g.layerZ[nb] || 0) > 0) {
+            const dot = (cx(nb) - cxi) * tx + (cy(nb) - cyi) * ty;
+            if (dot < 0) negExt = 1.6;
+            else if (dot > 0) posExt = 1.6;
+          }
+        }
+        const t0 = -(maxT + negExt), t1 = maxT + posExt;
+        const deckW = maxP * 0.68;
+        const shadowW = maxP * 0.84;
+        const railW = deckW - 1.5;
+        const mkPt = (tv, pv) => `${(cxi + tx * tv + px * pv).toFixed(2)},${(cyi + ty * tv + py * pv).toFixed(2)}`;
+        return {
+          deckPts: `${mkPt(t0, -deckW)} ${mkPt(t1, -deckW)} ${mkPt(t1, deckW)} ${mkPt(t0, deckW)}`,
+          shadowPts: `${mkPt(t0, -shadowW)} ${mkPt(t1, -shadowW)} ${mkPt(t1, shadowW)} ${mkPt(t0, shadowW)}`,
+          rail1: [cxi + tx * t0 + px * (-railW), cyi + ty * t0 + py * (-railW), cxi + tx * t1 + px * (-railW), cyi + ty * t1 + py * (-railW)],
+          rail2: [cxi + tx * t0 + px * railW, cyi + ty * t0 + py * railW, cxi + tx * t1 + px * railW, cyi + ty * t1 + py * railW],
+          capStart: negExt === 0 ? [cxi + tx * t0 + px * (-deckW), cyi + ty * t0 + py * (-deckW), cxi + tx * t0 + px * deckW, cyi + ty * t0 + py * deckW] : null,
+          capEnd: posExt === 0 ? [cxi + tx * t1 + px * (-deckW), cyi + ty * t1 + py * (-deckW), cxi + tx * t1 + px * deckW, cyi + ty * t1 + py * deckW] : null,
+        };
+      };
 
       if (curKey !== staticLayerKey) {
         staticLayerKey = curKey;
@@ -2835,8 +2897,11 @@
           layerBase.innerHTML = '';
           layerOver.innerHTML = '';
         } else {
-          // Ghosted back-face endpoint dots peek through translucent cube faces.
+          // Ghosted back-face endpoint dots + through-mesh radial glow peek through translucent 3D faces.
           if (g.mesh3d) {
+            let hiddenDefs = '';
+            let hiddenGlows = '';
+            let hiddenDots = '';
             for (const cKey of Object.keys(lvl.endpoints)) {
               const c = Number(cKey);
               const prism = getColorPrismInfo(lvl, c);
@@ -2845,26 +2910,69 @@
                 const col = colorHex(prism && idx === prism.ep1 ? prism.cb : c);
                 const poly = g.polygons[idx];
                 if (!poly || poly.length < 3) continue;
+                let edgeScale = cellScale * 0.5;
                 if (poly.length === 4) {
                   const p0 = poly[0], p1 = poly[1], p3 = poly[3];
                   const ux = (p1[0] - p0[0]) * 0.5, uy = (p1[1] - p0[1]) * 0.5;
                   const vx = (p3[0] - p0[0]) * 0.5, vy = (p3[1] - p0[1]) * 0.5;
-                  const edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
-                  baseOut += `<g opacity="0.26" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})" pointer-events="none"><circle cx="0" cy="0" r="0.54" fill="${col}" stroke="#e4e4e7" stroke-width="${(2 / edgeScale).toFixed(4)}" stroke-dasharray="${(4 / edgeScale).toFixed(4)} ${(3 / edgeScale).toFixed(4)}" /></g>`;
+                  edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
+                  hiddenDots += `<g opacity="0.34" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})" pointer-events="none"><circle cx="0" cy="0" r="0.54" fill="${col}" stroke="#e4e4e7" stroke-width="${(2 / edgeScale).toFixed(4)}" stroke-dasharray="${(4 / edgeScale).toFixed(4)} ${(3 / edgeScale).toFixed(4)}" /></g>`;
                 } else {
-                  baseOut += `<circle opacity="0.26" cx="${cx(idx)}" cy="${cy(idx)}" r="${(cellScale * 0.24).toFixed(1)}" fill="${col}" stroke="#e4e4e7" stroke-width="2" stroke-dasharray="4 3" pointer-events="none" />`;
+                  hiddenDots += `<circle opacity="0.34" cx="${cx(idx)}" cy="${cy(idx)}" r="${(cellScale * 0.24).toFixed(1)}" fill="${col}" stroke="#e4e4e7" stroke-width="2" stroke-dasharray="4 3" pointer-events="none" />`;
                 }
+                const gid = `bgHidGlow3d_${c}_${idx}`;
+                const glowR = Math.max(22, Math.min(82, edgeScale * 1.95));
+                hiddenDefs += `<radialGradient id="${gid}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${col}" stop-opacity="0.65" /><stop offset="45%" stop-color="${col}" stop-opacity="0.28" /><stop offset="100%" stop-color="${col}" stop-opacity="0" /></radialGradient>`;
+                hiddenGlows += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${glowR.toFixed(1)}" fill="url(#${gid})" pointer-events="none" />`;
               }
+            }
+            if (hiddenDefs) baseOut += `<defs>${hiddenDefs}</defs>`;
+            baseOut += hiddenGlows + hiddenDots;
+          }
+          // Infinity Crossing: integrate diagonal X-strands seamlessly connecting both circular lobes through the waist
+          if (isInfinityCrossing) {
+            const strapW = cellScale * 0.68;
+            for (const [uKey, gb] of Object.entries(lvl.graphBridges)) {
+              const u = Number(uKey);
+              const [a1, a2] = gb.a;
+              const [b1, b2] = gb.b;
+              const underD = `M ${cx(b1).toFixed(2)} ${cy(b1).toFixed(2)} L ${cx(u).toFixed(2)} ${cy(u).toFixed(2)} L ${cx(b2).toFixed(2)} ${cy(b2).toFixed(2)}`;
+              const overD = `M ${cx(a1).toFixed(2)} ${cy(a1).toFixed(2)} L ${cx(u).toFixed(2)} ${cy(u).toFixed(2)} L ${cx(a2).toFixed(2)} ${cy(a2).toFixed(2)}`;
+              baseOut += `<path class="infinity-waist-strap" d="${underD}" fill="none" stroke="#3f3f46" stroke-width="${(strapW + 5).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
+              baseOut += `<path class="infinity-waist-strap" d="${underD}" fill="none" stroke="#151519" stroke-width="${strapW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
+              baseOut += `<path class="infinity-waist-strap" d="${overD}" fill="none" stroke="#000000" stroke-opacity="0.55" stroke-width="${(strapW + 10).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
+              baseOut += `<path class="infinity-waist-strap" d="${overD}" fill="none" stroke="#52525b" stroke-width="${(strapW + 5).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
+              baseOut += `<path class="infinity-waist-strap" d="${overD}" fill="none" stroke="#1d1d23" stroke-width="${strapW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
             }
           }
           for (const i of drawOrder) {
             if (!isVis(i)) continue;
             const isGb = Boolean(lvl.graphBridges && lvl.graphBridges[i]);
+            if (isGb && isInfinityCrossing) {
+              // Invisible hit polygon preserves exact pointer hit-testing on the integrated waist crossing node
+              baseOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="#1d1d23" fill-opacity="0.01" stroke="none" />`;
+              continue;
+            }
             const fill = isGb ? '#09090b' : (g._faceShade ? g._faceShade[i] : (g.faceIds ? faceFills[g.faceIds[i] % 3] : '#18181b'));
             const fo = g.mesh3d ? ' fill-opacity="0.88"' : '';
             const stroke = isGb ? '#71717a' : '#3f3f46';
             const dash = isGb ? ' stroke-dasharray="7 4"' : '';
             baseOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${fill}"${fo} stroke="${stroke}" stroke-width="${isGb ? 3 : 2.5}"${dash} stroke-linejoin="round" />`;
+          }
+          if (isInfinityCrossing) {
+            // Subtle woven collar rails framing the diagonal over-track across the waist
+            const strapW = cellScale * 0.68;
+            const halfSpan = cellScale * 0.50;
+            const railY = strapW * 0.5 + 1.5;
+            for (const [uKey, gb] of Object.entries(lvl.graphBridges)) {
+              const u = Number(uKey);
+              const [a1, a2] = gb.a;
+              const ang = (Math.atan2(cy(a2) - cy(a1), cx(a2) - cx(a1)) * 180) / Math.PI;
+              baseOut += `<g transform="translate(${cx(u).toFixed(2)} ${cy(u).toFixed(2)}) rotate(${ang.toFixed(2)})" pointer-events="none">`;
+              baseOut += `<line x1="${(-halfSpan).toFixed(2)}" y1="${(-railY).toFixed(2)}" x2="${halfSpan.toFixed(2)}" y2="${(-railY).toFixed(2)}" stroke="#a1a1aa" stroke-width="2.6" stroke-linecap="round" opacity="0.7" />`;
+              baseOut += `<line x1="${(-halfSpan).toFixed(2)}" y1="${railY.toFixed(2)}" x2="${halfSpan.toFixed(2)}" y2="${railY.toFixed(2)}" stroke="#a1a1aa" stroke-width="2.6" stroke-linecap="round" opacity="0.7" />`;
+              baseOut += `</g>`;
+            }
           }
           if (g.edgeKinds) {
             const ptKey = (p) => `${p[0]},${p[1]}`;
@@ -2885,22 +2993,36 @@
           }
           if (g.layerZ) {
             let baseLow = '';
-            let overTop = '';
+            let overShadows = '';
+            let overDecks = '';
+            let overRails = '';
             for (let i = 0; i < n; i++) {
               const z = g.layerZ[i] || 0;
-              const fill = z > 0 ? '#27272a' : '#18181b';
               const polyStr = ptsStr(g.polygons[i]);
               if (z > 0) {
-                // Drop shadow behind elevated overpass tile
-                overTop += `<polygon points="${polyStr}" transform="translate(0, 7)" fill="#000000" fill-opacity="0.58" pointer-events="none" />`;
-                overTop += `<polygon points="${polyStr}" fill="${fill}" stroke="#71717a" stroke-width="3" stroke-linejoin="round" />`;
+                const dk = buildOverpassDeck(i);
+                // Recessed tunnel shadow flanking the narrowed overpass bridge deck so underpass mouths read clearly
+                overShadows += `<polygon points="${dk.shadowPts}" fill="#050507" fill-opacity="0.78" pointer-events="none" />`;
+                overDecks += `<polygon class="overpass-bridge-deck" points="${dk.deckPts}" fill="#24242b" stroke="none" />`;
+                // Invisible full-cell hit target so dragging across the overpass cell has zero narrow-edge dead zones
+                overDecks += `<polygon points="${polyStr}" fill="#ffffff" fill-opacity="0.001" stroke="none" />`;
+                if (dk.capStart) {
+                  overRails += `<line x1="${dk.capStart[0].toFixed(2)}" y1="${dk.capStart[1].toFixed(2)}" x2="${dk.capStart[2].toFixed(2)}" y2="${dk.capStart[3].toFixed(2)}" stroke="#52525b" stroke-width="2.2" stroke-dasharray="5 4" pointer-events="none" />`;
+                }
+                if (dk.capEnd) {
+                  overRails += `<line x1="${dk.capEnd[0].toFixed(2)}" y1="${dk.capEnd[1].toFixed(2)}" x2="${dk.capEnd[2].toFixed(2)}" y2="${dk.capEnd[3].toFixed(2)}" stroke="#52525b" stroke-width="2.2" stroke-dasharray="5 4" pointer-events="none" />`;
+                }
+                overRails += `<line class="overpass-bridge-rail" x1="${dk.rail1[0].toFixed(2)}" y1="${dk.rail1[1].toFixed(2)}" x2="${dk.rail1[2].toFixed(2)}" y2="${dk.rail1[3].toFixed(2)}" stroke="#09090b" stroke-width="6.5" stroke-linecap="round" pointer-events="none" />`;
+                overRails += `<line class="overpass-bridge-rail" x1="${dk.rail2[0].toFixed(2)}" y1="${dk.rail2[1].toFixed(2)}" x2="${dk.rail2[2].toFixed(2)}" y2="${dk.rail2[3].toFixed(2)}" stroke="#09090b" stroke-width="6.5" stroke-linecap="round" pointer-events="none" />`;
+                overRails += `<line class="overpass-bridge-rail" x1="${dk.rail1[0].toFixed(2)}" y1="${dk.rail1[1].toFixed(2)}" x2="${dk.rail1[2].toFixed(2)}" y2="${dk.rail1[3].toFixed(2)}" stroke="#e4e4e7" stroke-width="3.2" stroke-linecap="round" opacity="0.86" pointer-events="none" />`;
+                overRails += `<line class="overpass-bridge-rail" x1="${dk.rail2[0].toFixed(2)}" y1="${dk.rail2[1].toFixed(2)}" x2="${dk.rail2[2].toFixed(2)}" y2="${dk.rail2[3].toFixed(2)}" stroke="#e4e4e7" stroke-width="3.2" stroke-linecap="round" opacity="0.86" pointer-events="none" />`;
               } else {
-                baseLow += `<polygon points="${polyStr}" fill="${fill}" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
+                baseLow += `<polygon points="${polyStr}" fill="#16161a" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
               }
             }
             baseOut = baseLow;
             layerBase.innerHTML = baseOut;
-            layerOver.innerHTML = overTop;
+            layerOver.innerHTML = overShadows + overDecks + overRails;
           } else {
             layerBase.innerHTML = baseOut;
             layerOver.innerHTML = '';
@@ -3346,11 +3468,19 @@
         return;
       }
 
-      const isCurvedShape = Boolean(!g.mesh3d && g.shape && (g.shape.startsWith('ring-') || g.shape.startsWith('oval-')));
-      const ringOrigin = isCurvedShape ? (() => {
+      const isFigure8Shape = Boolean(!g.mesh3d && g.shape && g.shape.startsWith('figure8-'));
+      const isCurvedShape = Boolean(!g.mesh3d && g.shape && (g.shape.startsWith('ring-') || g.shape.startsWith('oval-') || isFigure8Shape));
+      const ringOrigin = (isCurvedShape && !isFigure8Shape) ? (() => {
         let sx = 0, sy = 0;
         for (let i = 0; i < n; i++) { sx += cx(i); sy += cy(i); }
         return [sx / n, sy / n];
+      })() : null;
+      const figure8LobeOrigins = (isFigure8Shape && n >= 32) ? (() => {
+        const half = 16;
+        let tx = 0, ty = 0, bx = 0, by = 0;
+        for (let i = 0; i < half; i++) { tx += cx(i); ty += cy(i); }
+        for (let i = half; i < half * 2; i++) { bx += cx(i); by += cy(i); }
+        return [[tx / half, ty / half], [bx / half, by / half]];
       })() : null;
       const segPath = (u, v) => {
         const vu = isVis(u), vv = isVis(v);
@@ -3358,8 +3488,11 @@
         const m = seamMid(u, v);
         if (vu && vv) {
           if (m) return `M ${cx(u)} ${cy(u)} L ${m[0]} ${m[1]} L ${cx(v)} ${cy(v)}`;
-          if (isCurvedShape && ringOrigin) {
-            const [ox, oy] = ringOrigin;
+          const arcOrigin = figure8LobeOrigins
+            ? ((u < 32 && v < 32 && (u < 16) === (v < 16)) ? figure8LobeOrigins[u < 16 ? 0 : 1] : null)
+            : ringOrigin;
+          if (isCurvedShape && arcOrigin) {
+            const [ox, oy] = arcOrigin;
             const du = Math.hypot(cx(u) - ox, cy(u) - oy);
             const dv = Math.hypot(cx(v) - ox, cy(v) - oy);
             const isOval = g.shape.startsWith('oval-');
@@ -3411,9 +3544,10 @@
       const renderGraphBridgeGaps = () => {
         if (!hasGraphBridges) return '';
         let bOut = '';
-        const halfL = cellScale * 0.48;
-        const gapH = cellScale * 0.56;
-        const railY = cellScale * 0.27;
+        const halfL = cellScale * (isInfinityCrossing ? 0.54 : 0.48);
+        const gapH = cellScale * (isInfinityCrossing ? 0.68 : 0.56);
+        const railY = isInfinityCrossing ? (gapH * 0.5 + 1.2) : (cellScale * 0.27);
+        const deckFill = isInfinityCrossing ? '#1d1d23' : '#09090b';
         for (const [uKey, gb] of Object.entries(lvl.graphBridges)) {
           const u = Number(uKey);
           if (!isVis(u)) continue;
@@ -3421,9 +3555,12 @@
           const ax = cx(a2) - cx(a1), ay = cy(a2) - cy(a1);
           const ang = (Math.atan2(ay, ax) * 180) / Math.PI;
           bOut += `<g transform="translate(${cx(u).toFixed(2)} ${cy(u).toFixed(2)}) rotate(${ang.toFixed(2)})" pointer-events="none">`;
-          bOut += `<rect x="${(-halfL).toFixed(2)}" y="${(-gapH * 0.5).toFixed(2)}" width="${(halfL * 2).toFixed(2)}" height="${gapH.toFixed(2)}" rx="6" fill="#09090b" fill-opacity="0.94" />`;
-          bOut += `<line x1="${(-halfL).toFixed(2)}" y1="${(-railY).toFixed(2)}" x2="${halfL.toFixed(2)}" y2="${(-railY).toFixed(2)}" stroke="#e4e4e7" stroke-width="3" stroke-linecap="round" opacity="0.72" />`;
-          bOut += `<line x1="${(-halfL).toFixed(2)}" y1="${railY.toFixed(2)}" x2="${halfL.toFixed(2)}" y2="${railY.toFixed(2)}" stroke="#e4e4e7" stroke-width="3" stroke-linecap="round" opacity="0.72" />`;
+          if (isInfinityCrossing) {
+            bOut += `<rect x="${(-halfL - 2).toFixed(2)}" y="${(-gapH * 0.5 - 4).toFixed(2)}" width="${(halfL * 2 + 4).toFixed(2)}" height="${(gapH + 8).toFixed(2)}" rx="8" fill="#000000" fill-opacity="0.52" />`;
+          }
+          bOut += `<rect x="${(-halfL).toFixed(2)}" y="${(-gapH * 0.5).toFixed(2)}" width="${(halfL * 2).toFixed(2)}" height="${gapH.toFixed(2)}" rx="6" fill="${deckFill}" fill-opacity="0.96" />`;
+          bOut += `<line x1="${(-halfL).toFixed(2)}" y1="${(-railY).toFixed(2)}" x2="${halfL.toFixed(2)}" y2="${(-railY).toFixed(2)}" stroke="#e4e4e7" stroke-width="3" stroke-linecap="round" opacity="0.82" />`;
+          bOut += `<line x1="${(-halfL).toFixed(2)}" y1="${railY.toFixed(2)}" x2="${halfL.toFixed(2)}" y2="${railY.toFixed(2)}" stroke="#e4e4e7" stroke-width="3" stroke-linecap="round" opacity="0.82" />`;
           bOut += `</g>`;
         }
         return bOut;
@@ -3443,7 +3580,8 @@
           const v = lvl.sol[i];
           if (v < 0) continue;
           const col = colorHex(v);
-          const snippet = `<polygon points="${ptsStr(g.polygons[i])}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
+          const polyPts = (hasOverpass && (g.layerZ[i] || 0) > 0) ? buildOverpassDeck(i).deckPts : ptsStr(g.polygons[i]);
+          const snippet = `<polygon points="${polyPts}" fill="${col}" fill-opacity="0.18" pointer-events="none" />`;
           if (hasOverpass && (g.layerZ[i] || 0) > 0) overDyn += snippet; else out += snippet;
         }
         for (const [u, v] of g.edges) {
@@ -3498,7 +3636,8 @@
             if (!isVis(idx)) continue;
             if (hasGraphBridges && lvl.graphBridges[idx]) continue;
             const cellCol = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
-            const snippet = `<polygon points="${ptsStr(g.polygons[idx])}" fill="${cellCol}" fill-opacity="${tintOp}" pointer-events="none" />`;
+            const polyPts = (hasOverpass && (g.layerZ[idx] || 0) > 0) ? buildOverpassDeck(idx).deckPts : ptsStr(g.polygons[idx]);
+            const snippet = `<polygon points="${polyPts}" fill="${cellCol}" fill-opacity="${tintOp}" pointer-events="none" />`;
             if (hasOverpass && (g.layerZ[idx] || 0) > 0) overDyn += snippet; else out += snippet;
           }
         }
@@ -3650,6 +3789,59 @@
           if (!isVis(idx)) continue;
           epsOut += renderGraphEndpoint(c, idx, nowMs);
         }
+      }
+      // Rotatable 3D hidden back-face endpoint glow: subtle ambient halo at rest, pulsing beacon + rim arrow when dragging that color
+      if (g.mesh3d && !isDoubleSided) {
+        let visCx = vbW * 0.5, visCy = vbH * 0.5, visCnt = 0, maxVisR = 60;
+        for (let i = 0; i < n; i++) {
+          if (!isVis(i)) continue;
+          for (const pt of g.polygons[i]) { visCx += pt[0]; visCy += pt[1]; visCnt++; }
+        }
+        if (visCnt > 0) {
+          visCx = (visCx - vbW * 0.5) / visCnt;
+          visCy = (visCy - vbH * 0.5) / visCnt;
+          for (let i = 0; i < n; i++) {
+            if (!isVis(i)) continue;
+            for (const pt of g.polygons[i]) {
+              const d = Math.hypot(pt[0] - visCx, pt[1] - visCy);
+              if (d > maxVisR) maxVisR = d;
+            }
+          }
+        }
+        let hidDefs = '';
+        let hidEpsOut = '';
+        for (const cKey of Object.keys(lvl.endpoints)) {
+          const c = Number(cKey);
+          const prism = getColorPrismInfo(lvl, c);
+          const isTargetDrag = !isPeeking && draggingColor === c;
+          for (const idx of lvl.endpoints[c]) {
+            if (isVis(idx)) continue;
+            const col = colorHex(prism && idx === prism.ep1 ? prism.cb : c);
+            const gid = `fgHidGlow_${c}_${idx}`;
+            if (isTargetDrag) {
+              const pulseR = Math.max(24, Math.min(86, cellScale * 1.12));
+              hidDefs += `<radialGradient id="${gid}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${col}" stop-opacity="0.62" /><stop offset="48%" stop-color="${col}" stop-opacity="0.24" /><stop offset="100%" stop-color="${col}" stop-opacity="0" /></radialGradient>`;
+              hidEpsOut += `<g class="flow-hidden-ep-pulse" pointer-events="none"><circle class="mesh3d-hidden-glow" cx="${cx(idx)}" cy="${cy(idx)}" r="${pulseR.toFixed(1)}" fill="url(#${gid})" /><circle cx="${cx(idx)}" cy="${cy(idx)}" r="${(cellScale * 0.30).toFixed(1)}" fill="none" stroke="${col}" stroke-width="2.6" stroke-dasharray="5 4" opacity="0.92" /></g>`;
+              let dx = cx(idx) - visCx, dy = cy(idx) - visCy;
+              if (Math.hypot(dx, dy) < 6 && g._rotCenters3d && g._rotCenters3d[idx]) {
+                dx = g._rotCenters3d[idx][0];
+                dy = -g._rotCenters3d[idx][1];
+              }
+              if (Math.hypot(dx, dy) < 1e-3) { dx = 1; dy = 0; }
+              const angRad = Math.atan2(dy, dx);
+              const angDeg = (angRad * 180) / Math.PI;
+              const rimR = Math.min(Math.min(vbW, vbH) * 0.47, maxVisR + 14);
+              const bx = visCx + Math.cos(angRad) * rimR;
+              const by = visCy + Math.sin(angRad) * rimR;
+              hidEpsOut += `<g class="mesh3d-hidden-rim-beacon" transform="translate(${bx.toFixed(1)} ${by.toFixed(1)}) rotate(${angDeg.toFixed(1)})" pointer-events="none"><path d="M -8 -16 A 22 22 0 0 1 -8 16" fill="none" stroke="${col}" stroke-width="3.2" stroke-linecap="round" opacity="0.88" /><polygon points="7,0 -3,-7 -1,0 -3,7" fill="${col}" stroke="#09090b" stroke-width="1.2" /></g>`;
+            } else {
+              const restR = Math.max(18, Math.min(64, cellScale * 0.72));
+              hidDefs += `<radialGradient id="${gid}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${col}" stop-opacity="0.24" /><stop offset="55%" stop-color="${col}" stop-opacity="0.08" /><stop offset="100%" stop-color="${col}" stop-opacity="0" /></radialGradient>`;
+              hidEpsOut += `<circle class="mesh3d-hidden-glow" cx="${cx(idx)}" cy="${cy(idx)}" r="${restR.toFixed(1)}" fill="url(#${gid})" pointer-events="none" />`;
+            }
+          }
+        }
+        if (hidDefs) epsOut = `<defs>${hidDefs}</defs>${hidEpsOut}${epsOut}`;
       }
       layerEps.innerHTML = epsOut;
     }

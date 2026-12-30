@@ -473,6 +473,79 @@ def test_e2e_player_celtic_knots_bridges_and_hint_solve(browser: Any, static_ser
         assert page.evaluate("() => Object.keys(currentLevel()?.graphBridges || {}).length >= 4")
         assert page.locator("#boardSvg polygon[stroke-dasharray='7 4']").count() >= 4
         _hint_solve(page, max_clicks=30)
+
+        # Infinity Crossing level integrates diagonal waist straps and circular lobe arcs
+        has_fig8 = page.evaluate(
+            """() => {
+                const idx = pack.levels.findIndex((lv) => lv.graph?.shape?.startsWith('figure8-crossing'));
+                if (idx < 0) return false;
+                loadLevel(idx);
+                const lvl = currentLevel();
+                for (const ck of Object.keys(lvl.endpoints)) {
+                    const sp = reconstructSolutionPath(lvl, Number(ck));
+                    if (sp) paths[Number(ck)] = sp;
+                }
+                renderBoard();
+                return true;
+            }"""
+        )
+        assert has_fig8 is True
+        assert page.locator("#boardSvg path.infinity-waist-strap").count() >= 4
+        arc_paths = page.evaluate(
+            "() => Array.from(document.querySelectorAll('#layerDyn path')).filter((p) => /\\bA\\s/.test(p.getAttribute('d') || '')).length"
+        )
+        assert arc_paths >= 4
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_overpass_weave_and_3d_hidden_dot_glow(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        # 1. Overpass weave renders narrowed viaduct bridge deck & parallel guardrails
+        page.goto(f"{static_server_url}/flow_player.html?pack=weave-overpass-sample.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg polygon.overpass-bridge-deck').length >= 1", timeout=10000)
+        assert page.locator("#boardSvg line.overpass-bridge-rail").count() >= 4
+        _hint_solve(page, max_clicks=25)
+
+        # 2. Rotatable 3D solid renders soft glow on hidden back-face dots at rest, and pulse + rim beacon when dragging
+        page.goto(f"{static_server_url}/flow_player.html?pack=cube3d-sample.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle.mesh3d-hidden-glow').length >= 1", timeout=10000)
+        assert page.locator("#boardSvg g.mesh3d-hidden-rim-beacon").count() == 0
+
+        activated = page.evaluate(
+            """() => {
+                const lvl = currentLevel();
+                const g = lvl.graph;
+                for (const [ck, pair] of Object.entries(lvl.endpoints)) {
+                    const c = Number(ck);
+                    const vis0 = g._visMask[pair[0]], vis1 = g._visMask[pair[1]];
+                    if (vis0 !== vis1) {
+                        const frontEp = vis0 ? pair[0] : pair[1];
+                        paths[c] = [frontEp];
+                        draggingColor = c;
+                        renderBoard();
+                        return true;
+                    }
+                }
+                // Fallback: any color with at least one hidden endpoint
+                for (const [ck, pair] of Object.entries(lvl.endpoints)) {
+                    const c = Number(ck);
+                    if (!g._visMask[pair[0]] || !g._visMask[pair[1]]) {
+                        paths[c] = [pair[0]];
+                        draggingColor = c;
+                        renderBoard();
+                        return true;
+                    }
+                }
+                return false;
+            }"""
+        )
+        assert activated is True
+        assert page.locator("#boardSvg g.flow-hidden-ep-pulse").count() >= 1
+        assert page.locator("#boardSvg g.mesh3d-hidden-rim-beacon").count() >= 1
         assert errors == []
     finally:
         page.context.close()
