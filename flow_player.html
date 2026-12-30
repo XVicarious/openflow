@@ -120,6 +120,9 @@
     </div>
 
     <div id="headerActions" class="flex items-center gap-1.5 shrink-0">
+      <button id="btnOpenTimeTrial" title="Time Trial Mode (T)" aria-label="Time Trial" class="px-2 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1">
+        <span aria-hidden="true">⏱</span><span id="headerTrialLabel" class="hidden sm:inline text-[11px]">Trial</span>
+      </button>
       <button id="btnAchievements" title="Achievements (A)" aria-label="Achievements" class="px-2 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1.5">
         <span aria-hidden="true">🏆</span><span id="headerAchievementsCount" class="text-[11px] font-mono text-amber-300">0/30</span>
       </button>
@@ -200,6 +203,23 @@
   <main class="flex-1 flex flex-col items-center px-3 py-4 sm:py-6 gap-4 max-w-2xl w-full mx-auto overflow-y-auto">
     <div class="w-full flex flex-col items-center gap-4 my-auto">
 
+    <!-- Distinct Time Trial Mode Banner -->
+    <div id="timeTrialBanner" class="hidden w-full bg-amber-500/10 border border-amber-400/40 rounded-xl px-3 py-2 text-xs">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 border border-amber-400/40 text-amber-200">⏱ Time Trial</span>
+          <span id="trialBannerMeta" class="text-[11px] text-zinc-300 truncate">90s · Current Pack</span>
+        </div>
+        <div class="flex items-center gap-2.5 font-mono">
+          <span class="text-zinc-300">Solved <strong id="trialBannerScore" class="text-white">0</strong></span>
+          <span class="text-zinc-400">Best <strong id="trialBannerBest" class="text-amber-300">0</strong></span>
+          <strong id="trialBannerTimer" class="text-sm font-bold text-amber-300">1:30</strong>
+          <button id="btnTrialSkip" type="button" title="Skip to another puzzle" class="px-2 py-1 text-[11px] font-sans font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer">Skip</button>
+          <button id="btnExitTimeTrial" type="button" title="Exit Time Trial mode" class="px-2 py-1 text-[11px] font-sans font-medium rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 cursor-pointer">Exit</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Status Bar -->
     <div class="w-full flex items-center justify-between gap-2 bg-zinc-900/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono">
       <div class="flex items-center gap-1.5">
@@ -213,7 +233,6 @@
         <span>Pipe <strong id="statPipe" class="text-white">0%</strong></span>
         <span id="statMovesWrap">Moves <strong id="statMoves" class="text-white">0</strong></span>
         <span id="statLinesWrap" class="hidden">Lines <strong id="statLines" class="text-cyan-300">0</strong></span>
-        <span id="statTimerWrap" class="hidden text-amber-300">⏱ <strong id="statTimer">90s</strong> (<strong id="statTrialScore">0</strong>)</span>
       </div>
     </div>
 
@@ -250,7 +269,6 @@
       <button id="btnLinkMode" title="Toggle Flow Linking (auto handoff on linked dots)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 transition cursor-pointer">Link: On</button>
       <button id="btnLabels" title="Toggle color-blind letter labels on dots" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 transition cursor-pointer">Labels: Off</button>
       <button id="btnHaptics" title="Toggle vibration haptics (Android/supported browsers)" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Vibe: On</button>
-      <button id="btnTimeTrial" title="90-second Time Trial sprint" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Trial: 90s</button>
       <button id="btnCopyLink" title="Copy link to this level" class="px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition cursor-pointer">Copy Link</button>
       <button id="btnResetZoom" title="Reset board zoom" class="hidden px-2.5 py-1 text-[11px] font-mono rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-200 transition cursor-pointer">1.0×</button>
     </div>
@@ -459,13 +477,65 @@
       </div>
       <div class="px-4 py-2.5 border-b border-zinc-800 space-y-2.5 shrink-0">
         <div id="achievementsStatCards" class="grid grid-cols-5 gap-1.5 text-center"></div>
-        <div id="achievementsFilterTabs" class="flex items-center gap-1.5 text-[11px] font-medium">
+        <div id="achievementsFilterTabs" class="flex items-center gap-1.5 flex-wrap text-[11px] font-medium">
           <button type="button" data-ach-filter="all" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">All</button>
+          <button type="button" data-ach-filter="in_progress" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">In Progress</button>
           <button type="button" data-ach-filter="unlocked" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Unlocked</button>
           <button type="button" data-ach-filter="locked" class="px-2.5 py-1 rounded-lg border cursor-pointer transition">Locked</button>
         </div>
       </div>
       <div id="achievementsBody" class="flex-1 p-4 overflow-y-auto space-y-4 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Time Trial Mode Modal -->
+  <div id="timeTrialModal" role="dialog" aria-modal="true" aria-label="Time Trial Mode" class="fixed inset-0 z-50 hidden bg-zinc-950/80 backdrop-blur-sm items-center justify-center p-4">
+    <div class="bg-zinc-900 border border-zinc-700 rounded-2xl w-full max-w-sm max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h2 class="text-sm font-semibold text-zinc-100">⏱ Time Trial Mode</h2>
+          <p class="text-[11px] text-zinc-400">Race the clock on shuffled boards without hints</p>
+        </div>
+        <button id="btnCloseTimeTrial" class="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer">Close</button>
+      </div>
+      <div class="p-4 space-y-4 text-xs overflow-y-auto">
+        <div id="trialResultCard" class="hidden rounded-xl bg-emerald-500/10 border border-emerald-500/40 p-3 text-center space-y-1">
+          <div id="trialResultHeading" class="text-sm font-bold text-emerald-300">Time's Up!</div>
+          <div id="trialResultDetail" class="text-xs font-mono text-zinc-200">Solved 0 puzzles</div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-medium text-zinc-300">Duration</div>
+          <div id="trialDurationTabs" class="grid grid-cols-4 gap-1.5 font-mono text-xs">
+            <button type="button" data-trial-dur="30" class="px-2 py-1.5 rounded-lg border cursor-pointer transition">30s</button>
+            <button type="button" data-trial-dur="60" class="px-2 py-1.5 rounded-lg border cursor-pointer transition">60s</button>
+            <button type="button" data-trial-dur="90" class="px-2 py-1.5 rounded-lg border cursor-pointer transition">90s</button>
+            <button type="button" data-trial-dur="120" class="px-2 py-1.5 rounded-lg border cursor-pointer transition">2m</button>
+          </div>
+          <p class="text-[10px] text-zinc-500">90s (or faster) runs count toward Sprinter achievements.</p>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="trialPoolSelect" class="block text-[11px] font-medium text-zinc-300">Board Pool</label>
+          <select id="trialPoolSelect" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-2 text-xs text-zinc-100 focus:border-indigo-500 focus:outline-none">
+            <option value="current">Current Pack</option>
+            <option value="standard-5x5">Standard 5×5 (Fast Sprint)</option>
+            <option value="standard-6x6">Standard 6×6 (Classic)</option>
+            <option value="standard-8x8">Standard 8×8 (Challenge)</option>
+            <option value="warps-h-5x5">Warps 5×5 (Portals)</option>
+          </select>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-medium text-zinc-300">Personal Bests</div>
+          <div id="trialBestsGrid" class="grid grid-cols-4 gap-1.5 text-center"></div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button id="btnModalStopTrial" type="button" class="hidden px-3 py-2 text-xs font-medium rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 cursor-pointer">Exit Mode</button>
+          <button id="btnStartTimeTrial" type="button" class="w-full px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer">Start 90s Time Trial</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -2287,12 +2357,16 @@
       $('btnPeek').textContent = 'Peek';
       $('solvedBanner').classList.add('hidden');
       $('solvedBanner').classList.remove('flex');
-      $('levelLabel').textContent = `${levelIdx + 1} / ${pack.levels.length}`;
+      if (timeTrialActive) {
+        $('levelLabel').textContent = `Puzzle #${timeTrialScore + 1}`;
+      } else {
+        $('levelLabel').textContent = `${levelIdx + 1} / ${pack.levels.length}`;
+      }
       renderBoard();
       updateStats();
       updateViewerBar();
       updateLevelsSelection();
-      syncDeepLink();
+      if (!timeTrialActive) syncDeepLink();
     }
 
     function currentLevel() {
@@ -2503,14 +2577,13 @@
       $('statPipe').textContent = fillAll ? `${pct}%` : `${pct}% (partial)`;
       $('statMoves').textContent = moves;
       $('statMovesWrap')?.classList.toggle('hidden', zenOn);
-      $('statTimerWrap')?.classList.toggle('hidden', zenOn || !timeTrialActive);
-      $('btnTimeTrial')?.classList.toggle('hidden', zenOn);
       const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
       $('statLinesWrap').classList.toggle('hidden', !hasLinks || zenOn);
       if (hasLinks) $('statLines').textContent = strokes;
       updatePackMeta(lvl);
       updateModeButtons(hasLinks);
       updateHeaderCounters();
+      if (typeof syncTimeTrialModeUi === 'function') syncTimeTrialModeUi();
     }
 
     function updateModeButtons(hasLinks) {
@@ -5384,6 +5457,16 @@
     function handleLevelSolved() {
       solved = true;
       renderBoard(); // Reveal blind-mode pipes on solve
+      if (timeTrialActive) {
+        playPlop('solve', 1);
+        timeTrialScore++;
+        recordTimeTrialBest(timeTrialDuration, timeTrialScore);
+        syncTimeTrialModeUi();
+        setTimeout(() => {
+          if (timeTrialActive) advanceTimeTrialLevel();
+        }, 180);
+        return;
+      }
       const lvl = currentLevel();
       const prev = progress[levelIdx];
       const bestMoves = Math.min(moves, prev?.moves ?? moves);
@@ -5430,13 +5513,6 @@
         $('solvedDetail').textContent = detailParts.join(' · ');
       }
       if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, moves, hasLinks ? strokes : null, perfectNow);
-      if (timeTrialActive) {
-        timeTrialScore++;
-        $('statTrialScore').textContent = String(timeTrialScore);
-        const best = Math.max(timeTrialScore, Number(storeGet(TRIAL_KEY) || 0));
-        storeSet(TRIAL_KEY, String(best));
-        setTimeout(() => { if (timeTrialActive) loadLevel(levelIdx + 1); }, 300);
-      }
 
       const allSolved = pack.levels.every((_, i) => progress[i]?.solved);
       const nextPackBtn = $('btnNextPack');
@@ -5665,6 +5741,10 @@
 
     function giveHint() {
       if (solved) return;
+      if (timeTrialActive) {
+        showToast('Hints are disabled in Time Trial mode', true);
+        return;
+      }
       const lvl = currentLevel();
       const step = computeNextStepHint(lvl, lastHintColor);
       if (!step) return;
@@ -5890,8 +5970,8 @@
     svgEl.addEventListener('pointerup', onPointerUp);
     svgEl.addEventListener('pointercancel', onPointerUp);
 
-    $('btnPrev').addEventListener('click', () => loadLevel(levelIdx - 1));
-    $('btnNext').addEventListener('click', () => loadLevel(levelIdx + 1));
+    $('btnPrev').addEventListener('click', () => { if (!timeTrialActive) loadLevel(levelIdx - 1); });
+    $('btnNext').addEventListener('click', () => { if (!timeTrialActive) loadLevel(levelIdx + 1); });
     $('btnNextSolved').addEventListener('click', () => loadLevel(levelIdx + 1));
     $('btnReplay').addEventListener('click', () => loadLevel(levelIdx));
     $('btnReset').addEventListener('click', () => {
@@ -5928,6 +6008,10 @@
     });
     $('btnHint').addEventListener('click', giveHint);
     $('btnPeek').addEventListener('click', () => {
+      if (timeTrialActive) {
+        showToast('Peek is disabled in Time Trial mode', true);
+        return;
+      }
       isPeeking = !isPeeking;
       $('btnPeek').textContent = isPeeking ? 'Play' : 'Peek';
       renderBoard();
@@ -6197,6 +6281,10 @@
 
         btn.addEventListener('click', async () => {
           try {
+            if (timeTrialActive) {
+              timeTrialSavedSession = null;
+              stopTimeTrial(false, { restore: false });
+            }
             await loadRemotePack(resolvePackUrl(entry.file), id);
             hideOverlay($('packsModal'));
           } catch (err) {
@@ -6321,6 +6409,7 @@
       if (e.key === 'Escape') {
         hideOverlay($('settingsModal'));
         hideOverlay($('achievementsModal'));
+        hideOverlay($('timeTrialModal'));
         hideOverlay($('editorModal'));
         if (!isDesktopLayout()) {
           hideOverlay($('levelsModal'));
@@ -6336,6 +6425,9 @@
       } else if (k === 'a') {
         if ($('achievementsModal').classList.contains('hidden')) openAchievementsModal();
         else hideOverlay($('achievementsModal'));
+      } else if (k === 't') {
+        if ($('timeTrialModal').classList.contains('hidden')) openTimeTrialModal();
+        else hideOverlay($('timeTrialModal'));
       } else if (k === 'p') {
         if (!isDesktopLayout()) {
           if ($('packsModal').classList.contains('hidden')) openPacksModal();
@@ -6353,9 +6445,9 @@
       } else if (k === 'h') {
         $('btnHint').click();
       } else if (e.key === 'ArrowLeft') {
-        loadLevel(levelIdx - 1);
+        if (!timeTrialActive) loadLevel(levelIdx - 1);
       } else if (e.key === 'ArrowRight') {
-        loadLevel(levelIdx + 1);
+        if (!timeTrialActive) loadLevel(levelIdx + 1);
       }
     });
 
@@ -6729,12 +6821,21 @@
     const DAILY_KEY = 'openflow:daily_v1';
     const WEEKLY_KEY = 'openflow:weekly_v1';
     const TRIAL_KEY = 'openflow:timetrial_v1';
+    const TRIAL_BESTS_KEY = 'openflow:timetrial_bests_v1';
     const ACHIEVEMENTS_KEY = 'openflow:achievements_v1';
+    const TRIAL_DURATIONS = [30, 60, 90, 120];
     let achievementsFilter = 'all';
     let timeTrialActive = false;
+    let timeTrialDuration = 90;
+    let timeTrialPool = 'current';
+    let timeTrialPoolLabel = 'Current Pack';
     let timeTrialEndsAt = 0;
     let timeTrialScore = 0;
     let timeTrialTimer = null;
+    let timeTrialQueue = [];
+    let timeTrialQueuePos = 0;
+    let timeTrialSavedSession = null;
+    let timeTrialLastResult = null;
     let boardZoom = 1, boardPanX = 0, boardPanY = 0;
     const activeTouches = new Map();
     let pinchStartDist = 0, pinchStartZoom = 1, pinchMid = null;
@@ -6810,32 +6911,214 @@
       storeSetObj(ACHIEVEMENTS_KEY, map);
     }
 
-    function stopTimeTrial(finished = false) {
-      if (timeTrialTimer) { clearInterval(timeTrialTimer); timeTrialTimer = null; }
-      timeTrialActive = false;
-      $('btnTimeTrial').textContent = 'Trial: 90s';
-      $('statTimerWrap').classList.add('hidden');
-      if (finished) {
-        const best = Number(storeGet(TRIAL_KEY) || 0);
-        $('btnTimeTrial').textContent = `Trial Best: ${best}`;
-        if (typeof syncPostTrial === 'function' && currentPackId) syncPostTrial(currentPackId, timeTrialScore, 90);
-        checkAchievements({ toast: true });
+    function loadTimeTrialBests() {
+      const obj = Object.assign({}, storeGetObj(TRIAL_BESTS_KEY) || {});
+      const legacy90 = Number(storeGet(TRIAL_KEY) || 0);
+      if (legacy90 > Number(obj['90'] || 0)) obj['90'] = legacy90;
+      return obj;
+    }
+
+    function getTimeTrialBest(durS) {
+      const bests = loadTimeTrialBests();
+      return Number(bests[String(durS)] || 0);
+    }
+
+    function recordTimeTrialBest(durS, score) {
+      const bests = loadTimeTrialBests();
+      const k = String(durS);
+      const prevBest = Number(bests[k] || 0);
+      const isNew = score > prevBest;
+      if (isNew) {
+        bests[k] = score;
+        storeSetObj(TRIAL_BESTS_KEY, bests);
+      }
+      // Runs of 90s or faster also update the 90s Sprinter achievement record
+      if (durS <= 90) {
+        const prev90 = Number(storeGet(TRIAL_KEY) || 0);
+        if (score > prev90) storeSet(TRIAL_KEY, String(score));
+      }
+      return isNew;
+    }
+
+    function formatTrialClock(sec) {
+      const s = Math.max(0, Math.ceil(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, '0')}`;
+    }
+
+    function buildShuffledTrialQueue(len, avoidIdx = -1) {
+      const arr = Array.from({ length: len }, (_, i) => i);
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+      }
+      if (arr.length > 1 && arr[0] === avoidIdx) {
+        const tmp = arr[0]; arr[0] = arr[1]; arr[1] = tmp;
+      }
+      return arr;
+    }
+
+    function syncTimeTrialModeUi() {
+      const banner = $('timeTrialBanner');
+      if (banner) banner.classList.toggle('hidden', !timeTrialActive);
+      const hdrBtn = $('btnOpenTimeTrial');
+      const hdrLbl = $('headerTrialLabel');
+      if (hdrBtn) {
+        hdrBtn.className = timeTrialActive
+          ? 'px-2 py-1.5 text-xs font-medium rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 transition cursor-pointer inline-flex items-center gap-1'
+          : 'px-2 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1';
+      }
+      if (hdrLbl) {
+        const rem = timeTrialActive ? Math.max(0, Math.ceil((timeTrialEndsAt - Date.now()) / 1000)) : 0;
+        hdrLbl.textContent = timeTrialActive ? formatTrialClock(rem) : 'Trial';
+      }
+      $('btnPrev')?.classList.toggle('hidden', timeTrialActive);
+      $('btnNext')?.classList.toggle('hidden', timeTrialActive);
+      if (timeTrialActive) $('btnNextUnsolved')?.classList.add('hidden');
+      else $('btnNextUnsolved')?.classList.remove('hidden');
+      $('btnHint')?.classList.toggle('opacity-40', timeTrialActive);
+      $('btnPeek')?.classList.toggle('opacity-40', timeTrialActive);
+      if (timeTrialActive) {
+        const durLabel = timeTrialDuration === 120 ? '2m' : `${timeTrialDuration}s`;
+        if ($('trialBannerMeta')) $('trialBannerMeta').textContent = `${durLabel} · ${timeTrialPoolLabel}`;
+        if ($('trialBannerScore')) $('trialBannerScore').textContent = String(timeTrialScore);
+        if ($('trialBannerBest')) $('trialBannerBest').textContent = String(getTimeTrialBest(timeTrialDuration));
+        if ($('levelLabel')) $('levelLabel').textContent = `Puzzle #${timeTrialScore + 1}`;
+      } else if (pack && $('levelLabel')) {
+        $('levelLabel').textContent = `${levelIdx + 1} / ${pack.levels.length}`;
       }
     }
-    function toggleTimeTrial() {
-      if (timeTrialActive) { stopTimeTrial(false); return; }
+
+    function advanceTimeTrialLevel() {
+      if (!pack || !pack.levels.length) return;
+      timeTrialQueuePos++;
+      if (timeTrialQueuePos >= timeTrialQueue.length) {
+        timeTrialQueue = buildShuffledTrialQueue(pack.levels.length, levelIdx);
+        timeTrialQueuePos = 0;
+      }
+      loadLevel(timeTrialQueue[timeTrialQueuePos]);
+    }
+
+    function renderTimeTrialModal() {
+      for (const btn of $('trialDurationTabs').querySelectorAll('button[data-trial-dur]')) {
+        setFilterTabStyle(btn, Number(btn.dataset.trialDur) === timeTrialDuration);
+      }
+      const poolSel = $('trialPoolSelect');
+      if (poolSel) {
+        const curOpt = poolSel.querySelector('option[value="current"]');
+        if (curOpt && pack) curOpt.textContent = `Current Pack (${pack.title})`;
+        poolSel.value = timeTrialPool;
+      }
+      const bests = loadTimeTrialBests();
+      const bestsEl = $('trialBestsGrid');
+      if (bestsEl) {
+        bestsEl.innerHTML = TRIAL_DURATIONS.map((d) => {
+          const lbl = d === 120 ? '2m' : `${d}s`;
+          const val = Number(bests[String(d)] || 0);
+          return `<div class="rounded-xl bg-zinc-950 border border-zinc-800 px-2 py-1.5"><div class="text-xs font-mono font-semibold text-amber-300">${val}</div><div class="text-[10px] text-zinc-400">${lbl}</div></div>`;
+        }).join('');
+      }
+      const resCard = $('trialResultCard');
+      if (resCard) {
+        if (timeTrialLastResult) {
+          resCard.classList.remove('hidden');
+          const { score, durS, isNewBest, best } = timeTrialLastResult;
+          const durLbl = durS === 120 ? '2m' : `${durS}s`;
+          $('trialResultHeading').textContent = isNewBest ? '🏆 Time\'s Up — New Personal Best!' : '⏱ Time\'s Up!';
+          $('trialResultDetail').textContent = `Solved ${score} ${score === 1 ? 'puzzle' : 'puzzles'} in ${durLbl} · Best: ${best}`;
+        } else {
+          resCard.classList.add('hidden');
+        }
+      }
+      const durLbl = timeTrialDuration === 120 ? '2m' : `${timeTrialDuration}s`;
+      $('btnStartTimeTrial').textContent = timeTrialActive
+        ? `Restart ${durLbl} Time Trial`
+        : `Start ${durLbl} Time Trial`;
+      $('btnModalStopTrial')?.classList.toggle('hidden', !timeTrialActive && !timeTrialSavedSession);
+    }
+
+    function openTimeTrialModal(keepResult = false) {
+      if (!keepResult) timeTrialLastResult = null;
+      renderTimeTrialModal();
+      showOverlay($('timeTrialModal'));
+    }
+
+    function restorePreTrialSession() {
+      const saved = timeTrialSavedSession;
+      timeTrialSavedSession = null;
+      if (saved && saved.pack) {
+        setPack(saved.pack, saved.packId, saved.levelIdx);
+      } else if (pack) {
+        loadLevel(levelIdx);
+      }
+    }
+
+    function stopTimeTrial(finished = false, { restore = !finished } = {}) {
+      if (timeTrialTimer) { clearInterval(timeTrialTimer); timeTrialTimer = null; }
+      const wasActive = timeTrialActive;
+      const finalScore = timeTrialScore;
+      const durS = timeTrialDuration;
+      timeTrialActive = false;
+      if (finished && wasActive) {
+        const prevBest = getTimeTrialBest(durS);
+        const isNewBest = recordTimeTrialBest(durS, finalScore) || (finalScore > 0 && finalScore >= prevBest && prevBest === finalScore);
+        const bestNow = getTimeTrialBest(durS);
+        timeTrialLastResult = { score: finalScore, durS, isNewBest: finalScore > 0 && finalScore >= bestNow && prevBest < finalScore, best: bestNow };
+        if (typeof syncPostTrial === 'function' && currentPackId) syncPostTrial(currentPackId, finalScore, durS);
+        checkAchievements({ toast: true });
+        syncTimeTrialModeUi();
+        openTimeTrialModal(true);
+        return;
+      }
+      if (restore) restorePreTrialSession();
+      syncTimeTrialModeUi();
+    }
+
+    async function startTimeTrial() {
+      const poolSel = $('trialPoolSelect');
+      if (poolSel) timeTrialPool = poolSel.value || 'current';
+      if (zenModeSetting) {
+        zenModeSetting = false;
+        storeSet(ZEN_MODE_KEY, '0');
+      }
+      if (timeTrialTimer) { clearInterval(timeTrialTimer); timeTrialTimer = null; }
+      if (!timeTrialSavedSession && pack) {
+        timeTrialSavedSession = { pack, packId: currentPackId, levelIdx };
+      }
+      if (timeTrialPool !== 'current' && timeTrialPool !== currentPackId && location.protocol !== 'file:') {
+        const entry = manifestPacks.find((p) => (p.id || p.file) === timeTrialPool || p.file === `${timeTrialPool}.flp.gz`);
+        const file = entry ? entry.file : `${timeTrialPool}.flp.gz`;
+        try {
+          await loadRemotePack(resolvePackUrl(file), entry ? (entry.id || entry.file) : timeTrialPool, true, 0);
+        } catch {
+          // Fall back gracefully to current pack if requested pool cannot be fetched
+        }
+      }
+      timeTrialPoolLabel = pack ? pack.title : 'Time Trial';
+      isPeeking = false;
+      activeStepHint = null;
+      timeTrialLastResult = null;
       timeTrialActive = true;
       timeTrialScore = 0;
-      timeTrialEndsAt = Date.now() + 90000;
-      $('statTrialScore').textContent = '0';
-      $('statTimerWrap').classList.remove('hidden');
-      $('btnTimeTrial').textContent = 'Stop Trial';
+      timeTrialEndsAt = Date.now() + timeTrialDuration * 1000;
+      timeTrialQueue = buildShuffledTrialQueue(pack ? pack.levels.length : 1, -1);
+      timeTrialQueuePos = 0;
+      hideOverlay($('timeTrialModal'));
+      if (pack && pack.levels.length) {
+        loadLevel(timeTrialQueue[0]);
+      }
       const tick = () => {
         const rem = Math.max(0, Math.ceil((timeTrialEndsAt - Date.now()) / 1000));
-        $('statTimer').textContent = `${rem}s`;
+        if ($('trialBannerTimer')) {
+          $('trialBannerTimer').textContent = formatTrialClock(rem);
+          $('trialBannerTimer').className = rem <= 10 ? 'text-sm font-bold text-rose-200' : 'text-sm font-bold text-amber-300';
+        }
+        if ($('headerTrialLabel')) $('headerTrialLabel').textContent = formatTrialClock(rem);
         if (rem <= 0) stopTimeTrial(true);
       };
       tick();
+      syncTimeTrialModeUi();
       timeTrialTimer = setInterval(tick, 250);
     }
 
@@ -7026,7 +7309,10 @@
       for (const cat of ACHIEVEMENT_CATEGORIES) {
         const items = V1_ACHIEVEMENTS.filter((a) => {
           if (a.cat !== cat.id) return false;
-          const isUnl = Boolean(unlocked[a.code]) || Number(stats[a.stat] || 0) >= a.target;
+          const rawCur = Number(stats[a.stat] || 0);
+          const isUnl = Boolean(unlocked[a.code]) || rawCur >= a.target;
+          const isInProg = !isUnl && rawCur > 0;
+          if (achievementsFilter === 'in_progress' && !isInProg) return false;
           if (achievementsFilter === 'unlocked' && !isUnl) return false;
           if (achievementsFilter === 'locked' && isUnl) return false;
           return true;
@@ -7124,6 +7410,8 @@
         empty.className = 'text-xs font-mono text-zinc-400 text-center py-6';
         empty.textContent = achievementsFilter === 'unlocked'
           ? 'No achievements unlocked yet — solve a puzzle to earn your first!'
+          : achievementsFilter === 'in_progress'
+          ? 'No achievements in progress yet — solve a puzzle to get started!'
           : 'All 30 achievements unlocked!';
         body.appendChild(empty);
       }
@@ -7529,7 +7817,35 @@
       }
     }
 
-    $('btnTimeTrial').addEventListener('click', toggleTimeTrial);
+    $('btnOpenTimeTrial').addEventListener('click', () => openTimeTrialModal(false));
+    $('btnCloseTimeTrial').addEventListener('click', () => {
+      hideOverlay($('timeTrialModal'));
+      if (!timeTrialActive && timeTrialSavedSession) restorePreTrialSession();
+    });
+    $('timeTrialModal').addEventListener('click', (e) => {
+      if (e.target === $('timeTrialModal')) {
+        hideOverlay($('timeTrialModal'));
+        if (!timeTrialActive && timeTrialSavedSession) restorePreTrialSession();
+      }
+    });
+    $('trialDurationTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-trial-dur]');
+      if (!btn) return;
+      timeTrialDuration = Number(btn.dataset.trialDur) || 90;
+      renderTimeTrialModal();
+    });
+    $('trialPoolSelect').addEventListener('change', (e) => {
+      timeTrialPool = e.target.value || 'current';
+    });
+    $('btnStartTimeTrial').addEventListener('click', startTimeTrial);
+    $('btnModalStopTrial').addEventListener('click', () => {
+      hideOverlay($('timeTrialModal'));
+      stopTimeTrial(false, { restore: true });
+    });
+    $('btnExitTimeTrial').addEventListener('click', () => stopTimeTrial(false, { restore: true }));
+    $('btnTrialSkip').addEventListener('click', () => {
+      if (timeTrialActive) advanceTimeTrialLevel();
+    });
     $('btnCopyLink').addEventListener('click', copyLevelLink);
     $('btnResetZoom').addEventListener('click', resetBoardZoom);
     $('btnSettings').addEventListener('click', renderStatsPanel);

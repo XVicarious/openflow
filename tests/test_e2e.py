@@ -1106,10 +1106,70 @@ def test_e2e_achievements_modal_toast_and_6tier_filter(browser: Any, static_serv
 
         page.click('#achievementsFilterTabs button[data-ach-filter="unlocked"]')
         assert page.locator('#achievementsBody [data-ach-code]').count() == 2
+        page.click('#achievementsFilterTabs button[data-ach-filter="in_progress"]')
+        in_prog_codes = page.evaluate(
+            "() => Array.from(document.querySelectorAll('#achievementsBody [data-ach-code]')).map((el) => el.dataset.achCode)"
+        )
+        assert "solved_10" in in_prog_codes
+        assert "perfect_10" in in_prog_codes
+        assert "explorer_5" in in_prog_codes
+        assert "first_flow" not in in_prog_codes
+        assert "sprinter_5" not in in_prog_codes
         page.click('#achievementsFilterTabs button[data-ach-filter="locked"]')
         assert page.locator('#achievementsBody [data-ach-code]').count() == 28
         page.click("#btnCloseAchievements")
         assert not page.locator("#achievementsModal").is_visible()
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_distinct_time_trial_mode(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=kids-4x4.flp.gz&level=2", wait_until="domcontentloaded")
+        page.wait_for_function("() => pack && currentPackId === 'kids-4x4' && levelIdx === 1", timeout=10000)
+
+        # Legacy bottom toggle is removed; Time Trial launches from dedicated header button & modal
+        assert page.locator("#btnTimeTrial").count() == 0
+        assert not page.locator("#timeTrialBanner").is_visible()
+
+        page.click("#btnOpenTimeTrial")
+        assert page.locator("#timeTrialModal").is_visible()
+        page.click('#trialDurationTabs button[data-trial-dur="60"]')
+        assert "Start 60s Time Trial" in (page.locator("#btnStartTimeTrial").text_content() or "")
+        page.select_option("#trialPoolSelect", "standard-5x5")
+        page.click("#btnStartTimeTrial")
+
+        page.wait_for_function("() => timeTrialActive && currentPackId === 'standard-5x5'", timeout=10000)
+        assert page.locator("#timeTrialBanner").is_visible()
+        assert (page.locator("#trialBannerScore").text_content() or "").strip() == "0"
+
+        # Hints are blocked during Time Trial mode
+        page.click("#btnHint")
+        assert page.evaluate("() => activeStepHint === null")
+
+        # Solving a sprint puzzle increments trial score without blocking the board with #solvedBanner
+        page.evaluate(
+            """() => {
+                const lvl = currentLevel();
+                for (const ck of Object.keys(lvl.endpoints)) {
+                    paths[Number(ck)] = reconstructSolutionPath(lvl, Number(ck));
+                }
+                moves = Object.keys(lvl.endpoints).length;
+                strokes = moves;
+                handleLevelSolved();
+            }"""
+        )
+        assert (page.locator("#trialBannerScore").text_content() or "").strip() == "1"
+        assert not page.locator("#solvedBanner").is_visible()
+        assert page.evaluate("() => getTimeTrialBest(60) === 1")
+
+        # Exiting Time Trial mode hides the banner and restores the pre-trial pack & level
+        page.click("#btnExitTimeTrial")
+        page.wait_for_function("() => !timeTrialActive && currentPackId === 'kids-4x4' && levelIdx === 1", timeout=5000)
+        assert not page.locator("#timeTrialBanner").is_visible()
         assert errors == []
     finally:
         page.context.close()
