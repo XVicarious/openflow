@@ -18,7 +18,10 @@ from openflow.cache import (
     normalize_pack_id,
     save_levels_file,
 )
-from openflow.generators import generate_partition_bridges, generate_partition_shape
+from openflow.generators import (
+    generate_partition_bridges,
+    generate_partition_shape,
+)
 from openflow.geometry import (
     Coord,
     blocked_to_json,
@@ -577,7 +580,10 @@ def _run_bridges_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Run classic 2D grid generation (+ walls, warps, links, bridges, partial)."""
+    use_artifact_seeds = bool(opts.get("artifact_seeds", False))
     if int(opts.get("bridges") or 0) > 0:
+        if use_artifact_seeds:
+            raise ValueError("Artifact seeds currently support plain full-fill grid generation only")
         return _run_bridges_grid(opts)
 
     fill_all = bool(opts.get("fill_all", True))
@@ -588,6 +594,7 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
         and str(opts.get("wall_mode", "none")).lower() == "none"
         and str(opts.get("warp_mode", "none")).lower() == "none"
         and str(opts.get("link_mode", "none")).lower() == "none"
+        and not use_artifact_seeds
         and str(opts.get("solver", "auto")).lower() not in ("dfs", "backtrack", "cpsat")
         and bool(opts.get("cegar_partial", False))
     ):
@@ -650,11 +657,39 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
 
     session, owns = _open_runner_session(opts, f"grid-{cfg['rows']}x{cfg['cols']}")
     try:
+        artifact_seed_hashes_by_colors: dict[int, list[str]] = {}
+        if use_artifact_seeds:
+            parsed = fg._parse_generation_config(cfg)
+            if (
+                not parsed["fill_all"]
+                or not parsed["forbid_self_touch"]
+                or parsed["wall_mode"] != "none"
+                or parsed["warp_mode"] != "none"
+                or parsed["link_mode"] != "none"
+            ):
+                raise ValueError(
+                    "--artifact-seeds currently requires full-fill, no-self-touch grids "
+                    "without walls, warps, or links"
+                )
+            if session.db is None:
+                raise ValueError("--artifact-seeds requires the SQLite cache to be enabled")
+            for num_colors in range(parsed["color_min"], parsed["color_max"] + 1):
+                query_level = {
+                    "rows": parsed["rows"],
+                    "cols": parsed["cols"],
+                    "num_colors": num_colors,
+                    "fill_all": True,
+                    "forbid_self_touch": True,
+                }
+                for record in session.find_artifact_seeds_for(query_level, limit=16):
+                    artifact_hash = str(record["artifact_hash"])
+                    artifact_seed_hashes_by_colors.setdefault(num_colors, []).append(artifact_hash)
         lvls = fg.generate_levels(
             cfg,
             existing_keys=opts.get("existing_keys"),
             ignore_cache_accepted=bool(opts.get("ignore_cache_accepted", False)),
             cache_session=session,
+            artifact_seed_hashes_by_colors=artifact_seed_hashes_by_colors or None,
         )
         if owns and session.replace_pack and session.db is not None:
             session.flush()

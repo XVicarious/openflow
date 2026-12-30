@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import gzip
+import random
 from pathlib import Path
 
 import pytest
 
 import flow_generator as fg
-from openflow import cache, pack
+from openflow import cache, generators, geometry, pack
 from openflow.mobius3d import generate_mobius_pack
 
 
@@ -297,6 +298,49 @@ def test_artifact_retrieval_rejects_modified_payload_and_filters_unverified(
         assert db.get_artifact(hinted_digest) == hinted
     finally:
         db.close()
+
+
+def test_artifact_partition_seed_is_rewired_before_acceptance() -> None:
+    original, _, _ = generators.generate_partition_rewire(
+        5, 5, 4, True, True, 3, None, random.Random(0), max_iters=5000, restarts=2
+    )
+    assert original is not None
+    solution, endpoints = original
+    level = {
+        "rows": 5,
+        "cols": 5,
+        "num_colors": 4,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": geometry.endpoints_to_grid(5, 5, endpoints),
+        "solutions": [solution],
+    }
+    seed_paths = generators.partition_paths_from_artifact(level)
+    assert seed_paths is not None
+
+    rewired, _, _ = generators.generate_partition_rewire(
+        5,
+        5,
+        4,
+        True,
+        True,
+        3,
+        None,
+        random.Random(45),
+        max_iters=5000,
+        restarts=1,
+        seed_paths=seed_paths,
+    )
+    assert rewired is not None
+    assert rewired[1] != endpoints
+    assert geometry.verify_solution_paths(
+        rewired[0], geometry.endpoints_to_grid(5, 5, rewired[1]), 5, 5, True, True
+    )[0]
+    worker_result = generators._roll_partition_worker(
+        1, 45, 5, 5, 4, True, True, 3, None, max_gen_nodes=5000, seed_paths=seed_paths
+    )
+    assert worker_result["ok"]
+    assert worker_result["endpoints"] != endpoints
 
 
 def test_flow_generator_shares_solve_cache_across_sampling_ranges(tmp_path: Path) -> None:

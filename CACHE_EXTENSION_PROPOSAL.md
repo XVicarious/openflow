@@ -8,9 +8,9 @@ The extension targets reuse of generated material for larger, more constrained, 
 
 ## Experimental implementation status
 
-The first slice is implemented on this branch: SQLite artifact metadata, compressed SHA-256-addressed level payloads, import from existing packs, filtered metadata lookup, hash-checked retrieval, source-aware cleanup, statistics, and `CacheSession` seed-access methods. `flow-gen cache seed-artifacts`, `artifacts`, `clear-artifacts`, and `clear-artifact` expose basic catalog operations.
+The first slice is implemented on this branch: SQLite artifact metadata, compressed SHA-256-addressed level payloads, import from existing packs, filtered metadata lookup, hash-checked retrieval, source-aware cleanup, statistics, and `CacheSession` seed-access methods. `flow-gen cache seed-artifacts`, `artifacts`, `clear-artifacts`, and `clear-artifact` expose basic catalog operations. `flow-gen grid --artifact-seeds` can opt in to using compatible full-grid witness partitions as starting states for the endpoint-rewire generator.
 
-Imported artifacts record proof status as `unknown`; a solution witness is not a uniqueness proof. Only standard grid witnesses checked by the existing path verifier are marked `verified`. Other modes remain `unverified` and are excluded from default artifact listings. Generator code can opt into the `CacheSession` retrieval API, but no generator consumes artifacts automatically yet. Motif composition and persistent search-state caching remain deferred.
+Imported artifacts record proof status as `unknown`; a solution witness is not a uniqueness proof. Only standard grid witnesses checked by the existing path verifier are marked `verified`. Other modes remain `unverified` and are excluded from default artifact listings. Artifact-based grid seeding is explicit opt-in, limited to full-fill, no-self-touch grids without walls, warps, or links; every fifth generation roll may start from a cached partition, must rewire at least one path endpoint, and then runs the ordinary solve/uniqueness checks. Fresh rolls remain interleaved so a weak seed corpus cannot starve generation. Motif composition and persistent search-state caching remain deferred.
 
 ## Goals
 

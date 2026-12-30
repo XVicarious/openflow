@@ -54,6 +54,7 @@ from openflow.generators import (
     generate_partition_rem0_scramble,
     generate_partition_rewire,
     generate_walls_for_solution,
+    partition_paths_from_artifact,
 )
 from openflow.geometry import (
     DIRS,
@@ -541,6 +542,7 @@ def generate_levels(
     ignore_cache_accepted: bool = False,
     *,
     cache_session: CacheSession | None = None,
+    artifact_seed_hashes_by_colors: dict[int, list[str]] | None = None,
 ) -> list[dict]:
     pc = _parse_generation_config(cfg)
     rows = pc["rows"]
@@ -653,6 +655,9 @@ def generate_levels(
             ignore_emitted=ignore_cache_accepted,
         )
         owns_session = True
+    if artifact_seed_hashes_by_colors and session is None:
+        raise ValueError("Artifact seed lookup requires an enabled cache session")
+    artifact_seed_path_memo: dict[str, list[list[int]] | None] = {}
     if session is not None:
         run_count = session.bump_run_count(rkey)
         if seen_dedupe_keys:
@@ -729,6 +734,19 @@ def generate_levels(
         total_rolls += 1
         roll_seed = master_rng.getrandbits(64)
         roll_colors = pick_colors(total_rolls)
+        seed_paths = None
+        color_seed_hashes = (artifact_seed_hashes_by_colors or {}).get(roll_colors, [])
+        if color_seed_hashes and (total_rolls - 1) % 5 == 0:
+            # Keep fresh search rolls in the mix so a weak seed corpus cannot starve generation.
+            seed_hash = color_seed_hashes[((total_rolls - 1) // 5) % len(color_seed_hashes)]
+            if seed_hash not in artifact_seed_path_memo:
+                artifact_level = session.get_artifact_seed(seed_hash) if session is not None else None
+                artifact_seed_path_memo[seed_hash] = (
+                    partition_paths_from_artifact(artifact_level)
+                    if artifact_level is not None
+                    else None
+                )
+            seed_paths = artifact_seed_path_memo[seed_hash]
         fut = pool.submit(
             _roll_partition_worker,
             total_rolls,
@@ -747,6 +765,7 @@ def generate_levels(
             warp_count,
             link_mode,
             link_count,
+            seed_paths,
         )
         fut._roll_colors = roll_colors  # type: ignore[attr-defined]
         gen_futures.add(fut)

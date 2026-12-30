@@ -758,7 +758,7 @@ class StaticCacheDB:
         rule_data = {
             str(key): value
             for key, value in level.items()
-            if key not in payload_keys and key not in {"rows", "cols"}
+            if key not in payload_keys and key not in {"rows", "cols", "mode"}
         }
         topology_fields = (
             "board_kind",

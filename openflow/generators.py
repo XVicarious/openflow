@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from collections import deque
+from collections.abc import Mapping, Sequence
 
 from openflow.cache import canonical_grid_puzzle_sig
 from openflow.geometry import (
@@ -307,6 +308,89 @@ def _verify_flat_partition(
     return True
 
 
+def partition_paths_from_artifact(level: Mapping[str, object]) -> list[list[int]] | None:
+    """Extract ordered, validated full-grid path partitions from a standard artifact."""
+    rows_raw = level.get("rows")
+    cols_raw = level.get("cols")
+    puzzle_raw = level.get("puzzle")
+    solutions_raw = level.get("solutions")
+    if (
+        not isinstance(rows_raw, int)
+        or not isinstance(cols_raw, int)
+        or not isinstance(puzzle_raw, list)
+        or not isinstance(solutions_raw, list)
+        or not solutions_raw
+        or not isinstance(solutions_raw[0], list)
+        or any(not isinstance(row, list) for row in puzzle_raw)
+        or any(not isinstance(row, list) for row in solutions_raw[0])
+    ):
+        return None
+    rows, cols = rows_raw, cols_raw
+    try:
+        puzzle = [[int(value) for value in row] for row in puzzle_raw]
+        solution = [[int(value) for value in row] for row in solutions_raw[0]]
+    except (TypeError, ValueError):
+        return None
+    if (
+        rows < 1
+        or cols < 1
+        or level.get("fill_all") is not True
+        or level.get("forbid_self_touch") is not True
+        or level.get("mode") not in (None, "", "standard", "grid")
+        or any(level.get(key) for key in ("board_kind", "edges", "bridges", "walls", "warps", "links", "blocked"))
+    ):
+        return None
+    try:
+        ok, _reason = verify_solution_paths(
+            solution, puzzle, rows, cols, True, True
+        )
+    except (TypeError, ValueError):
+        return None
+    if not ok:
+        return None
+
+    puzzle_flat = [int(value) for row in puzzle for value in row]
+    solution_flat = [int(value) for row in solution for value in row]
+    colors = sorted({value for value in puzzle_flat if value >= 0})
+    endpoints: dict[int, list[int]] = {color: [] for color in colors}
+    for cell, color in enumerate(puzzle_flat):
+        if color >= 0:
+            endpoints[color].append(cell)
+    if any(len(points) != 2 for points in endpoints.values()):
+        return None
+
+    neighbors = build_grid_neighbors(rows, cols)
+    paths: list[list[int]] = []
+    covered: set[int] = set()
+    for color in colors:
+        start, goal = endpoints[color]
+        color_cells = {idx for idx, value in enumerate(solution_flat) if value == color}
+        path = [start]
+        seen = {start}
+        previous = -1
+        current = start
+        while current != goal:
+            next_cells = [
+                neighbor
+                for neighbor in neighbors[current]
+                if neighbor != previous and solution_flat[neighbor] == color
+            ]
+            if len(next_cells) != 1:
+                return None
+            previous, current = current, next_cells[0]
+            if current in seen:
+                return None
+            seen.add(current)
+            path.append(current)
+        if seen != color_cells or covered.intersection(seen):
+            return None
+        covered.update(seen)
+        paths.append(path)
+    if len(covered) != rows * cols:
+        return None
+    return paths
+
+
 def generate_partition_rewire(
     rows: int,
     cols: int,
@@ -320,6 +404,8 @@ def generate_partition_rewire(
     restarts: int = 12,
     walls: set[WallEdge] | frozenset[WallEdge] | None = None,
     warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+    seed_paths: Sequence[Sequence[int]] | None = None,
+    min_seed_rewire_steps: int = 1,
 ) -> tuple[tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None, int, bool]:
     """Seed-and-rewire partition generator for larger grids (e.g. 8x10, 15x15, 16x16).
 
@@ -334,6 +420,39 @@ def generate_partition_rewire(
         return None, 0, False
 
     nbrs = build_grid_neighbors(rows, cols, walls, warps)
+    if seed_paths is not None:
+        if not fill_all or min_seed_rewire_steps < 1:
+            raise ValueError("Artifact seed partitions require fill_all and at least one rewire step")
+        if len(seed_paths) != num_colors:
+            raise ValueError("Seed partition color count does not match num_colors")
+        seed_grid = [-1] * total_cells
+        seed_deques: list[deque[int]] = []
+        seen_seed_cells: set[int] = set()
+        for color, raw_path in enumerate(seed_paths):
+            path = [int(cell) for cell in raw_path]
+            if len(path) < min_path_len or (max_path_len is not None and len(path) > max_path_len):
+                raise ValueError("Seed partition violates path length constraints")
+            for idx, cell in enumerate(path):
+                if not 0 <= cell < total_cells or cell in seen_seed_cells:
+                    raise ValueError("Seed partition has an invalid or repeated cell")
+                if idx and cell not in nbrs[path[idx - 1]]:
+                    raise ValueError("Seed partition path contains non-adjacent cells")
+                seen_seed_cells.add(cell)
+                seed_grid[cell] = color
+            seed_deques.append(deque(path))
+        if len(seen_seed_cells) != total_cells or not _verify_flat_partition(
+            seed_grid,
+            seed_deques,
+            nbrs,
+            fill_all,
+            forbid_self_touch,
+            min_path_len,
+            max_path_len,
+        ):
+            raise ValueError("Seed partition is not a valid complete partition")
+        prepared_seed_paths = seed_deques
+    else:
+        prepared_seed_paths = None
 
     _rand = rng.random
     _shuffle = rng.shuffle
@@ -360,49 +479,60 @@ def generate_partition_rewire(
             short_pos[col] = -1
 
     for _attempt in range(restarts):
-        grid: list[int] = [-1] * total_cells
-        starts = list(range(total_cells))
-        _shuffle(starts)
+        use_artifact_seed = False
+        if _attempt == 0 and prepared_seed_paths is not None:
+            use_artifact_seed = True
+            paths = [deque(path) for path in prepared_seed_paths]
+            grid = [-1] * total_cells
+            plens = [len(path) for path in paths]
+            for color, path in enumerate(paths):
+                for cell in path:
+                    grid[cell] = color
+            rem = 0
+        else:
+            grid = [-1] * total_cells
+            starts = list(range(total_cells))
+            _shuffle(starts)
 
-        paths: list[deque[int]] = []
-        plens: list[int] = [1] * num_colors
-        for c in range(num_colors):
-            si = starts[c]
-            grid[si] = c
-            paths.append(deque((si,)))
-        rem = total_cells - num_colors
+            paths = []
+            plens = [1] * num_colors
+            for c in range(num_colors):
+                si = starts[c]
+                grid[si] = c
+                paths.append(deque((si,)))
+            rem = total_cells - num_colors
 
-        # Round-robin greedy seed growth
-        progressed = True
-        while progressed and rem > 0:
-            progressed = False
-            _shuffle(order)
-            for c in order:
-                if max_path_len is not None and plens[c] >= max_path_len:
-                    continue
-                p = paths[c]
-                ends = (True, False) if _rand() < 0.5 else (False, True)
-                for at_head in ends:
-                    end_cell = p[-1] if at_head else p[0]
-                    cands: list[int] = []
-                    for ni in nbrs[end_cell]:
-                        if grid[ni] != -1:
-                            continue
-                        if forbid_self_touch and _check_self_touch_cell(grid, nbrs, c, ni, end_cell):
-                            continue
-                        cands.append(ni)
-                    if cands:
-                        nc = len(cands)
-                        pick = cands[0] if nc == 1 else cands[int(_rand() * nc)]
-                        grid[pick] = c
-                        if at_head:
-                            p.append(pick)
-                        else:
-                            p.appendleft(pick)
-                        plens[c] += 1
-                        rem -= 1
-                        progressed = True
-                        break
+            # Round-robin greedy seed growth
+            progressed = True
+            while progressed and rem > 0:
+                progressed = False
+                _shuffle(order)
+                for c in order:
+                    if max_path_len is not None and plens[c] >= max_path_len:
+                        continue
+                    p = paths[c]
+                    ends = (True, False) if _rand() < 0.5 else (False, True)
+                    for at_head in ends:
+                        end_cell = p[-1] if at_head else p[0]
+                        cands: list[int] = []
+                        for ni in nbrs[end_cell]:
+                            if grid[ni] != -1:
+                                continue
+                            if forbid_self_touch and _check_self_touch_cell(grid, nbrs, c, ni, end_cell):
+                                continue
+                            cands.append(ni)
+                        if cands:
+                            nc = len(cands)
+                            pick = cands[0] if nc == 1 else cands[int(_rand() * nc)]
+                            grid[pick] = c
+                            if at_head:
+                                p.append(pick)
+                            else:
+                                p.appendleft(pick)
+                            plens[c] += 1
+                            rem -= 1
+                            progressed = True
+                            break
 
         # Track colors below min_path_len in O(1) via swap-pop array.
         short_list: list[int] = []
@@ -414,9 +544,11 @@ def generate_partition_rewire(
 
         # Rewire loop: fill empties and repair length constraints
         stagnant = 0
+        seed_moves = 0
         for _step in range(iters_per_restart):
             steps_total += 1
-            if not short_list and (not fill_all or rem == 0) and _verify_flat_partition(
+            seed_ready = not use_artifact_seed or seed_moves >= min_seed_rewire_steps
+            if seed_ready and not short_list and (not fill_all or rem == 0) and _verify_flat_partition(
                 grid, paths, nbrs, fill_all, forbid_self_touch, min_path_len, max_path_len
             ):
                 grid_2d = [grid[r * cols : (r + 1) * cols] for r in range(rows)]
@@ -512,6 +644,8 @@ def generate_partition_rewire(
                     stagnant = 0
 
             if moved:
+                if use_artifact_seed:
+                    seed_moves += 1
                 stagnant = 0 if (rem == 0 or _rand() < 0.5) else stagnant + 1
             else:
                 stagnant += 1
@@ -1788,6 +1922,7 @@ def _roll_partition_worker(
     warp_count: int | None = None,
     link_mode: str = "none",
     link_count: int | None = None,
+    seed_paths: list[list[int]] | None = None,
 ) -> dict:
     rng = random.Random(roll_seed)
     warps = generate_warps(rows, cols, warp_mode, warp_count, rng)
@@ -1856,6 +1991,21 @@ def _roll_partition_worker(
         )
         if part is not None:
             links_preset = ml_links
+
+    if part is None and seed_paths is not None:
+        part, gen_nodes, gen_capped = generate_partition_rewire(
+            rows=rows,
+            cols=cols,
+            num_colors=num_colors,
+            fill_all=fill_all,
+            forbid_self_touch=forbid_self_touch,
+            min_path_len=min_path_len,
+            max_path_len=max_path_len,
+            rng=rng,
+            max_iters=max(25000, rows * cols * 400),
+            restarts=1,
+            seed_paths=seed_paths,
+        )
 
     # On larger boards (or unwalled boards), run fast rem=0 scramble first
     # (with warp-aware neighbors) and place walls post-hoc between distinct colors.

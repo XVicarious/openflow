@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import gzip
 import json
+import random
 from pathlib import Path
 
 import pytest
 
-from openflow import cli, cli_registry, pack
+from openflow import cache, cli, cli_registry, generators, geometry, pack
 from scripts import build_v1_packs
 
 
@@ -232,6 +233,65 @@ def test_artifact_cache_cli_seed_list_stats_and_clear(
         ]
     ) == 0
     assert "Removed 1 artifact" in capsys.readouterr().out
+
+
+def test_grid_runner_loads_compatible_artifact_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    partition, _, _ = generators.generate_partition_rewire(
+        5, 5, 4, True, True, 3, None, random.Random(0), max_iters=5000, restarts=2
+    )
+    assert partition is not None
+    solution, endpoints = partition
+    level = {
+        "rows": 5,
+        "cols": 5,
+        "num_colors": 4,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": geometry.endpoints_to_grid(5, 5, endpoints),
+        "solutions": [solution],
+    }
+    cache_db = tmp_path / "grid-seed-cache.db"
+    db = cache.StaticCacheDB(cache_db)
+    try:
+        db.add_artifact(level, source_id="fixture")
+    finally:
+        db.close()
+
+    parser = cli.build_cli_parser()
+    args = parser.parse_args(
+        [
+            "grid",
+            "--rows",
+            "5",
+            "--cols",
+            "5",
+            "--num-colors",
+            "4",
+            "--artifact-seeds",
+            "--cache-file",
+            str(cache_db),
+        ]
+    )
+    captured: dict[int, list[str]] = {}
+
+    def fake_generate_levels(
+        _cfg: dict,
+        *,
+        existing_keys: set[str] | None = None,
+        ignore_cache_accepted: bool = False,
+        cache_session: cache.CacheSession | None = None,
+        artifact_seed_hashes_by_colors: dict[int, list[str]] | None = None,
+    ) -> list[dict]:
+        del existing_keys, ignore_cache_accepted, cache_session
+        captured.update(artifact_seed_hashes_by_colors or {})
+        return []
+
+    monkeypatch.setattr(cli_registry.fg, "generate_levels", fake_generate_levels)
+    assert cli_registry.run_grid(cli._collect_opts(args)) == []
+    assert 4 in captured
+    assert len(captured[4][0]) == 64
 
 
 def test_build_v1_packs_dry_run_and_mini_pipeline(

@@ -227,6 +227,11 @@ def build_cli_parser() -> argparse.ArgumentParser:
         help="Generate classic 2D grids (+ walls, warps, links, bridges, partial fill).",
     )
     _add_shared_generation_flags(p_grid, default_count=None)
+    p_grid.add_argument(
+        "--artifact-seeds",
+        action="store_true",
+        help="Opt in to reseeding grid partitions from compatible cached artifacts.",
+    )
     p_grid.add_argument("--rows", type=int, default=None, help="Grid row count.")
     p_grid.add_argument("--cols", type=int, default=None, help="Grid column count.")
     p_grid.add_argument("--colors", "--num-colors", dest="num_colors", default=None, help="Color count or MIN-MAX.")

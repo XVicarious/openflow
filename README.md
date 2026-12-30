@@ -57,11 +57,12 @@ The static cache can catalog full puzzle candidates from existing packs. Artifac
 ```bash
 uv run flow-gen cache seed-artifacts packs/
 uv run flow-gen cache artifacts --rows 6 --cols 6
+uv run flow-gen grid --rows 6 --cols 6 --num-colors 5 --artifact-seeds
 uv run flow-gen cache stats
 uv run flow-gen cache clear-artifacts standard-6x6
 ```
 
-`CacheSession.find_artifact_seeds_for()` and `get_artifact_seed()` expose opt-in retrieval to generator code. Every retrieved or transformed candidate still needs the applicable validation and uniqueness checks.
+`--artifact-seeds` is opt-in and currently supports full-fill, no-self-touch grids without walls, warps, or links. Every fifth roll may start from a compatible stored solution partition; the generator rewires it before applying the normal solver and uniqueness checks. Fresh rolls remain interleaved. `CacheSession.find_artifact_seeds_for()` and `get_artifact_seed()` expose retrieval to other generator code; every transformed candidate still needs its applicable validation and uniqueness checks.
 
 ### Host on GitHub Pages
 
