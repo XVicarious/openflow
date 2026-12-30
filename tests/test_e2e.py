@@ -518,7 +518,76 @@ def test_e2e_player_numbered_endpoints_and_hint_solve(browser: Any, static_serve
         rendered_texts = page.locator("#boardSvg text").all_text_contents()
         for h in hints:
             assert h in rendered_texts
+
+        # Toggling Labels: On must render letter labels even on numbered endpoints
+        page.click("#btnLabels")
+        assert page.locator("#boardSvg g.ep-label-badge").count() >= len(hints) * 2
+        badge_letters = page.locator("#boardSvg g.ep-label-badge text").all_text_contents()
+        assert len(badge_letters) >= 4
+        assert all(ch.isalpha() and len(ch) == 1 for ch in badge_letters)
+        page.click("#btnLabels")
+
         _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_3d_cubes_occlusion_and_pipe_shading(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=cubes-sample.flp.gz&level=10", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg polygon.iso-face-tile').length >= 20", timeout=10000)
+
+        # Verify level 10/12 (cubic-amoeba): foreground Orange node 12 strictly occludes tucked Blue node 2
+        check = page.evaluate(
+            """() => {
+                const lvl = currentLevel();
+                const g = lvl.graph;
+                const dyn = document.getElementById('layerDyn');
+                const nodes = Array.from(dyn.querySelectorAll('.iso-face-tile, .graph-ep-dot, .iso-occluded-ep-ghost'));
+                const blueDotIdx = nodes.findIndex((el) => el.classList.contains('graph-ep-dot') && el.dataset.epNode === '2');
+                const orangeTileIdx = nodes.findIndex((el) => el.classList.contains('iso-face-tile') && el.dataset.faceIdx === '12');
+                const ghostIdx = nodes.findIndex((el) => el.classList.contains('iso-occluded-ep-ghost'));
+                const orangeDotIdx = nodes.findIndex((el) => el.classList.contains('graph-ep-dot') && el.dataset.epNode === '12');
+
+                // Populate solution path across a top-to-side fold seam to verify per-face shadow treatment on pipes
+                for (const ck of Object.keys(lvl.endpoints)) {
+                    const sp = reconstructSolutionPath(lvl, Number(ck));
+                    if (sp) paths[Number(ck)] = sp;
+                }
+                renderBoard();
+                const pipeColorsByFaceOrient = {};
+                for (const ln of document.querySelectorAll('#boardSvg line.iso-shaded-pipe')) {
+                    const fi = Number(ln.dataset.faceIdx);
+                    const orient = g.faceIds[fi];
+                    const c = lvl.sol[fi];
+                    if (!pipeColorsByFaceOrient[c]) pipeColorsByFaceOrient[c] = {};
+                    pipeColorsByFaceOrient[c][orient] = ln.getAttribute('stroke');
+                }
+                let hasCrossFaceShading = false;
+                for (const m of Object.values(pipeColorsByFaceOrient)) {
+                    if (Object.keys(m).length >= 2 && new Set(Object.values(m)).size >= 2) {
+                        hasCrossFaceShading = true;
+                        break;
+                    }
+                }
+                return {
+                    depth2: g._faceDepth[2],
+                    depth12: g._faceDepth[12],
+                    blueDotIdx,
+                    orangeTileIdx,
+                    ghostIdx,
+                    orangeDotIdx,
+                    hasCrossFaceShading,
+                };
+            }"""
+        )
+        assert check["depth12"] > check["depth2"]
+        assert 0 <= check["blueDotIdx"] < check["orangeTileIdx"] < check["orangeDotIdx"]
+        assert check["ghostIdx"] >= 0 and check["ghostIdx"] < check["orangeDotIdx"]
+        assert check["hasCrossFaceShading"] is True
         assert errors == []
     finally:
         page.context.close()

@@ -2633,6 +2633,7 @@
       const visMask = new Array(n);
       const depth = new Array(n);
       const shades = new Array(n);
+      const faceLight = new Array(n);
       const effNormals3d = new Array(n);
       const polys2 = new Array(n);
       const centers2 = new Array(n);
@@ -2671,12 +2672,14 @@
         const diff = Math.max(0, rn[0] * lx + rn[1] * ly + rn[2] * lz);
         const lum = Math.round(22 + diff * 34);
         shades[i] = `rgb(${lum},${lum},${lum + 4})`;
+        faceLight[i] = 0.48 + 0.52 * diff;
       }
       g.polygons = polys2;
       g.centers = centers2;
       g._visMask = visMask;
       g._faceDepth = depth;
       g._faceShade = shades;
+      g._faceLight = faceLight;
       g._effNormals3d = effNormals3d;
       // Recompute seam midpoints in 3D space so pipes wrap cleanly over visible edges AND horizon.
       const seamMids = {};
@@ -2699,6 +2702,82 @@
       g._seamMids = seamMids;
     }
 
+    function shadeHexColor(hex, factor) {
+      if (!hex || hex[0] !== '#' || hex.length < 7 || Math.abs(factor - 1) < 0.005) return hex;
+      const f = Math.max(0, Math.min(1.25, factor));
+      const r = Math.min(255, Math.round(parseInt(hex.slice(1, 3), 16) * f));
+      const g = Math.min(255, Math.round(parseInt(hex.slice(3, 5), 16) * f));
+      const b = Math.min(255, Math.round(parseInt(hex.slice(5, 7), 16) * f));
+      return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+    }
+
+    function ensureIsometricFaceDepth(g) {
+      if (!g || g.mesh3d || !g.faceIds || g._isoDepthReady) return;
+      const polys = g.polygons;
+      const fids = g.faceIds;
+      const n = polys ? polys.length : 0;
+      if (!n || fids.length !== n || !polys[0] || polys[0].length < 3) return;
+      const S = Math.hypot(polys[0][1][0] - polys[0][0][0], polys[0][1][1] - polys[0][0][1]) || 1;
+      const cos30 = Math.sqrt(3) * 0.5;
+      const edgeDelta3 = (fid, ax, ay, bx, by) => {
+        const dx2 = (bx - ax) / S;
+        const dy2 = (by - ay) / S;
+        if (fid === 0) {
+          return [Math.round(dy2 + dx2 / (2 * cos30)), Math.round(dy2 - dx2 / (2 * cos30)), 0];
+        }
+        if (fid === 1) {
+          const dx3 = Math.round(dx2 / cos30);
+          return [dx3, 0, Math.round(0.5 * dx3 - dy2)];
+        }
+        const dy3 = Math.round(-dx2 / cos30);
+        return [0, dy3, Math.round(0.5 * dy3 - dy2)];
+      };
+      const v3 = new Array(n).fill(null);
+      const adj = g.adj || Array.from({ length: n }, () => []);
+      for (let root = 0; root < n; root++) {
+        if (v3[root] !== null) continue;
+        const pr = polys[root];
+        v3[root] = pr.map((pt) => edgeDelta3(fids[root], pr[0][0], pr[0][1], pt[0], pt[1]));
+        const queue = [root];
+        while (queue.length) {
+          const u = queue.shift();
+          const pu = polys[u];
+          for (const v of (adj[u] || [])) {
+            if (v3[v] !== null) continue;
+            const pv = polys[v];
+            let anchorIv = -1, base3 = null;
+            for (let iu = 0; iu < pu.length && anchorIv < 0; iu++) {
+              for (let iv = 0; iv < pv.length; iv++) {
+                if (Math.hypot(pu[iu][0] - pv[iv][0], pu[iu][1] - pv[iv][1]) < S * 0.12) {
+                  anchorIv = iv;
+                  base3 = v3[u][iu];
+                  break;
+                }
+              }
+            }
+            if (anchorIv < 0 || !base3) continue;
+            v3[v] = pv.map((pt) => {
+              const d3 = edgeDelta3(fids[v], pv[anchorIv][0], pv[anchorIv][1], pt[0], pt[1]);
+              return [base3[0] + d3[0], base3[1] + d3[1], base3[2] + d3[2]];
+            });
+            queue.push(v);
+          }
+        }
+      }
+      g._faceDepth = v3.map((pts, idx) => {
+        if (!pts || !pts.length) return idx * 0.001;
+        let sum = 0;
+        for (const p of pts) sum += p[0] + p[1] + p[2];
+        return sum / pts.length;
+      });
+      g._isoDepthReady = true;
+    }
+
+    function dotLabelChar(lvl, dotColorId) {
+      const poolLen = (lvl && lvl.lengthHints && Object.keys(lvl.lengthHints).length) ? 26 : DOT_LABELS.length;
+      return DOT_LABELS[dotColorId % poolLen];
+    }
+
     function renderGraphBoard(lvl) {
       const svg = $('boardSvg');
       const wrap = $('boardWrap');
@@ -2711,6 +2790,13 @@
       const isDoubleSided = Boolean(g.mesh3d && g.mesh3d.doubleSided);
       const [vbW, vbH] = g.viewbox;
       const n = g.polygons.length;
+      const isIso3D = Boolean(!g.mesh3d && g.faceIds && g.faceIds.length === n);
+      if (isIso3D) ensureIsometricFaceDepth(g);
+      const faceLightOf = (fi) => {
+        if (g.mesh3d && g._faceLight) return g._faceLight[fi] ?? 1;
+        if (isIso3D) return [1.0, 0.77, 0.57][g.faceIds[fi] % 3];
+        return 1;
+      };
       const isVis = (i) => !g._visMask || g._visMask[i];
       const curKey = g.mesh3d
         ? `${currentPackId || pack.title}:${levelIdx}:mesh3d:${g._rotVer || 0}`
@@ -2743,6 +2829,10 @@
         if (isDoubleSided) {
           baseOut += `<text x="${vbW * 0.5}" y="${vbH - 14}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="13" fill="#71717a" pointer-events="none">Drag around strip or right-drag to rotate</text>`;
           layerBase.innerHTML = baseOut;
+          layerOver.innerHTML = '';
+        } else if (isIso3D) {
+          // Isometric 3D boards depth-sort tiles, pipes, fold seams, and occluded endpoints per-face in layerDyn.
+          layerBase.innerHTML = '';
           layerOver.innerHTML = '';
         } else {
           // Ghosted back-face endpoint dots peek through translucent cube faces.
@@ -2906,16 +2996,18 @@
         return `<polygon points="${pts.join(' ')}" fill="${fill}" opacity="${opacity}" pointer-events="none" />`;
       };
 
-      const renderGraphEndpoint = (c, idx, nowMs) => {
+      const renderGraphEndpoint = (c, idx, nowMs, ghostMode = false) => {
         const prism = getColorPrismInfo(lvl, c);
         const dotColorId = (prism && idx === prism.ep1) ? prism.cb : c;
-        const col = colorHex(dotColorId);
+        const rawCol = colorHex(dotColorId);
+        const fLight = faceLightOf(idx);
+        const col = (g.mesh3d || isIso3D) ? shadeHexColor(rawCol, 0.58 + 0.42 * fLight) : rawCol;
         const done = !isPeeking && isColorComplete(lvl, c);
         const connected = !isPeeking && isEndpointsConnected(lvl, c);
         const targetLen = lvl.lengthHints && lvl.lengthHints[c];
         const curLen = paths[c] ? paths[c].length : 0;
         const lengthMismatch = Boolean(targetLen && connected && curLen !== targetLen);
-        const isPop = popColors[c] && nowMs - popColors[c] < 380;
+        const isPop = !ghostMode && popColors[c] && nowMs - popColors[c] < 380;
         const poly = g.polygons[idx];
         const useFlush = Boolean(g.faceIds && poly && poly.length >= 3);
         let epStr = '';
@@ -2958,15 +3050,19 @@
             edgeScale = Math.max(1, (Math.hypot(ux, uy) + Math.hypot(vx, vy)) * 0.5);
           }
           const sw = (px) => (px / edgeScale).toFixed(4);
+          if (ghostMode) {
+            const shadowFill = shadeHexColor(rawCol, 0.45);
+            return `<g class="iso-occluded-ep-ghost" opacity="0.32" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})" pointer-events="none"><circle cx="0" cy="0" r="0.56" fill="${shadowFill}" stroke="#e4e4e7" stroke-width="${sw(2.2)}" stroke-dasharray="${sw(4.5)} ${sw(3.5)}" /></g>`;
+          }
           if (g.mesh3d) {
             const gradId = `epGlow3d_${c}_${idx}`;
             const glowR = Math.max(18, Math.min(72, edgeScale * 1.65));
-            epStr += `<defs><radialGradient id="${gradId}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${col}" stop-opacity="0.6" /><stop offset="40%" stop-color="${col}" stop-opacity="0.26" /><stop offset="72%" stop-color="${col}" stop-opacity="0.08" /><stop offset="100%" stop-color="${col}" stop-opacity="0" /></radialGradient></defs>`;
+            epStr += `<defs><radialGradient id="${gradId}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${rawCol}" stop-opacity="0.6" /><stop offset="40%" stop-color="${rawCol}" stop-opacity="0.26" /><stop offset="72%" stop-color="${rawCol}" stop-opacity="0.08" /><stop offset="100%" stop-color="${rawCol}" stop-opacity="0" /></radialGradient></defs>`;
             epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${glowR.toFixed(1)}" fill="url(#${gradId})" pointer-events="none" />`;
           }
-          epStr += `<g transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})">`;
+          epStr += `<g class="graph-ep-dot" data-ep-node="${idx}" data-ep-color="${c}" transform="matrix(${ux.toFixed(3)} ${uy.toFixed(3)} ${vx.toFixed(3)} ${vy.toFixed(3)} ${cx(idx)} ${cy(idx)})">`;
           if (draggingColor === c && !g.mesh3d) {
-            epStr += `<circle cx="0" cy="0" r="0.86" fill="${col}" fill-opacity="0.22" />`;
+            epStr += `<circle cx="0" cy="0" r="0.86" fill="${rawCol}" fill-opacity="0.22" />`;
           }
           if (isPop) {
             epStr += `<circle class="flow-pop-ring" cx="0" cy="0" r="0.62" fill="none" stroke="#ffffff" stroke-width="${sw(4)}" />`;
@@ -2978,12 +3074,19 @@
           if (targetLen) {
             epStr += `<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="800" font-size="0.62" fill="#09090b" stroke="#ffffff" stroke-width="${sw(3)}" paint-order="stroke" pointer-events="none">${targetLen}</text>`;
           } else if (showLabels) {
-            const ch = DOT_LABELS[dotColorId % DOT_LABELS.length];
+            const ch = dotLabelChar(lvl, dotColorId);
             epStr += `<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="0.68" fill="#09090b" stroke="#ffffff" stroke-width="${sw(3)}" paint-order="stroke" pointer-events="none">${ch}</text>`;
           } else {
             epStr += `<circle cx="0" cy="0" r="0.21" fill="#ffffff" fill-opacity="0.9" />`;
           }
           epStr += `</g>`;
+          if (targetLen && showLabels) {
+            const ch = dotLabelChar(lvl, dotColorId);
+            const bOff = edgeScale * 0.44;
+            const bRad = Math.max(7, edgeScale * 0.25);
+            const bbx = (cx(idx) + bOff).toFixed(1), bby = (cy(idx) + bOff).toFixed(1);
+            epStr += `<g class="ep-label-badge" pointer-events="none"><circle cx="${bbx}" cy="${bby}" r="${bRad.toFixed(1)}" fill="#09090b" stroke="${rawCol}" stroke-width="1.8" /><text x="${bbx}" y="${bby}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(bRad * 1.25)}" fill="#ffffff">${ch}</text></g>`;
+          }
         } else {
           if (draggingColor === c) {
             epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.44}" fill="${col}" fill-opacity="0.22" />`;
@@ -2997,8 +3100,15 @@
           epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.30}" fill="${col}" stroke="${lengthMismatch ? '#f43f5e' : (done ? '#ffffff' : '#09090b')}" stroke-width="${done ? 3.5 : 4}" />`;
           if (targetLen) {
             epStr += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="800" font-size="${Math.round(cellScale * 0.32)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${targetLen}</text>`;
+            if (showLabels) {
+              const ch = dotLabelChar(lvl, dotColorId);
+              const bOff = cellScale * 0.23;
+              const bRad = Math.max(7, cellScale * 0.13);
+              const bbx = (cx(idx) + bOff).toFixed(1), bby = (cy(idx) + bOff).toFixed(1);
+              epStr += `<g class="ep-label-badge" pointer-events="none"><circle cx="${bbx}" cy="${bby}" r="${bRad.toFixed(1)}" fill="#09090b" stroke="${col}" stroke-width="1.8" /><text x="${bbx}" y="${bby}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(bRad * 1.25)}" fill="#ffffff">${ch}</text></g>`;
+            }
           } else if (showLabels) {
-            const ch = DOT_LABELS[dotColorId % DOT_LABELS.length];
+            const ch = dotLabelChar(lvl, dotColorId);
             epStr += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="${Math.round(cellScale * 0.34)}" fill="#09090b" stroke="#ffffff" stroke-width="3" paint-order="stroke" pointer-events="none">${ch}</text>`;
           } else {
             epStr += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cellScale * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
@@ -3035,7 +3145,7 @@
             if (cu >= 0 && cu === lvl.sol[v]) {
               const col = colorHex(cu);
               for (const [fi, pts] of ribbon3DPairs(u, v, 0.30)) {
-                facePipe[fi].push({ pts, col, op: 0.78 });
+                facePipe[fi].push({ pts, col: shadeHexColor(col, faceLightOf(fi)), op: 0.78 });
               }
             }
           }
@@ -3060,12 +3170,12 @@
               }
               for (let i = 1; i < p.length; i++) {
                 for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.32)) {
-                  facePipe[fi].push({ pts, col: strokeCol, op: pipeOp });
+                  facePipe[fi].push({ pts, col: shadeHexColor(strokeCol, faceLightOf(fi)), op: pipeOp });
                 }
               }
               for (let i = 0; i < p.length; i++) {
                 const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
-                if (!isEp) faceJoint[p[i]] = { col: strokeCol, op: pipeOp, glow: draggingColor === c ? col : null };
+                if (!isEp) faceJoint[p[i]] = { col: shadeHexColor(strokeCol, faceLightOf(p[i])), op: pipeOp, glow: draggingColor === c ? col : null };
               }
             }
           }
@@ -3103,6 +3213,135 @@
           dsOut += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cellScale * 0.18}" fill="none" stroke="#fef08a" stroke-width="3" opacity="0.9" pointer-events="none" />`;
         }
         layerDyn.innerHTML = dsOut;
+        layerEps.innerHTML = '';
+        return;
+      }
+
+      // Isometric 3D voxel surfaces (cube-3, triple-cube-2, cube-stacks, cubic-amoeba):
+      // Depth-sort tiles, per-face shaded pipes, fold creases, and tucked/occluded endpoints back-to-front.
+      if (isIso3D) {
+        const faceFills = ['#2b2b30', '#1d1d22', '#131317'];
+        const drawOrder = Array.from({ length: n }, (_, i) => i).sort((a, b) => (g._faceDepth[a] - g._faceDepth[b]) || (a - b));
+        const faceTint = new Array(n).fill(null);
+        const facePipe = Array.from({ length: n }, () => []);
+        const faceSeam = Array.from({ length: n }, () => []);
+        const faceEp = new Map();
+        const epList = [];
+        for (const cKey of Object.keys(lvl.endpoints)) {
+          const c = Number(cKey);
+          for (const idx of lvl.endpoints[c]) {
+            faceEp.set(idx, c);
+            epList.push([c, idx]);
+          }
+        }
+        if (g.edgeKinds) {
+          const ptKey = (p) => `${p[0]},${p[1]}`;
+          for (let ei = 0; ei < g.edges.length; ei++) {
+            if (g.edgeKinds[ei] !== 2) continue;
+            const [u, v] = g.edges[ei];
+            const pu = g.polygons[u];
+            const pvSet = new Set(g.polygons[v].map(ptKey));
+            const shared = pu.filter((p) => pvSet.has(ptKey(p)));
+            if (shared.length >= 2) {
+              const owner = g._faceDepth[u] >= g._faceDepth[v] ? u : v;
+              faceSeam[owner].push(shared);
+            }
+          }
+        }
+        const addIsoSeg = (u, v, rawHex, strokeHex, op, isActive) => {
+          const m = seamMid(u, v) || [(cx(u) + cx(v)) * 0.5, (cy(u) + cy(v)) * 0.5];
+          const colU = shadeHexColor(strokeHex, faceLightOf(u));
+          const colV = shadeHexColor(strokeHex, faceLightOf(v));
+          facePipe[u].push({ x1: cx(u), y1: cy(u), x2: m[0], y2: m[1], col: colU, glowCol: isActive ? rawHex : null, op });
+          facePipe[v].push({ x1: m[0], y1: m[1], x2: cx(v), y2: cy(v), col: colV, glowCol: isActive ? rawHex : null, op });
+        };
+        if (isPeeking) {
+          for (let i = 0; i < n; i++) {
+            const v = lvl.sol[i];
+            if (v >= 0) faceTint[i] = { col: shadeHexColor(colorHex(v), faceLightOf(i)), op: 0.18 };
+          }
+          for (const [u, v] of g.edges) {
+            const cu = lvl.sol[u];
+            if (cu >= 0 && cu === lvl.sol[v]) {
+              const rawHex = colorHex(cu);
+              addIsoSeg(u, v, rawHex, rawHex, 0.78, false);
+            }
+          }
+        } else {
+          for (const cKey of Object.keys(paths)) {
+            const c = Number(cKey);
+            const p = paths[c];
+            if (!p || !p.length) continue;
+            const prism = getColorPrismInfo(lvl, c);
+            const startColId = (prism && p[0] === prism.ep1) ? prism.cb : c;
+            const afterColId = (prism && p[0] === prism.ep1) ? prism.ca : (prism ? prism.cb : c);
+            const prismPos = prism ? p.indexOf(prism.cell) : -1;
+            const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
+            const tintOp = stealth ? 0.02 : 0.18;
+            const pipeOp = stealth ? 0.06 : 1;
+            const isActive = draggingColor === c;
+            for (let k = 0; k < p.length; k++) {
+              const idx = p[k];
+              const rawHex = colorHex((prism && prismPos >= 0 && k > prismPos) ? afterColId : startColId);
+              faceTint[idx] = { col: shadeHexColor(rawHex, faceLightOf(idx)), op: tintOp };
+            }
+            for (let k = 1; k < p.length; k++) {
+              const rawHex = colorHex((prism && prismPos >= 0 && k > prismPos) ? afterColId : startColId);
+              const strokeHex = blockedColor === c ? '#fda4af' : rawHex;
+              addIsoSeg(p[k - 1], p[k], rawHex, strokeHex, pipeOp, isActive);
+            }
+          }
+        }
+        let defsOut = '<defs>';
+        for (let i = 0; i < n; i++) {
+          defsOut += `<clipPath id="isoClip_${i}"><polygon points="${ptsStr(g.polygons[i])}" /></clipPath>`;
+        }
+        defsOut += '</defs>';
+        let isoOut = defsOut;
+        for (const i of drawOrder) {
+          const fill = faceFills[g.faceIds[i] % 3];
+          isoOut += `<polygon class="iso-face-tile" data-face-idx="${i}" points="${ptsStr(g.polygons[i])}" fill="${fill}" stroke="#3f3f46" stroke-width="2.5" stroke-linejoin="round" />`;
+          if (faceTint[i]) {
+            isoOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${faceTint[i].col}" fill-opacity="${faceTint[i].op}" pointer-events="none" />`;
+          }
+          // Shadowed ghost silhouettes of any deeper tucked-away endpoints obstructed by this foreground face
+          let ghostsOnFace = '';
+          for (const [ec, epIdx] of epList) {
+            if (epIdx === i || g._faceDepth[i] <= g._faceDepth[epIdx] + 0.05) continue;
+            if (Math.hypot(cx(i) - cx(epIdx), cy(i) - cy(epIdx)) > cellScale * 1.85) continue;
+            ghostsOnFace += renderGraphEndpoint(ec, epIdx, nowMs, true);
+          }
+          if (ghostsOnFace) {
+            isoOut += `<g clip-path="url(#isoClip_${i})" pointer-events="none">${ghostsOnFace}</g>`;
+          }
+          if (facePipe[i].length) {
+            isoOut += `<g clip-path="url(#isoClip_${i})" pointer-events="none">`;
+            for (const seg of facePipe[i]) {
+              if (seg.glowCol) {
+                isoOut += `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${seg.glowCol}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" opacity="0.24" />`;
+              }
+              isoOut += `<line class="iso-shaded-pipe" data-face-idx="${i}" x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${seg.col}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" opacity="${seg.op}" />`;
+            }
+            isoOut += `</g>`;
+          }
+          for (const sh of faceSeam[i]) {
+            isoOut += `<line x1="${sh[0][0]}" y1="${sh[0][1]}" x2="${sh[1][0]}" y2="${sh[1][1]}" stroke="#71717a" stroke-width="2.6" stroke-linecap="round" opacity="0.72" pointer-events="none" />`;
+          }
+          if (faceEp.has(i)) {
+            isoOut += renderGraphEndpoint(faceEp.get(i), i, nowMs, false);
+          }
+        }
+        if (activeStepHint && !isPeeking) {
+          const hCol = colorHex(activeStepHint.color);
+          const hm = seamMid(activeStepHint.from, activeStepHint.to);
+          const hd = hm
+            ? `M ${cx(activeStepHint.from)} ${cy(activeStepHint.from)} L ${hm[0]} ${hm[1]} L ${cx(activeStepHint.to)} ${cy(activeStepHint.to)}`
+            : `M ${cx(activeStepHint.from)} ${cy(activeStepHint.from)} L ${cx(activeStepHint.to)} ${cy(activeStepHint.to)}`;
+          isoOut += `<path d="${hd}" fill="none" stroke="${hCol}" stroke-width="${cellScale * 0.46}" stroke-linecap="round" stroke-linejoin="round" opacity="0.28" pointer-events="none" />`;
+          isoOut += `<path d="${hd}" fill="none" stroke="#fef08a" stroke-width="${cellScale * 0.16}" stroke-dasharray="${cellScale * 0.14} ${cellScale * 0.14}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />`;
+          isoOut += `<circle cx="${cx(activeStepHint.to)}" cy="${cy(activeStepHint.to)}" r="${cellScale * 0.18}" fill="none" stroke="#fef08a" stroke-width="3" opacity="0.9" pointer-events="none" />`;
+        }
+        layerDyn.innerHTML = isoOut;
         layerEps.innerHTML = '';
         return;
       }
@@ -3225,8 +3464,9 @@
           }
           if (edgeColor >= 0) {
             if (g.mesh3d) {
-              for (const pts of ribbon3D(u, v, 0.30)) {
-                peekLineOut += `<polygon points="${pts}" fill="${colorHex(edgeColor)}" pointer-events="none" />`;
+              const rawHex = colorHex(edgeColor);
+              for (const [fi, pts] of ribbon3DPairs(u, v, 0.30)) {
+                peekLineOut += `<polygon points="${pts}" fill="${shadeHexColor(rawHex, faceLightOf(fi))}" pointer-events="none" />`;
               }
             } else {
               const d = segPath(u, v);
@@ -3300,16 +3540,16 @@
             const meshOp = stealth ? 0.06 : 1;
             for (let i = 1; i < p.length; i++) {
               const segHex = blockedColor === c ? '#fda4af' : colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
-              for (const pts of ribbon3D(p[i - 1], p[i], 0.32)) {
-                out += `<polygon points="${pts}" fill="${segHex}" fill-opacity="${meshOp}" stroke="none" pointer-events="none" />`;
+              for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.32)) {
+                out += `<polygon class="mesh3d-shaded-pipe" data-face-idx="${fi}" points="${pts}" fill="${shadeHexColor(segHex, faceLightOf(fi))}" fill-opacity="${meshOp}" stroke="none" pointer-events="none" />`;
               }
             }
-            // Exact 3D-projected joint caps match ribbon widthFrac identically.
+            // Exact 3D-projected joint caps match ribbon widthFrac & face shading identically.
             for (let i = 0; i < p.length; i++) {
               const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
               if (isEp) continue;
               const segHex = blockedColor === c ? '#fda4af' : colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
-              out += flushDot3D(p[i], 0.32, segHex, meshOp);
+              out += flushDot3D(p[i], 0.32, shadeHexColor(segHex, faceLightOf(p[i])), meshOp);
             }
           } else {
             for (let i = 1; i < p.length; i++) {
@@ -4000,8 +4240,13 @@
           epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.30}" fill="${col}" stroke="${lengthMismatch ? '#f43f5e' : (isLinked ? '#fbbf24' : (done ? '#ffffff' : '#09090b'))}" stroke-width="${isLinked ? 6 : (done ? 4 : 5)}" />`;
           if (targetLen) {
             epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="JetBrains Mono, ui-monospace, monospace" font-weight="800" font-size="${targetLen >= 10 ? 30 : 34}" fill="#09090b" stroke="#ffffff" stroke-width="4.5" paint-order="stroke" pointer-events="none">${targetLen}</text>`;
+            if (showLabels) {
+              const ch = dotLabelChar(lvl, dotColorId);
+              const lbx = cx(idx) + cell * 0.23, lby = cy(idx) + cell * 0.23;
+              epsOut += `<g class="ep-label-badge" pointer-events="none"><circle cx="${lbx}" cy="${lby}" r="${cell * 0.13}" fill="#09090b" stroke="${col}" stroke-width="2.5" /><text x="${lbx}" y="${lby}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="16" fill="#ffffff">${ch}</text></g>`;
+            }
           } else if (showLabels) {
-            const ch = DOT_LABELS[dotColorId % DOT_LABELS.length];
+            const ch = dotLabelChar(lvl, dotColorId);
             epsOut += `<text x="${cx(idx)}" y="${cy(idx)}" text-anchor="middle" dominant-baseline="central" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="36" fill="#09090b" stroke="#ffffff" stroke-width="4" paint-order="stroke" pointer-events="none">${ch}</text>`;
           } else {
             epsOut += `<circle cx="${cx(idx)}" cy="${cy(idx)}" r="${cell * 0.11}" fill="#ffffff" fill-opacity="0.9" />`;
