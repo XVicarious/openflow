@@ -1412,6 +1412,23 @@ def test_recalibrated_6tier_difficulty_ordering() -> None:
     assert by_id["standard-16x16"]["difficulty"] == "Master"
 
 
+def test_mega_5x5_excluded_from_live_manifest_and_kept_in_fixtures() -> None:
+    import gzip
+
+    manifest = json.loads((ROOT / "packs" / "manifest.json").read_text(encoding="utf-8"))
+    live_ids = {entry["id"] for entry in manifest["packs"]}
+    assert "mega-5x5" not in live_ids
+    assert not (ROOT / "packs" / "mega-5x5.flp.gz").exists()
+
+    fixture_path = ROOT / "tests" / "fixtures" / "mega-5x5.flp.gz"
+    assert fixture_path.is_file()
+    with gzip.open(fixture_path, "rb") as f:
+        dec = pack_levels.decode_pack(f.read())
+    assert dec["version"] == 1
+    assert len(dec["levels"]) == 22707
+
+
+
 
 
 

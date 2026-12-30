@@ -616,25 +616,6 @@
       "bytes": 5418
     },
     {
-      "id": "mega-5x5",
-      "title": "Mega 5x5",
-      "file": "mega-5x5.flp.gz",
-      "levels": 22707,
-      "sizes": [
-        "5x5"
-      ],
-      "fill_all": true,
-      "forbid_self_touch": true,
-      "has_walls": false,
-      "has_warps": false,
-      "has_links": false,
-      "has_bridges": false,
-      "has_shapes": false,
-      "avg_fun_score": 32.54,
-      "difficulty": "Easy",
-      "bytes": 248662
-    },
-    {
       "id": "mirror-6x6",
       "title": "Mirror Symmetry",
       "file": "mirror-6x6.flp.gz",

@@ -21,6 +21,7 @@ from openflow import generators, geometry, graph_shapes, pack, solvers
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKS_DIR = ROOT / "packs"
+FIXTURES_DIR = ROOT / "tests" / "fixtures"
 
 
 @pytest.fixture(scope="module")
@@ -30,7 +31,7 @@ def all_pack_raws() -> list[bytes]:
 
 @pytest.fixture(scope="module")
 def mega_dicts() -> list[dict[str, Any]]:
-    raw = gzip.decompress((PACKS_DIR / "mega-5x5.flp.gz").read_bytes())
+    raw = gzip.decompress((FIXTURES_DIR / "mega-5x5.flp.gz").read_bytes())
     return pack._decode_pack_to_dicts(pack.decode_pack(raw))
 
 
@@ -49,7 +50,7 @@ def test_bench_decode_all_packs(benchmark: Any, all_pack_raws: list[bytes]) -> N
         return sum(len(pack.decode_pack(raw)["levels"]) for raw in all_pack_raws)
 
     total = benchmark(run)
-    assert total >= 29000
+    assert total >= 6000
 
 
 @pytest.mark.bench

@@ -40,8 +40,10 @@ def _load_pack_bytes(pf: Path) -> bytes:
 def test_all_live_packs_decode_and_invariants() -> None:
     pfiles = sorted(PACKS_DIR.glob("*.flp.gz"))
     assert len(pfiles) >= 67
+    fixture_mega = ROOT / "tests" / "fixtures" / "mega-5x5.flp.gz"
+    assert fixture_mega.is_file()
     total_levels = 0
-    for pf in pfiles:
+    for pf in [*pfiles, fixture_mega]:
         dec = pack.decode_pack(_load_pack_bytes(pf))
         assert dec["version"] in (1, 2), pf.name
         assert dec["title"], pf.name

@@ -339,7 +339,10 @@ def test_e2e_admin_renders_and_blocks_xss(browser: Any, static_server_url: str) 
 def test_e2e_player_mega_pack_worker_and_pagination(browser: Any, static_server_url: str) -> None:
     page, errors = _new_page(browser, static_server_url)
     try:
-        page.goto(f"{static_server_url}/flow_player.html?pack=mega-5x5.flp.gz", wait_until="domcontentloaded")
+        page.goto(
+            f"{static_server_url}/flow_player.html?pack=./tests/fixtures/mega-5x5.flp.gz",
+            wait_until="domcontentloaded",
+        )
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=15000)
         info = page.evaluate(
             """() => ({
@@ -380,7 +383,10 @@ def test_e2e_player_mega_pack_worker_fallback_on_error(browser: Any, static_serv
             };
             """
         )
-        page.goto(f"{static_server_url}/flow_player.html?pack=mega-5x5.flp.gz", wait_until="domcontentloaded")
+        page.goto(
+            f"{static_server_url}/flow_player.html?pack=./tests/fixtures/mega-5x5.flp.gz",
+            wait_until="domcontentloaded",
+        )
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=15000)
         info = page.evaluate("() => ({ levels: pack.levels.length, disabled: packWorkerDisabled, workerDecodes: workerDecodeCount })")
         assert info["levels"] >= 20000
@@ -689,11 +695,13 @@ def test_e2e_subpath_strict_csp_transparent_gunzip_and_file_protocol(browser: An
             if path == "/openflow/version.json":
                 self._send(200, b'{"commit":"abc1234","app_commit":"abc1234","tag":"v1.0.0"}\n', "application/json")
                 return
-            if path.startswith("/openflow/packs/") and path.endswith(".flp.gz"):
+            if (
+                path.startswith("/openflow/packs/") or path.startswith("/openflow/tests/fixtures/")
+            ) and path.endswith(".flp.gz"):
                 # Serve transparently gunzipped raw FLPK bytes under a .flp.gz URL (no Content-Encoding).
-                rel = path.removeprefix("/openflow/packs/")
-                fp = (ROOT / "packs" / rel).resolve()
-                if fp.parent == (ROOT / "packs").resolve() and fp.is_file():
+                rel = path.removeprefix("/openflow/")
+                fp = (ROOT / rel).resolve()
+                if str(fp).startswith(str(ROOT.resolve())) and fp.is_file():
                     raw = gzip.decompress(fp.read_bytes())
                     self._send(200, raw, "application/octet-stream")
                     return
@@ -725,7 +733,10 @@ def test_e2e_subpath_strict_csp_transparent_gunzip_and_file_protocol(browser: An
         # 1. Subpath + strict CSP (worker-src 'none') + transparent gunzip on large >=16KB pack & kids-4x4
         page, errors = _new_page(browser, origin)
         try:
-            page.goto(f"{origin}/openflow/?pack=mega-5x5.flp.gz", wait_until="domcontentloaded")
+            page.goto(
+                f"{origin}/openflow/?pack=./tests/fixtures/mega-5x5.flp.gz",
+                wait_until="domcontentloaded",
+            )
             page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=15000)
             info = page.evaluate(
                 "() => ({ levels: pack.levels.length, disabled: packWorkerDisabled, workerDecodes: workerDecodeCount, apiBase: defaultApiBase() })"

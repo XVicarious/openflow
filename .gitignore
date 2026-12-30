@@ -18,6 +18,8 @@ dist/
 *.flp.gz
 !packs/*.flp
 !packs/*.flp.gz
+!tests/fixtures/*.flp
+!tests/fixtures/*.flp.gz
 *.db
 *.db-shm
 *.db-wal
