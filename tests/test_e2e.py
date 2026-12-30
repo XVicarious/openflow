@@ -558,7 +558,8 @@ def test_e2e_player_partial_fill_hint_solve(browser: Any, static_server_url: str
         page.goto(f"{static_server_url}/flow_player.html?pack=partial-6x6.flp.gz", wait_until="domcontentloaded")
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
         assert page.evaluate("() => levelFillAll(currentLevel()) === false")
-        assert "partial" in (page.locator("#packMeta").text_content() or "")
+        meta_txt = page.locator("#packMeta").text_content() or ""
+        assert "Partial fill" in meta_txt and "_" not in meta_txt
         assert "(partial)" in (page.locator("#statPipe").text_content() or "")
         _hint_solve(page, max_clicks=30)
         assert errors == []
@@ -818,7 +819,8 @@ def test_e2e_player_one_stroke_and_editor_silhouette_mask(browser: Any, static_s
         page.goto(f"{static_server_url}/flow_player.html?pack=one-stroke-6x6.flp.gz", wait_until="domcontentloaded")
         page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
         assert page.evaluate("() => isOneStrokeActive(currentLevel())")
-        assert "one_stroke" in (page.locator("#packMeta").text_content() or "")
+        meta_txt = page.locator("#packMeta").text_content() or ""
+        assert "One-stroke" in meta_txt and "_" not in meta_txt
         _hint_solve(page, max_clicks=30)
         assert page.evaluate("() => strokes <= 1")
 
@@ -880,6 +882,47 @@ def test_e2e_player_copy_level_link(browser: Any, static_server_url: str) -> Non
         assert errors == []
     finally:
         page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_mobile_header_plain_rules_and_blocked_pipe_pattern(browser: Any, static_server_url: str) -> None:
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=rainbow-progression.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+
+        # Mobile header wraps pack title & plain-English rules onto a spacious full-width row (zero snake_case)
+        trigger_box = page.locator("#headerPackTrigger").bounding_box()
+        assert trigger_box is not None and trigger_box["width"] >= 320
+        meta_txt = page.locator("#packMeta").text_content() or ""
+        assert "Fill all cells" in meta_txt
+        assert "No self-touch" in meta_txt
+        assert "_" not in meta_txt
+
+        # Blocked cut feedback uses a striped pattern overlay instead of turning pipes reddish (#fda4af)
+        res = page.evaluate(
+            """() => {
+                const lvl = currentLevel();
+                const c0 = Number(Object.keys(lvl.endpoints)[0]);
+                const sp = reconstructSolutionPath(lvl, c0);
+                paths[c0] = sp;
+                blockedColor = c0;
+                renderBoard();
+                const patCount = document.querySelectorAll('#boardSvg .flow-blocked-pattern').length;
+                const inner = document.getElementById('layerDyn').innerHTML;
+                const trueHex = colorHex(c0);
+                return { patCount, hasReddish: inner.includes('#fda4af'), keepsTrueColor: inner.includes(trueHex) };
+            }"""
+        )
+        assert res["patCount"] >= 1
+        assert res["hasReddish"] is False
+        assert res["keepsTrueColor"] is True
+        assert errors == []
+    finally:
+        ctx.close()
 
 
 @pytest.mark.e2e

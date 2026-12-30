@@ -81,6 +81,18 @@
       animation: flowHiddenPulse 1.1s ease-in-out infinite;
       pointer-events: none;
     }
+    @media (max-width: 1023px) {
+      #appHeader { flex-wrap: wrap; row-gap: 0.45rem; }
+      #headerBrand { order: 1; }
+      #headerActions { order: 2; margin-left: auto; }
+      #headerPackTrigger {
+        order: 3;
+        flex: 1 0 100%;
+        width: 100%;
+        padding-top: 0.35rem;
+        border-top: 1px solid rgba(39, 39, 42, 0.75);
+      }
+    }
   </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen lg:h-screen lg:overflow-hidden flex flex-col overflow-x-hidden selection:bg-indigo-500/30">
@@ -94,20 +106,20 @@
   </div>
 
   <!-- Header -->
-  <header class="shrink-0 bg-zinc-900/90 border-b border-zinc-800 px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
-    <div class="flex items-center gap-2.5 min-w-0">
+  <header id="appHeader" class="shrink-0 bg-zinc-900/90 border-b border-zinc-800 px-3 sm:px-4 py-2 flex items-center justify-between gap-2.5">
+    <div id="headerBrand" class="flex items-center gap-2 shrink-0">
       <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shrink-0 shadow-lg shadow-indigo-500/20">
         <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h4v4H4V6zm12 0h4v4h-4V6zM4 14h4v4H4v-4zm12 0h4v4h-4v-4zM8 8h8M6 10v4m12-4v4m-8 2h4" />
         </svg>
       </div>
-      <div class="min-w-0 cursor-pointer group" id="headerPackTrigger" title="Switch pack (P)">
-        <h1 id="packTitle" class="text-sm font-semibold tracking-tight text-zinc-100 truncate group-hover:text-indigo-300 transition">Sample Pack</h1>
-        <p id="packMeta" class="text-[11px] font-mono text-zinc-400 truncate">3 levels · fill_all</p>
-      </div>
+    </div>
+    <div class="min-w-0 flex-1 cursor-pointer group" id="headerPackTrigger" title="Switch pack (P)">
+      <h1 id="packTitle" class="text-sm font-semibold tracking-tight text-zinc-100 truncate group-hover:text-indigo-300 transition">Sample Pack</h1>
+      <p id="packMeta" class="text-[11px] text-zinc-400 truncate">3 levels · Fill all cells</p>
     </div>
 
-    <div class="flex items-center gap-1.5 shrink-0">
+    <div id="headerActions" class="flex items-center gap-1.5 shrink-0">
       <button id="btnAchievements" title="Achievements (A)" aria-label="Achievements" class="px-2 py-1.5 text-xs font-medium rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 transition cursor-pointer inline-flex items-center gap-1.5">
         <span aria-hidden="true">🏆</span><span id="headerAchievementsCount" class="text-[11px] font-mono text-amber-300">0/30</span>
       </button>
@@ -518,28 +530,28 @@
       default: {
         name: 'Default',
         colors: [
-          '#3b82f6', '#f97316', '#22c55e', '#eab308',
-          '#ec4899', '#06b6d4', '#ef4444', '#a855f7',
-          '#14b8a6', '#f59e0b', '#84cc16', '#6366f1',
-          '#f43f5e', '#38bdf8', '#d946ef', '#e2e8f0',
+          '#0088ff', '#ff7a00', '#16a34a', '#facc15',
+          '#ff5ca8', '#22d3ee', '#ef233c', '#9333ea',
+          '#f8fafc', '#a3e635', '#b45309', '#0f766e',
+          '#d8b4fe', '#d6b88d', '#3730a3', '#9f1239',
         ],
       },
       pastel: {
         name: 'Pastel',
         colors: [
-          '#93c5fd', '#fdba74', '#86efac', '#fde047',
-          '#f9a8d4', '#67e8f9', '#fca5a5', '#d8b4fe',
-          '#5eead4', '#fcd34d', '#bef264', '#a5b4fc',
-          '#fda4af', '#7dd3fc', '#f0abfc', '#e2e8f0',
+          '#7cb7ff', '#ffb366', '#6ee7a0', '#fef08a',
+          '#f99ac9', '#67e8f9', '#ff7a7a', '#c084fc',
+          '#f8fafc', '#bef264', '#c98a5b', '#4db6ac',
+          '#e9d5ff', '#e6cfa8', '#818cf8', '#d4748f',
         ],
       },
       contrast: {
         name: 'High Contrast',
         colors: [
-          '#00a6ff', '#ff6a00', '#00e676', '#ffe600',
-          '#ff2e97', '#00f0ff', '#ff1744', '#d500f9',
-          '#1de9b6', '#ffab00', '#76ff03', '#651fff',
-          '#ff4081', '#40c4ff', '#ea80fc', '#ffffff',
+          '#0091ff', '#ff6d00', '#00e676', '#ffe600',
+          '#ff3d9a', '#00f0ff', '#ff1744', '#aa00ff',
+          '#ffffff', '#aeea00', '#c75b00', '#00bfa5',
+          '#e0b0ff', '#e6c288', '#3d5afe', '#b0003a',
         ],
       },
       okabe: {
@@ -2152,18 +2164,40 @@
       return null;
     }
 
+    const PLAIN_MODE_LABELS = {
+      one_stroke: 'One-stroke',
+      directed: 'One-way arrows',
+      numbered: 'Numbered lengths',
+      prism: 'Color prisms',
+      mirror: 'Mirror symmetry',
+      blind: 'Blind mode',
+      zen: 'Zen mode',
+      multi_solution: 'Multi-solution',
+    };
+
+    function formatPlainModeLabel(mode) {
+      if (!mode || mode === 'standard') return '';
+      if (PLAIN_MODE_LABELS[mode]) return PLAIN_MODE_LABELS[mode];
+      return String(mode).replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+
     function updatePackMeta(lvl) {
       if (!pack) return;
       const fillAll = levelFillAll(lvl);
       const noTouch = levelForbidSelfTouch(lvl);
       const parts = currentPackId === 'custom' && lvl
         ? [`${lvl.rows}×${lvl.cols}`, `${lvl.numColors} colors`]
-        : [`${pack.levels.length} levels`];
-      parts.push(fillAll ? 'fill_all' : 'partial');
-      parts.push(noTouch ? 'no_self_touch' : 'touch_ok');
-      if (isVoxelGrid(lvl)) parts.push(`${lvl.layerCount} layers`);
-      if (lvl && lvl.mirrorAxis) parts.push(lvl.mirrorAxis === 1 ? 'mirror-V' : (lvl.mirrorAxis === 2 ? 'mirror-H' : 'mirror-180°'));
-      if (lvl && lvl.mode && lvl.mode !== 'standard') parts.push(lvl.mode);
+        : [`${pack.levels.length} ${pack.levels.length === 1 ? 'level' : 'levels'}`];
+      parts.push(fillAll ? 'Fill all cells' : 'Partial fill');
+      parts.push(noTouch ? 'No self-touch' : 'Self-touch allowed');
+      if (isVoxelGrid(lvl)) parts.push(`${lvl.layerCount} 3D layers`);
+      if (lvl && lvl.mirrorAxis) {
+        parts.push(lvl.mirrorAxis === 1 ? 'Vertical mirror' : (lvl.mirrorAxis === 2 ? 'Horizontal mirror' : '180° mirror'));
+      }
+      if (lvl && lvl.mode && lvl.mode !== 'standard') {
+        const ml = formatPlainModeLabel(lvl.mode);
+        if (ml) parts.push(ml);
+      }
       $('packMeta').textContent = parts.join(' · ');
     }
 
@@ -2713,6 +2747,23 @@
         }
       }
       g._seamMids = seamMids;
+    }
+
+    function blockedStripePatternDef() {
+      return '<pattern id="flowBlockedStripePat" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="14" fill="#09090b" fill-opacity="0.76" /><rect x="7" width="7" height="14" fill="#ffffff" fill-opacity="0.82" /></pattern>';
+    }
+
+    function blockedPipePatternPath(d, strokeW) {
+      if (!d) return '';
+      const w = (strokeW * 0.56).toFixed(2);
+      const dash = Math.max(6, Math.round(strokeW * 0.42));
+      return `<g class="flow-blocked-pattern" pointer-events="none"><path d="${d}" fill="none" stroke="#09090b" stroke-width="${w}" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="${dash} ${dash}" opacity="0.88" /><path d="${d}" fill="none" stroke="#ffffff" stroke-width="${w}" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="${dash} ${dash}" stroke-dashoffset="${dash}" opacity="0.92" /></g>`;
+    }
+
+    function blockedPipePatternLine(x1, y1, x2, y2, strokeW) {
+      const w = (strokeW * 0.56).toFixed(2);
+      const dash = Math.max(6, Math.round(strokeW * 0.42));
+      return `<g class="flow-blocked-pattern" pointer-events="none"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#09090b" stroke-width="${w}" stroke-linecap="butt" stroke-dasharray="${dash} ${dash}" opacity="0.88" /><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#ffffff" stroke-width="${w}" stroke-linecap="butt" stroke-dasharray="${dash} ${dash}" stroke-dashoffset="${dash}" opacity="0.92" /></g>`;
     }
 
     function shadeHexColor(hex, factor) {
@@ -3277,7 +3328,7 @@
             const p = paths[c];
             if (!p || !p.length) continue;
             const col = colorHex(c);
-            const strokeCol = blockedColor === c ? '#fda4af' : col;
+            const isBlocked = blockedColor === c;
             const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
             const tintOp = stealth ? 0.03 : 0.18;
             const pipeOp = stealth ? 0.08 : 1;
@@ -3292,17 +3343,17 @@
               }
               for (let i = 1; i < p.length; i++) {
                 for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.32)) {
-                  facePipe[fi].push({ pts, col: shadeHexColor(strokeCol, faceLightOf(fi)), op: pipeOp });
+                  facePipe[fi].push({ pts, col: shadeHexColor(col, faceLightOf(fi)), op: pipeOp, blocked: isBlocked });
                 }
               }
               for (let i = 0; i < p.length; i++) {
                 const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
-                if (!isEp) faceJoint[p[i]] = { col: shadeHexColor(strokeCol, faceLightOf(p[i])), op: pipeOp, glow: draggingColor === c ? col : null };
+                if (!isEp) faceJoint[p[i]] = { col: shadeHexColor(col, faceLightOf(p[i])), op: pipeOp, glow: draggingColor === c ? col : null, blocked: isBlocked };
               }
             }
           }
         }
-        let dsOut = '';
+        let dsOut = blockedColor >= 0 ? `<defs>${blockedStripePatternDef()}</defs>` : '';
         for (const i of drawOrder) {
           dsOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${g._faceShade[i]}" fill-opacity="0.96" stroke="#3f3f46" stroke-width="2.2" stroke-linejoin="round" />`;
           if (faceTint[i]) {
@@ -3316,9 +3367,15 @@
           }
           for (const seg of facePipe[i]) {
             dsOut += `<polygon points="${seg.pts}" fill="${seg.col}" fill-opacity="${seg.op}" stroke="none" pointer-events="none" />`;
+            if (seg.blocked) {
+              dsOut += `<polygon class="flow-blocked-pattern" points="${seg.pts}" fill="url(#flowBlockedStripePat)" stroke="none" pointer-events="none" />`;
+            }
           }
           if (faceJoint[i]) {
             dsOut += flushDot3D(i, 0.32, faceJoint[i].col, faceJoint[i].op);
+            if (faceJoint[i].blocked) {
+              dsOut += flushDot3D(i, 0.24, 'url(#flowBlockedStripePat)', 1);
+            }
           }
           if (faceEp.has(i)) {
             dsOut += renderGraphEndpoint(faceEp.get(i), i, nowMs);
@@ -3370,12 +3427,12 @@
             }
           }
         }
-        const addIsoSeg = (u, v, rawHex, strokeHex, op, isActive) => {
+        const addIsoSeg = (u, v, rawHex, op, isActive, isBlocked) => {
           const m = seamMid(u, v) || [(cx(u) + cx(v)) * 0.5, (cy(u) + cy(v)) * 0.5];
-          const colU = shadeHexColor(strokeHex, faceLightOf(u));
-          const colV = shadeHexColor(strokeHex, faceLightOf(v));
-          facePipe[u].push({ x1: cx(u), y1: cy(u), x2: m[0], y2: m[1], col: colU, glowCol: isActive ? rawHex : null, op });
-          facePipe[v].push({ x1: m[0], y1: m[1], x2: cx(v), y2: cy(v), col: colV, glowCol: isActive ? rawHex : null, op });
+          const colU = shadeHexColor(rawHex, faceLightOf(u));
+          const colV = shadeHexColor(rawHex, faceLightOf(v));
+          facePipe[u].push({ x1: cx(u), y1: cy(u), x2: m[0], y2: m[1], col: colU, glowCol: isActive ? rawHex : null, op, blocked: isBlocked });
+          facePipe[v].push({ x1: m[0], y1: m[1], x2: cx(v), y2: cy(v), col: colV, glowCol: isActive ? rawHex : null, op, blocked: isBlocked });
         };
         if (isPeeking) {
           for (let i = 0; i < n; i++) {
@@ -3386,7 +3443,7 @@
             const cu = lvl.sol[u];
             if (cu >= 0 && cu === lvl.sol[v]) {
               const rawHex = colorHex(cu);
-              addIsoSeg(u, v, rawHex, rawHex, 0.78, false);
+              addIsoSeg(u, v, rawHex, 0.78, false, false);
             }
           }
         } else {
@@ -3402,6 +3459,7 @@
             const tintOp = stealth ? 0.02 : 0.18;
             const pipeOp = stealth ? 0.06 : 1;
             const isActive = draggingColor === c;
+            const isBlocked = blockedColor === c;
             for (let k = 0; k < p.length; k++) {
               const idx = p[k];
               const rawHex = colorHex((prism && prismPos >= 0 && k > prismPos) ? afterColId : startColId);
@@ -3409,8 +3467,7 @@
             }
             for (let k = 1; k < p.length; k++) {
               const rawHex = colorHex((prism && prismPos >= 0 && k > prismPos) ? afterColId : startColId);
-              const strokeHex = blockedColor === c ? '#fda4af' : rawHex;
-              addIsoSeg(p[k - 1], p[k], rawHex, strokeHex, pipeOp, isActive);
+              addIsoSeg(p[k - 1], p[k], rawHex, pipeOp, isActive, isBlocked);
             }
           }
         }
@@ -3443,6 +3500,9 @@
                 isoOut += `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${seg.glowCol}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" opacity="0.24" />`;
               }
               isoOut += `<line class="iso-shaded-pipe" data-face-idx="${i}" x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${seg.col}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" opacity="${seg.op}" />`;
+              if (seg.blocked) {
+                isoOut += blockedPipePatternLine(seg.x1, seg.y1, seg.x2, seg.y2, cellScale * 0.38);
+              }
             }
             isoOut += `</g>`;
           }
@@ -3652,8 +3712,9 @@
           const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
           const pipeOpAttr = stealth ? ' opacity="0.06"' : '';
           const col = colorHex(startColId);
-          const strokeCol = blockedColor === c ? '#fda4af' : col;
+          const isBlocked = blockedColor === c;
           if (g.mesh3d) {
+            if (isBlocked) out += `<defs>${blockedStripePatternDef()}</defs>`;
             // Unified glow silhouette group: ribbon + rounded head + endpoint halos blend seamlessly with zero overlap seams.
             if (draggingColor === c) {
               out += `<g opacity="0.24" pointer-events="none">`;
@@ -3678,17 +3739,23 @@
             }
             const meshOp = stealth ? 0.06 : 1;
             for (let i = 1; i < p.length; i++) {
-              const segHex = blockedColor === c ? '#fda4af' : colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+              const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
               for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.32)) {
                 out += `<polygon class="mesh3d-shaded-pipe" data-face-idx="${fi}" points="${pts}" fill="${shadeHexColor(segHex, faceLightOf(fi))}" fill-opacity="${meshOp}" stroke="none" pointer-events="none" />`;
+                if (isBlocked) {
+                  out += `<polygon class="flow-blocked-pattern" points="${pts}" fill="url(#flowBlockedStripePat)" stroke="none" pointer-events="none" />`;
+                }
               }
             }
             // Exact 3D-projected joint caps match ribbon widthFrac & face shading identically.
             for (let i = 0; i < p.length; i++) {
               const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
               if (isEp) continue;
-              const segHex = blockedColor === c ? '#fda4af' : colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+              const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
               out += flushDot3D(p[i], 0.32, shadeHexColor(segHex, faceLightOf(p[i])), meshOp);
+              if (isBlocked) {
+                out += flushDot3D(p[i], 0.24, 'url(#flowBlockedStripePat)', 1);
+              }
             }
           } else {
             for (let i = 1; i < p.length; i++) {
@@ -3696,12 +3763,14 @@
               const sp = segPath(u, v);
               if (!sp) continue;
               const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
-              const segStroke = blockedColor === c ? '#fda4af' : segHex;
               let segSvg = '';
               if (draggingColor === c) {
                 segSvg += `<path d="${sp}" fill="none" stroke="${segHex}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
               }
-              segSvg += `<path d="${sp}" fill="none" stroke="${segStroke}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+              segSvg += `<path d="${sp}" fill="none" stroke="${segHex}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+              if (isBlocked) {
+                segSvg += blockedPipePatternPath(sp, cellScale * 0.38);
+              }
               if (isOverBridgeSeg(u, v)) {
                 bridgeOverOut += segSvg;
               } else if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) {
@@ -4325,11 +4394,13 @@
           const emitPipe = (d, colId) => {
             if (!d) return;
             const col = colorHex(colId);
-            const strokeCol = blockedColor === c ? '#fda4af' : col;
             if (isActive) {
               out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.54}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
             }
-            out += `<path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+            out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+            if (blockedColor === c) {
+              out += blockedPipePatternPath(d, cell * 0.38);
+            }
           };
 
           if (prism && prismPos > 0 && prismPos < p.length - 1) {
@@ -4338,15 +4409,19 @@
             if (canGrad) {
               emitPipe(buildSubPath(0, prismPos - 1), startColId);
               emitPipe(buildSubPath(prismPos + 1, p.length - 1), afterColId);
-              const startHex = blockedColor === c ? '#fda4af' : colorHex(startColId);
-              const afterHex = blockedColor === c ? '#fda4af' : colorHex(afterColId);
+              const startHex = colorHex(startColId);
+              const afterHex = colorHex(afterColId);
               const midHex = mixHexColors(startHex, afterHex);
               if (isActive) {
-                out += makeGradLine(prev, cur, colorHex(startColId), mixHexColors(colorHex(startColId), colorHex(afterColId)), cell * 0.54, ' opacity="0.24"');
-                out += makeGradLine(cur, next, mixHexColors(colorHex(startColId), colorHex(afterColId)), colorHex(afterColId), cell * 0.54, ' opacity="0.24"');
+                out += makeGradLine(prev, cur, startHex, midHex, cell * 0.54, ' opacity="0.24"');
+                out += makeGradLine(cur, next, midHex, afterHex, cell * 0.54, ' opacity="0.24"');
               }
               out += makeGradLine(prev, cur, startHex, midHex, cell * 0.38, pipeOpAttr);
               out += makeGradLine(cur, next, midHex, afterHex, cell * 0.38, pipeOpAttr);
+              if (blockedColor === c) {
+                out += blockedPipePatternLine(cx(prev), cy(prev), cx(cur), cy(cur), cell * 0.38);
+                out += blockedPipePatternLine(cx(cur), cy(cur), cx(next), cy(next), cell * 0.38);
+              }
             } else {
               emitPipe(buildSubPath(0, prismPos), startColId);
               emitPipe(buildSubPath(prismPos, p.length - 1), afterColId);
@@ -6088,7 +6163,7 @@
         if (entry.levels) appendPart(`${solvedCnt}/${entry.levels}`);
         if (Array.isArray(entry.sizes) && entry.sizes.length) appendPart(entry.sizes.join(', '));
         if (entry.difficulty) appendPart(entry.difficulty, diffTint[entry.difficulty] || '');
-        if (entry.fill_all === false) appendPart('partial');
+        if (entry.fill_all === false) appendPart('Partial fill');
         if (isSamplePack(entry) && !String(entry.title || '').toLowerCase().includes('sample')) appendPart('sample');
         const sz = formatBytes(entry.bytes);
         if (sz) appendPart(sz);
