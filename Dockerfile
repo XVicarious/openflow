@@ -1,7 +1,11 @@
 FROM python:3.14-slim
 
+ARG SERVER_EXTRAS="server,server-binary"
+ARG MINIMAL_PYSAT="0"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    DISABLE_SQLALCHEMY_CEXT=1 \
     OPENFLOW_STATIC_DIR=/app/static \
     HOST=0.0.0.0 \
     PORT=8000
@@ -9,10 +13,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml README.md LICENSE flow_generator.py config.json ./
+COPY scripts/build_minimal_pysat.py ./scripts/build_minimal_pysat.py
 COPY openflow ./openflow
 COPY openflow_server ./openflow_server
 
-RUN pip install --no-cache-dir ".[server,sat]" \
+RUN if [ "$MINIMAL_PYSAT" = "1" ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends g++ make \
+        && pip install --no-cache-dir ".[${SERVER_EXTRAS}]" \
+        && python scripts/build_minimal_pysat.py \
+        && apt-get purge -y --auto-remove g++ make \
+        && rm -rf /var/lib/apt/lists/*; \
+    else \
+        pip install --no-cache-dir ".[${SERVER_EXTRAS},sat]"; \
+    fi \
     && useradd -m -u 10001 openflow \
     && mkdir -p /app/static/packs/staging /app/data \
     && chown -R openflow:openflow /app/static /app/data

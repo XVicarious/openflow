@@ -14,13 +14,19 @@ Tools for generating, auditing, migrating, packing, viewing, and playing OpenFlo
 
 ## Setup (uv)
 
-Runtime uses only the Python standard library; `dev` installs `pytest` and `ruff`.
+Runtime uses only the Python standard library; `dev` installs `pytest`, `ruff`, and full QA tooling (`--only-group test` installs only `pytest` + `httpx` for lightweight/source environments).
 
 ```bash
 uv sync
 uv sync --extra sat   # optional: installs python-sat for --solver sat / auto
 uv run pytest
 uv run ruff check
+```
+
+On platforms without prebuilt `python-sat` wheels (e.g. Termux/Android or custom source builds), compile only OpenFlow's `cadical195` SAT backend instead of all 20 bundled C++ solvers:
+
+```bash
+python3 scripts/build_minimal_pysat.py
 ```
 
 ## Common Commands

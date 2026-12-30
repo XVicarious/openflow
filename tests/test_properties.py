@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import string
 
-from hypothesis import given, settings
-from hypothesis import strategies as st
+import pytest
 
 from openflow import cache, geometry, graph_shapes, pack
 from openflow_server import achievements, db
+
+pytest.importorskip("hypothesis", reason="hypothesis optional dev dependency not installed")
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
 
 _COLOR = st.integers(min_value=-1, max_value=5)
 

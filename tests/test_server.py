@@ -361,6 +361,20 @@ def test_server_uses_orjson_response_when_installed() -> None:
     assert _OrjsonResponse(content={"a": 1, 2: "b"}).body == b'{"a":1,"2":"b"}'
 
 
+def test_server_falls_back_to_stdlib_json_response_without_orjson(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    pytest.importorskip("fastapi")
+    from fastapi.responses import JSONResponse
+
+    from openflow_server.app import _default_json_response_class, create_app
+
+    monkeypatch.setitem(sys.modules, "orjson", None)
+    assert _default_json_response_class() is JSONResponse
+    app = create_app(store=_FakeStore())
+    assert app.router.default_response_class is JSONResponse
+
+
 def test_server_serves_pwa_assets(tmp_path) -> None:
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
