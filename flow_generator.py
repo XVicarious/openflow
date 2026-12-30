@@ -45,6 +45,7 @@ from openflow.generators import (
     _solve_worker,
     _verify_flat_partition,
     compute_scaled_budgets,
+    embed_partition_paths,
     generate_partition,
     generate_partition_bridges,
     generate_partition_links_chain,
@@ -657,7 +658,7 @@ def generate_levels(
         owns_session = True
     if artifact_seed_hashes_by_colors and session is None:
         raise ValueError("Artifact seed lookup requires an enabled cache session")
-    artifact_seed_path_memo: dict[str, list[list[int]] | None] = {}
+    artifact_seed_path_memo: dict[str, tuple[int, int, list[list[int]]] | None] = {}
     if session is not None:
         run_count = session.bump_run_count(rkey)
         if seen_dedupe_keys:
@@ -741,12 +742,42 @@ def generate_levels(
             seed_hash = color_seed_hashes[((total_rolls - 1) // 5) % len(color_seed_hashes)]
             if seed_hash not in artifact_seed_path_memo:
                 artifact_level = session.get_artifact_seed(seed_hash) if session is not None else None
-                artifact_seed_path_memo[seed_hash] = (
+                source_paths = (
                     partition_paths_from_artifact(artifact_level)
                     if artifact_level is not None
                     else None
                 )
-            seed_paths = artifact_seed_path_memo[seed_hash]
+                if (
+                    source_paths is not None
+                    and artifact_level is not None
+                    and isinstance(artifact_level.get("rows"), int)
+                    and isinstance(artifact_level.get("cols"), int)
+                ):
+                    artifact_seed_path_memo[seed_hash] = (
+                        int(artifact_level["rows"]),
+                        int(artifact_level["cols"]),
+                        source_paths,
+                    )
+                else:
+                    artifact_seed_path_memo[seed_hash] = None
+            cached_seed = artifact_seed_path_memo[seed_hash]
+            if cached_seed is not None:
+                source_rows, source_cols, source_paths = cached_seed
+                if (
+                    max_path_len is None
+                    or all(len(path) <= max_path_len for path in source_paths)
+                ):
+                    row_offset = roll_seed % (rows - source_rows + 1)
+                    col_offset = (roll_seed >> 32) % (cols - source_cols + 1)
+                    seed_paths = embed_partition_paths(
+                        source_paths,
+                        source_rows,
+                        source_cols,
+                        rows,
+                        cols,
+                        int(row_offset),
+                        int(col_offset),
+                    )
         fut = pool.submit(
             _roll_partition_worker,
             total_rolls,

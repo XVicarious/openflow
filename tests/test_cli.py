@@ -255,7 +255,7 @@ def test_grid_runner_loads_compatible_artifact_seed(
     cache_db = tmp_path / "grid-seed-cache.db"
     db = cache.StaticCacheDB(cache_db)
     try:
-        db.add_artifact(level, source_id="fixture")
+        artifact_hash = db.add_artifact(level, source_id="fixture")
     finally:
         db.close()
 
@@ -264,9 +264,9 @@ def test_grid_runner_loads_compatible_artifact_seed(
         [
             "grid",
             "--rows",
-            "5",
+            "6",
             "--cols",
-            "5",
+            "6",
             "--num-colors",
             "4",
             "--artifact-seeds",
@@ -291,7 +291,7 @@ def test_grid_runner_loads_compatible_artifact_seed(
     monkeypatch.setattr(cli_registry.fg, "generate_levels", fake_generate_levels)
     assert cli_registry.run_grid(cli._collect_opts(args)) == []
     assert 4 in captured
-    assert len(captured[4][0]) == 64
+    assert captured[4][0] == artifact_hash
 
 
 def test_build_v1_packs_dry_run_and_mini_pipeline(

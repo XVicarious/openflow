@@ -52,7 +52,7 @@ uv run flow-pack --manifest packs/
 
 ### Experimental reusable artifact cache
 
-The static cache can catalog full puzzle candidates from existing packs. Artifacts are stored as compressed, content-addressed files with searchable metadata in SQLite; imported solution witnesses do **not** prove uniqueness. Standard grid witnesses are checked with the existing path verifier, while other modes remain unverified and are omitted from the default listing. No generator uses these seeds automatically yet.
+The static cache can catalog full puzzle candidates from existing packs. Artifacts are stored as compressed, content-addressed files with searchable metadata in SQLite; imported solution witnesses do **not** prove uniqueness. Standard grid witnesses are checked with the existing path verifier, while other modes remain unverified and are omitted from the default listing.
 
 ```bash
 uv run flow-gen cache seed-artifacts packs/
@@ -62,7 +62,7 @@ uv run flow-gen cache stats
 uv run flow-gen cache clear-artifacts standard-6x6
 ```
 
-`--artifact-seeds` is opt-in and currently supports full-fill, no-self-touch grids without walls, warps, or links. Every fifth roll may start from a compatible stored solution partition; the generator rewires it before applying the normal solver and uniqueness checks. Fresh rolls remain interleaved. `CacheSession.find_artifact_seeds_for()` and `get_artifact_seed()` expose retrieval to other generator code; every transformed candidate still needs its applicable validation and uniqueness checks.
+`--artifact-seeds` is opt-in and currently supports full-fill, no-self-touch grids without walls, warps, or links. Every fifth roll may start from a compatible same-size partition or embed a smaller compatible partition into the target board, leaving the remaining cells empty for the rewire generator to fill. The generator rewires at least one move before normal solver and uniqueness checks; fresh rolls remain interleaved. This is experimental, not a general speed optimization: an initial 6×6 test ran slower with smaller seeds. `CacheSession.find_artifact_seeds_for()`, `find_smaller_artifact_seeds_for()`, and `get_artifact_seed()` expose retrieval to other generator code; every transformed candidate still needs its applicable validation and uniqueness checks.
 
 ### Host on GitHub Pages
 

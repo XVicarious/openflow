@@ -343,6 +343,44 @@ def test_artifact_partition_seed_is_rewired_before_acceptance() -> None:
     assert worker_result["endpoints"] != endpoints
 
 
+def test_smaller_artifact_partition_can_seed_a_larger_grid() -> None:
+    original, _, _ = generators.generate_partition_rewire(
+        5, 5, 4, True, True, 3, None, random.Random(0), max_iters=5000, restarts=2
+    )
+    assert original is not None
+    solution, endpoints = original
+    level = {
+        "rows": 5,
+        "cols": 5,
+        "num_colors": 4,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": geometry.endpoints_to_grid(5, 5, endpoints),
+        "solutions": [solution],
+    }
+    source_paths = generators.partition_paths_from_artifact(level)
+    assert source_paths is not None
+    embedded_paths = generators.embed_partition_paths(
+        source_paths, 5, 5, 6, 6, offset_row=1, offset_col=1
+    )
+    assert sum(map(len, embedded_paths)) == 25
+
+    expanded, _, capped = generators.generate_partition_rewire(
+        6, 6, 4, True, True, 3, None, random.Random(20), max_iters=25000, restarts=1,
+        seed_paths=embedded_paths,
+    )
+    assert expanded is not None and not capped
+    expanded_solution, expanded_endpoints = expanded
+    assert geometry.verify_solution_paths(
+        expanded_solution,
+        geometry.endpoints_to_grid(6, 6, expanded_endpoints),
+        6,
+        6,
+        True,
+        True,
+    )[0]
+
+
 def test_flow_generator_shares_solve_cache_across_sampling_ranges(tmp_path: Path) -> None:
     cache_db = tmp_path / "shared_static.db"
     cfg1 = {

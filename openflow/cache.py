@@ -1027,12 +1027,17 @@ class StaticCacheDB:
         cols: int | None = None,
         topology_key: bytes | None = None,
         rules_key: bytes | None = None,
+        smaller_than: tuple[int, int] | None = None,
         verified_only: bool = True,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         """Find compatible artifact metadata without loading payloads."""
         if limit < 1:
             raise ValueError("limit must be >= 1")
+        if smaller_than is not None:
+            target_rows, target_cols = smaller_than
+            if target_rows < 1 or target_cols < 1:
+                raise ValueError("smaller_than dimensions must be positive")
         clauses: list[str] = []
         params: list[Any] = []
         for column, value in (
@@ -1050,6 +1055,9 @@ class StaticCacheDB:
                     params.append(sqlite3.Binary(value))
                 else:
                     params.append(value)
+        if smaller_than is not None:
+            clauses.append("(rows <= ? AND cols <= ? AND (rows < ? OR cols < ?))")
+            params.extend((target_rows, target_cols, target_rows, target_cols))
         if verified_only:
             clauses.append("validation_status = 'verified'")
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -1716,6 +1724,25 @@ class CacheSession:
             cols=cols,
             topology_key=topology_key,
             rules_key=rules_key,
+            verified_only=verified_only,
+            limit=limit,
+        )
+
+    def find_smaller_artifact_seeds_for(
+        self,
+        level: Mapping[str, Any],
+        *,
+        verified_only: bool = True,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Find verified seeds with matching rules that fit inside a larger grid."""
+        if self.db is None:
+            return []
+        rows, cols, mode, _topology_key, rules_key = self.db.artifact_compatibility_keys(level)
+        return self.db.find_artifacts(
+            mode=mode,
+            rules_key=rules_key,
+            smaller_than=(rows, cols),
             verified_only=verified_only,
             limit=limit,
         )

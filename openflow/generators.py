@@ -391,6 +391,39 @@ def partition_paths_from_artifact(level: Mapping[str, object]) -> list[list[int]
     return paths
 
 
+def embed_partition_paths(
+    paths: Sequence[Sequence[int]],
+    source_rows: int,
+    source_cols: int,
+    target_rows: int,
+    target_cols: int,
+    offset_row: int = 0,
+    offset_col: int = 0,
+) -> list[list[int]]:
+    """Embed a smaller grid's ordered paths into a larger grid at a fixed offset."""
+    if (
+        source_rows < 1
+        or source_cols < 1
+        or source_rows > target_rows
+        or source_cols > target_cols
+        or offset_row < 0
+        or offset_col < 0
+        or offset_row + source_rows > target_rows
+        or offset_col + source_cols > target_cols
+    ):
+        raise ValueError("Source grid and offset must fit inside the target grid")
+    embedded: list[list[int]] = []
+    for path in paths:
+        mapped: list[int] = []
+        for cell in path:
+            if not 0 <= cell < source_rows * source_cols:
+                raise ValueError("Source path contains an invalid cell")
+            row, col = divmod(cell, source_cols)
+            mapped.append((row + offset_row) * target_cols + col + offset_col)
+        embedded.append(mapped)
+    return embedded
+
+
 def generate_partition_rewire(
     rows: int,
     cols: int,
@@ -430,7 +463,7 @@ def generate_partition_rewire(
         seen_seed_cells: set[int] = set()
         for color, raw_path in enumerate(seed_paths):
             path = [int(cell) for cell in raw_path]
-            if len(path) < min_path_len or (max_path_len is not None and len(path) > max_path_len):
+            if not path or (max_path_len is not None and len(path) > max_path_len):
                 raise ValueError("Seed partition violates path length constraints")
             for idx, cell in enumerate(path):
                 if not 0 <= cell < total_cells or cell in seen_seed_cells:
@@ -440,16 +473,16 @@ def generate_partition_rewire(
                 seen_seed_cells.add(cell)
                 seed_grid[cell] = color
             seed_deques.append(deque(path))
-        if len(seen_seed_cells) != total_cells or not _verify_flat_partition(
+        if not seen_seed_cells or not _verify_flat_partition(
             seed_grid,
             seed_deques,
             nbrs,
-            fill_all,
+            False,
             forbid_self_touch,
-            min_path_len,
+            1,
             max_path_len,
         ):
-            raise ValueError("Seed partition is not a valid complete partition")
+            raise ValueError("Seed paths are not a valid partial partition")
         prepared_seed_paths = seed_deques
     else:
         prepared_seed_paths = None
@@ -488,7 +521,7 @@ def generate_partition_rewire(
             for color, path in enumerate(paths):
                 for cell in path:
                     grid[cell] = color
-            rem = 0
+            rem = total_cells - sum(plens)
         else:
             grid = [-1] * total_cells
             starts = list(range(total_cells))

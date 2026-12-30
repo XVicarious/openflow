@@ -681,7 +681,9 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "fill_all": True,
                     "forbid_self_touch": True,
                 }
-                for record in session.find_artifact_seeds_for(query_level, limit=16):
+                small_seeds = session.find_smaller_artifact_seeds_for(query_level, limit=16)
+                exact_seeds = session.find_artifact_seeds_for(query_level, limit=16)
+                for record in (*small_seeds, *exact_seeds):
                     artifact_hash = str(record["artifact_hash"])
                     artifact_seed_hashes_by_colors.setdefault(num_colors, []).append(artifact_hash)
         lvls = fg.generate_levels(
