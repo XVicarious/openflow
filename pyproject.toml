@@ -26,7 +26,7 @@ server = [
 ]
 
 [project.scripts]
-flow-gen = "flow_generator:main"
+flow-gen = "openflow.cli:main"
 flow-pack = "openflow.pack:main"
 flow-server = "openflow_server.app:main"
 

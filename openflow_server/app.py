@@ -933,11 +933,12 @@ def create_app(
             cmd = [
                 sys.executable,
                 "-m",
-                "flow_generator",
+                "openflow.cli",
+                "grid",
                 "--rows", str(req.rows),
                 "--cols", str(req.cols),
                 "--colors", req.colors,
-                "--num-levels", str(req.num_levels),
+                "-n", str(req.num_levels),
                 "--min-path-len", str(req.min_path_len),
                 "--uniqueness", req.uniqueness,
                 "--wall-mode", req.wall_mode,
@@ -946,10 +947,11 @@ def create_app(
                 "--solver", req.solver,
                 "--max-seconds", str(req.max_seconds),
                 "--cache-file", str(cache_path),
-                "--output", str(out_jsonl),
+                "-o", str(out_jsonl),
                 "--fill-all" if req.fill_all else "--no-fill-all",
                 "--forbid-self-touch" if req.forbid_self_touch else "--no-forbid-self-touch",
                 "--strict-unique" if req.strict_unique else "--no-strict-unique",
+                "--allow-shortfall",
                 "--no-debug",
             ]
             if req.max_path_len is not None:
@@ -986,6 +988,7 @@ def create_app(
                         "--title",
                         req.title or req.output_name,
                         "--sort-by-difficulty",
+                        "--v2",
                     ]
                     append_log(f"\nPacking -> {out_flp.name}...\n")
                     p2 = subprocess.run(pack_cmd, capture_output=True, text=True, timeout=60)

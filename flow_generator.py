@@ -1563,6 +1563,15 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
 def main() -> None:
     install_signal_handlers()
 
+    if len(sys.argv) > 1 and sys.argv[1] not in ("-h", "--help"):
+        from openflow.cli import format_legacy_equivalent_command
+
+        _, pretty = format_legacy_equivalent_command(sys.argv[1:])
+        print(
+            f"DEPRECATION WARNING: Direct flat-flag invocation is deprecated; use:\n  {pretty}",
+            file=sys.stderr,
+        )
+
     parser = build_parser()
     args = parser.parse_args()
 
