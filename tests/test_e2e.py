@@ -562,7 +562,108 @@ def test_e2e_player_voxel3d_layers_and_hint_solve(browser: Any, static_server_ur
         assert "Layer 1" in headers
         assert "Layer 2" in headers
         assert "Layer 3" in headers
+
+        # Clicking an endpoint on Layer 1 persists the adjacent-layer target preview after pointerup,
+        # and clicking that shown target emits the pipe directly onto Layer 2.
+        voxel_pts = page.evaluate(
+            """() => {
+                const lvl = currentLevel();
+                const vl = getVoxelLayout(lvl);
+                const svg = document.getElementById('boardSvg');
+                const rect = svg.getBoundingClientRect();
+                const scale = Math.min(rect.width / vl.vbW, rect.height / vl.vbH);
+                const offX = (rect.width - vl.vbW * scale) * 0.5;
+                const offY = (rect.height - vl.vbH * scale) * 0.5;
+                const toClient = (vx, vy) => [rect.left + offX + vx * scale, rect.top + offY + vy * scale];
+                for (const [ck, pair] of Object.entries(lvl.endpoints)) {
+                    const c = Number(ck);
+                    for (const ep of pair) {
+                        const [z, r, col] = voxelCoords(lvl, ep);
+                        const dz = z === 0 ? 1 : -1;
+                        const nz = z + dz;
+                        if (nz < 0 || nz >= vl.L) continue;
+                        const ni = (nz * vl.H + r) * vl.W + col;
+                        const epC = isEndpoint(lvl, ni);
+                        if (epC >= 0 && epC !== c) continue;
+                        if (isWallBetween(lvl, ep, ni)) continue;
+                        const sx = vl.pad + z * (vl.layerW + vl.gap) + col * vl.cell + 50;
+                        const sy = vl.pad + vl.headerH + r * vl.cell + 50;
+                        const tx = vl.pad + nz * (vl.layerW + vl.gap) + col * vl.cell + 50;
+                        const ty = vl.pad + vl.headerH + r * vl.cell + 50;
+                        return { color: c, ep, target: ni, startPt: toClient(sx, sy), targetPt: toClient(tx, ty) };
+                    }
+                }
+                return null;
+            }"""
+        )
+        assert voxel_pts is not None
+        page.mouse.click(voxel_pts["startPt"][0], voxel_pts["startPt"][1])
+        assert page.locator("#boardSvg rect.voxel-portal-target").count() >= 1
+        page.mouse.click(voxel_pts["targetPt"][0], voxel_pts["targetPt"][1])
+        emitted_path = page.evaluate(f"() => paths[{voxel_pts['color']}] || []")
+        assert emitted_path == [voxel_pts["ep"], voxel_pts["target"]]
+
+        page.click("#btnReset")
         _hint_solve(page, max_clicks=30)
+        assert errors == []
+    finally:
+        page.context.close()
+
+
+@pytest.mark.e2e
+def test_e2e_player_warp_portal_auto_emit(browser: Any, static_server_url: str) -> None:
+    page, errors = _new_page(browser, static_server_url)
+    try:
+        page.goto(f"{static_server_url}/flow_player.html?pack=warps-h-5x5.flp.gz", wait_until="domcontentloaded")
+        page.wait_for_function("() => document.querySelectorAll('#boardSvg circle').length >= 4", timeout=10000)
+        assert page.evaluate("() => gridBoardPad(currentLevel()) === 44")
+        # Dragging a path into the left warp portal chute emits it out of the right portal cell without crossing the board
+        drag_plan = page.evaluate(
+            """() => {
+                const lvl = currentLevel();
+                const pad = gridBoardPad(lvl);
+                const cell = 100;
+                const vbW = lvl.cols * cell + pad * 2;
+                const vbH = lvl.rows * cell + pad * 2;
+                const svg = document.getElementById('boardSvg');
+                const rect = svg.getBoundingClientRect();
+                const scale = Math.min(rect.width / vbW, rect.height / vbH);
+                const offX = (rect.width - vbW * scale) * 0.5;
+                const offY = (rect.height - vbH * scale) * 0.5;
+                const toClient = (vx, vy) => [rect.left + offX + vx * scale, rect.top + offY + vy * scale];
+                for (let li = 0; li < pack.levels.length; li++) {
+                    const cand = pack.levels[li];
+                    for (const [ck, pair] of Object.entries(cand.endpoints)) {
+                        const c = Number(ck);
+                        for (const ep of pair) {
+                            const r = Math.floor(ep / cand.cols), col = ep % cand.cols;
+                            if (col === 0) {
+                                const partner = r * cand.cols + (cand.cols - 1);
+                                const pEp = isEndpoint(cand, partner);
+                                if (pEp >= 0 && pEp !== c) continue;
+                                return {
+                                    levelIdx: li,
+                                    color: c,
+                                    ep,
+                                    partner,
+                                    startPt: toClient(pad + 50, pad + r * cell + 50),
+                                    chutePt: toClient(pad - 20, pad + r * cell + 50),
+                                };
+                            }
+                        }
+                    }
+                }
+                return null;
+            }"""
+        )
+        assert drag_plan is not None
+        page.evaluate(f"() => loadLevel({drag_plan['levelIdx']})")
+        page.mouse.move(drag_plan["startPt"][0], drag_plan["startPt"][1])
+        page.mouse.down()
+        page.mouse.move(drag_plan["chutePt"][0], drag_plan["chutePt"][1], steps=6)
+        page.mouse.up()
+        warped_path = page.evaluate(f"() => paths[{drag_plan['color']}] || []")
+        assert warped_path == [drag_plan["ep"], drag_plan["partner"]]
         assert errors == []
     finally:
         page.context.close()

@@ -989,6 +989,9 @@
     let lastTapCell = -1;
     let lastTapTime = 0;
     let lastHandoffAt = 0;
+    let warpDragState = null;  // { anchorCell, anchorX, anchorY, emittedFrom, emittedTo, emittedDir }
+    let voxelSelected = null;  // { color, cell }
+    let voxelDragState = null; // { anchorCell, anchorX, anchorY, holdLayerFrom, holdLayerTo }
 
     function triggerBlockFeedback(colorId = -1) {
       const now = performance.now();
@@ -1981,6 +1984,93 @@
       return { L, H, W, cell, pad, headerH, gap, layerW, layerH, vbW, vbH };
     }
 
+    function gridBoardPad(lvl) {
+      return (lvl && !lvl.graph && !isVoxelGrid(lvl) && lvl.warpPairs && lvl.warpPairs.length > 0) ? 44 : 8;
+    }
+
+    function getGridWarpPortals(lvl) {
+      if (!lvl || lvl.graph || isVoxelGrid(lvl) || !lvl.warpPairs || !lvl.warpPairs.length) return null;
+      if (lvl._gridWarpPortals) return lvl._gridWarpPortals;
+      const { rows, cols } = lvl;
+      const list = [];
+      const byCell = new Map();
+      const openEdges = new Set();
+      let twistSeq = 0;
+      const addPortal = (p) => {
+        list.push(p);
+        if (!byCell.has(p.cell)) byCell.set(p.cell, []);
+        byCell.get(p.cell).push(p);
+        openEdges.add(`${p.cell}:${p.dir}`);
+      };
+      for (const [u, v] of lvl.warpPairs) {
+        const r1 = Math.floor(u / cols), c1 = u % cols;
+        const r2 = Math.floor(v / cols), c2 = v % cols;
+        const hWrap = cols > 1 && ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1));
+        const vWrap = rows > 1 && ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1));
+        if (hWrap) {
+          const lu = c1 === 0 ? u : v;
+          const ru = c1 === 0 ? v : u;
+          const lr = Math.floor(lu / cols), rr = Math.floor(ru / cols);
+          const twisted = lr !== rr;
+          const twistIdx = twisted ? twistSeq++ : -1;
+          addPortal({ cell: lu, partner: ru, dir: 'left', row: lr, col: 0, twisted, twistIdx });
+          addPortal({ cell: ru, partner: lu, dir: 'right', row: rr, col: cols - 1, twisted, twistIdx });
+        } else if (vWrap) {
+          const tu = r1 === 0 ? u : v;
+          const bu = r1 === 0 ? v : u;
+          const tc = tu % cols, bc = bu % cols;
+          const twisted = tc !== bc;
+          const twistIdx = twisted ? twistSeq++ : -1;
+          addPortal({ cell: tu, partner: bu, dir: 'top', row: 0, col: tc, twisted, twistIdx });
+          addPortal({ cell: bu, partner: tu, dir: 'bottom', row: rows - 1, col: bc, twisted, twistIdx });
+        }
+      }
+      lvl._gridWarpPortals = { list, byCell, openEdges };
+      return lvl._gridWarpPortals;
+    }
+
+    function getActiveVoxelSelection(lvl) {
+      if (!isVoxelGrid(lvl) || isPeeking || solved) return null;
+      if (draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length > 0) {
+        const p = paths[draggingColor];
+        return { color: draggingColor, cell: p[p.length - 1] };
+      }
+      if (!voxelSelected) return null;
+      const { color, cell } = voxelSelected;
+      if (isColorComplete(lvl, color)) return null;
+      const p = paths[color];
+      if (p && p.length > 0 && p[p.length - 1] === cell) return voxelSelected;
+      if ((!p || p.length === 0) && isEndpoint(lvl, cell) === color) return voxelSelected;
+      return null;
+    }
+
+    function getValidVoxelPortals(lvl, color, headCell) {
+      if (!isVoxelGrid(lvl) || headCell < 0) return [];
+      const vl = getVoxelLayout(lvl);
+      const [hz, hr, hc] = voxelCoords(lvl, headCell);
+      const tx = vl.pad + hz * (vl.layerW + vl.gap) + hc * vl.cell;
+      const ty = vl.pad + vl.headerH + hr * vl.cell;
+      const out = [];
+      for (const dz of [-1, 1]) {
+        const nz = hz + dz;
+        if (nz < 0 || nz >= vl.L) continue;
+        const ni = (nz * vl.H + hr) * vl.W + hc;
+        if (lvl.blocked && lvl.blocked.has(ni)) continue;
+        if (isWallBetween(lvl, headCell, ni)) continue;
+        if (lvl.directedSet && lvl.directedSet.has(`${ni}->${headCell}`)) continue;
+        const epC = isEndpoint(lvl, ni);
+        if (epC >= 0 && epC !== color) continue;
+        out.push({
+          dz,
+          target: ni,
+          bx: dz < 0 ? tx + 20 : tx + vl.cell - 20,
+          by: ty + 20,
+          sym: dz > 0 ? '▲' : '▼',
+        });
+      }
+      return out;
+    }
+
     function graphBridgeTrack(lvl, bridgeCell, neighborCell) {
       const gb = lvl && lvl.graphBridges && lvl.graphBridges[bridgeCell];
       if (!gb) return null;
@@ -2132,6 +2222,9 @@
       dragStartSnap = null;
       dragStartColor = -1;
       dragLastDrawnColor = -1;
+      warpDragState = null;
+      voxelSelected = null;
+      voxelDragState = null;
       isPeeking = false;
       activeStepHint = null;
       lastHintColor = -1;
@@ -3329,7 +3422,9 @@
       const { rows, cols } = lvl;
       const voxel = isVoxelGrid(lvl);
       const vl = voxel ? getVoxelLayout(lvl) : null;
-      const pad = voxel ? vl.pad : 8;
+      const warpPortals = !voxel ? getGridWarpPortals(lvl) : null;
+      const hasWarps = Boolean(warpPortals && warpPortals.list.length > 0);
+      const pad = voxel ? vl.pad : gridBoardPad(lvl);
       const cell = voxel ? vl.cell : 100;
       const vbW = voxel ? vl.vbW : cols * cell + pad * 2;
       const vbH = voxel ? vl.vbH : rows * cell + pad * 2;
@@ -3352,7 +3447,7 @@
       const cx = (idx) => cellTL(idx)[0] + cell / 2;
       const cy = (idx) => cellTL(idx)[1] + cell / 2;
 
-      const curKey = `${currentPackId || pack.title}:${levelIdx}:${rows}x${cols}:L${lvl.layerCount || 1}:M${lvl.mirrorAxis || 0}:D${lvl.directedPairs?.length || 0}`;
+      const curKey = `${currentPackId || pack.title}:${levelIdx}:${rows}x${cols}:L${lvl.layerCount || 1}:M${lvl.mirrorAxis || 0}:D${lvl.directedPairs?.length || 0}:W${lvl.warpPairs?.length || 0}`;
       let layerBase = svg.querySelector('#layerBase');
       let layerDyn = svg.querySelector('#layerDyn');
       let layerOver = svg.querySelector('#layerOver');
@@ -3387,6 +3482,20 @@
           const hasMask = Boolean(lvl.blocked && lvl.blocked.size > 0);
           const cellFill = hasMask ? '#232329' : '#18181b';
           const cellStroke = hasMask ? '#3f3f46' : '#27272a';
+          const chuteLen = 36;
+          if (hasWarps) {
+            for (const pt of warpPortals.list) {
+              if (pt.dir === 'left') {
+                baseOut += `<rect x="${pad - chuteLen}" y="${pad + pt.row * cell + 3}" width="${chuteLen + 14}" height="${cell - 6}" fill="${cellFill}" />`;
+              } else if (pt.dir === 'right') {
+                baseOut += `<rect x="${pad + cols * cell - 14}" y="${pad + pt.row * cell + 3}" width="${chuteLen + 14}" height="${cell - 6}" fill="${cellFill}" />`;
+              } else if (pt.dir === 'top') {
+                baseOut += `<rect x="${pad + pt.col * cell + 3}" y="${pad - chuteLen}" width="${cell - 6}" height="${chuteLen + 14}" fill="${cellFill}" />`;
+              } else if (pt.dir === 'bottom') {
+                baseOut += `<rect x="${pad + pt.col * cell + 3}" y="${pad + rows * cell - 14}" width="${cell - 6}" height="${chuteLen + 14}" fill="${cellFill}" />`;
+              }
+            }
+          }
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols; c++) {
               const idx = r * cols + c;
@@ -3396,7 +3505,7 @@
               baseOut += `<rect x="${x}" y="${y}" width="${cell - 6}" height="${cell - 6}" rx="12" fill="${cellFill}" stroke="${cellStroke}" stroke-width="2" />`;
             }
           }
-          if (hasMask) {
+          if (hasMask && !hasWarps) {
             const isVoid = (rr, cc) => rr < 0 || rr >= rows || cc < 0 || cc >= cols || lvl.blocked.has(rr * cols + cc);
             const segs = [];
             for (let r = 0; r < rows; r++) {
@@ -3424,32 +3533,56 @@
         layerBase.innerHTML = baseOut;
 
         let overOut = '';
-        if (lvl.warpPairs && lvl.warpPairs.length && !voxel) {
+        if (hasWarps) {
+          const frameCol = '#a1a1aa';
           const twistPalette = ['#a78bfa', '#f472b6', '#fbbf24', '#34d399', '#fb7185', '#60a5fa', '#c084fc', '#2dd4bf'];
-          let twistIdx = 0;
-          for (const [u, v] of lvl.warpPairs) {
-            const r1 = Math.floor(u / cols), c1 = u % cols;
-            const r2 = Math.floor(v / cols), c2 = v % cols;
-            const hWrap = (c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1);
-            const vWrap = (r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1);
-            if (hWrap) {
-              const lx = pad, rx = pad + cols * cell;
-              const lr = c1 === 0 ? r1 : r2;
-              const rr = c1 === cols - 1 ? r1 : r2;
-              const ly1 = pad + lr * cell + 14, ly2 = pad + (lr + 1) * cell - 14;
-              const ry1 = pad + rr * cell + 14, ry2 = pad + (rr + 1) * cell - 14;
-              const wCol = r1 === r2 ? '#22d3ee' : twistPalette[(twistIdx++) % twistPalette.length];
-              overOut += `<line x1="${lx}" y1="${ly1}" x2="${lx}" y2="${ly2}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
-              overOut += `<line x1="${rx}" y1="${ry1}" x2="${rx}" y2="${ry2}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
-            } else if (vWrap) {
-              const ty = pad, by = pad + rows * cell;
-              const tc = r1 === 0 ? c1 : c2;
-              const bc = r1 === rows - 1 ? c1 : c2;
-              const tx1 = pad + tc * cell + 14, tx2 = pad + (tc + 1) * cell - 14;
-              const bx1 = pad + bc * cell + 14, bx2 = pad + (bc + 1) * cell - 14;
-              const wCol = c1 === c2 ? '#22d3ee' : twistPalette[(twistIdx++) % twistPalette.length];
-              overOut += `<line x1="${tx1}" y1="${ty}" x2="${tx2}" y2="${ty}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
-              overOut += `<line x1="${bx1}" y1="${by}" x2="${bx2}" y2="${by}" stroke="${wCol}" stroke-width="8" stroke-linecap="round" />`;
+          const isVoid = (rr, cc) => rr < 0 || rr >= rows || cc < 0 || cc >= cols || Boolean(lvl.blocked && lvl.blocked.has(rr * cols + cc));
+          const borderSegs = [];
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const idx = r * cols + c;
+              if (lvl.blocked && lvl.blocked.has(idx)) continue;
+              const x0 = pad + c * cell, x1 = x0 + cell;
+              const y0 = pad + r * cell, y1 = y0 + cell;
+              if (isVoid(r - 1, c) && !warpPortals.openEdges.has(`${idx}:top`)) borderSegs.push(`M${x0} ${y0}H${x1}`);
+              if (isVoid(r + 1, c) && !warpPortals.openEdges.has(`${idx}:bottom`)) borderSegs.push(`M${x0} ${y1}H${x1}`);
+              if (isVoid(r, c - 1) && !warpPortals.openEdges.has(`${idx}:left`)) borderSegs.push(`M${x0} ${y0}V${y1}`);
+              if (isVoid(r, c + 1) && !warpPortals.openEdges.has(`${idx}:right`)) borderSegs.push(`M${x1} ${y0}V${y1}`);
+            }
+          }
+          if (borderSegs.length) {
+            overOut += `<path d="${borderSegs.join('')}" fill="none" stroke="${frameCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+          }
+          const solidLen = 18;
+          const dashEnd = 36;
+          for (const pt of warpPortals.list) {
+            const railCol = pt.twisted ? twistPalette[pt.twistIdx % twistPalette.length] : frameCol;
+            const x0 = pad + pt.col * cell, x1 = x0 + cell;
+            const y0 = pad + pt.row * cell, y1 = y0 + cell;
+            if (pt.dir === 'left') {
+              overOut += `<line x1="${x0}" y1="${y0 + 6}" x2="${x0}" y2="${y1 - 6}" stroke="#52525b" stroke-width="2.5" stroke-dasharray="7 7" pointer-events="none" />`;
+              overOut += `<line x1="${x0}" y1="${y0}" x2="${x0 - solidLen}" y2="${y0}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x0}" y1="${y1}" x2="${x0 - solidLen}" y2="${y1}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x0 - solidLen - 3}" y1="${y0}" x2="${x0 - dashEnd}" y2="${y0}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
+              overOut += `<line x1="${x0 - solidLen - 3}" y1="${y1}" x2="${x0 - dashEnd}" y2="${y1}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
+            } else if (pt.dir === 'right') {
+              overOut += `<line x1="${x1}" y1="${y0 + 6}" x2="${x1}" y2="${y1 - 6}" stroke="#52525b" stroke-width="2.5" stroke-dasharray="7 7" pointer-events="none" />`;
+              overOut += `<line x1="${x1}" y1="${y0}" x2="${x1 + solidLen}" y2="${y0}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x1}" y1="${y1}" x2="${x1 + solidLen}" y2="${y1}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x1 + solidLen + 3}" y1="${y0}" x2="${x1 + dashEnd}" y2="${y0}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
+              overOut += `<line x1="${x1 + solidLen + 3}" y1="${y1}" x2="${x1 + dashEnd}" y2="${y1}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
+            } else if (pt.dir === 'top') {
+              overOut += `<line x1="${x0 + 6}" y1="${y0}" x2="${x1 - 6}" y2="${y0}" stroke="#52525b" stroke-width="2.5" stroke-dasharray="7 7" pointer-events="none" />`;
+              overOut += `<line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y0 - solidLen}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x1}" y1="${y0}" x2="${x1}" y2="${y0 - solidLen}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x0}" y1="${y0 - solidLen - 3}" x2="${x0}" y2="${y0 - dashEnd}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
+              overOut += `<line x1="${x1}" y1="${y0 - solidLen - 3}" x2="${x1}" y2="${y0 - dashEnd}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
+            } else if (pt.dir === 'bottom') {
+              overOut += `<line x1="${x0 + 6}" y1="${y1}" x2="${x1 - 6}" y2="${y1}" stroke="#52525b" stroke-width="2.5" stroke-dasharray="7 7" pointer-events="none" />`;
+              overOut += `<line x1="${x0}" y1="${y1}" x2="${x0}" y2="${y1 + solidLen}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x1}" y1="${y1}" x2="${x1}" y2="${y1 + solidLen}" stroke="${railCol}" stroke-width="5" stroke-linecap="square" pointer-events="none" />`;
+              overOut += `<line x1="${x0}" y1="${y1 + solidLen + 3}" x2="${x0}" y2="${y1 + dashEnd}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
+              overOut += `<line x1="${x1}" y1="${y1 + solidLen + 3}" x2="${x1}" y2="${y1 + dashEnd}" stroke="${railCol}" stroke-width="5" stroke-dasharray="4 5" opacity="0.8" pointer-events="none" />`;
             }
           }
         }
@@ -3534,30 +3667,29 @@
       };
       let out = '';
 
-      // Active cell row/column crosshair highlight while dragging (helps on dense boards)
-      if (!isPeeking && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length) {
+      // Active cell row/column crosshair highlight while dragging (and persistent voxel portal preview)
+      const activeVoxel = voxel ? getActiveVoxelSelection(lvl) : null;
+      const activeVoxelPortals = activeVoxel ? getValidVoxelPortals(lvl, activeVoxel.color, activeVoxel.cell) : [];
+      if (!isPeeking && activeVoxel) {
+        const hi = activeVoxel.cell;
+        const hCol = colorHex(activeVoxel.color);
+        const [hz, hr, hc] = voxelCoords(lvl, hi);
+        const x0 = vl.pad + hz * (vl.layerW + vl.gap);
+        const y0 = vl.pad + vl.headerH;
+        out += `<rect x="${x0 + 3}" y="${y0 + hr * cell + 3}" width="${vl.layerW - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+        out += `<rect x="${x0 + hc * cell + 3}" y="${y0 + 3}" width="${cell - 6}" height="${vl.layerH - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+        for (const vp of activeVoxelPortals) {
+          const [nx, ny] = cellTL(vp.target);
+          out += `<rect class="voxel-portal-target" data-target-cell="${vp.target}" x="${nx + 5}" y="${ny + 5}" width="${cell - 10}" height="${cell - 10}" rx="12" fill="${hCol}" fill-opacity="0.10" stroke="${hCol}" stroke-width="3.5" stroke-dasharray="8 6" opacity="0.78" pointer-events="none" />`;
+          out += `<text x="${nx + cell - 16}" y="${ny + 18}" text-anchor="middle" dominant-baseline="central" font-size="16" font-weight="700" fill="${hCol}" opacity="0.9" pointer-events="none">${vp.sym}</text>`;
+        }
+      } else if (!isPeeking && !voxel && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length) {
         const hp = paths[draggingColor];
         const hi = hp[hp.length - 1];
         const hCol = colorHex(draggingColor);
-        if (voxel) {
-          const [hz, hr, hc] = voxelCoords(lvl, hi);
-          const x0 = vl.pad + hz * (vl.layerW + vl.gap);
-          const y0 = vl.pad + vl.headerH;
-          out += `<rect x="${x0 + 3}" y="${y0 + hr * cell + 3}" width="${vl.layerW - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
-          out += `<rect x="${x0 + hc * cell + 3}" y="${y0 + 3}" width="${cell - 6}" height="${vl.layerH - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
-          for (const dz of [-1, 1]) {
-            const nz = hz + dz;
-            if (nz < 0 || nz >= vl.L) continue;
-            const ni = (nz * vl.H + hr) * vl.W + hc;
-            if (lvl.blocked && lvl.blocked.has(ni)) continue;
-            const [nx, ny] = cellTL(ni);
-            out += `<rect x="${nx + 5}" y="${ny + 5}" width="${cell - 10}" height="${cell - 10}" rx="12" fill="none" stroke="${hCol}" stroke-width="3" stroke-dasharray="8 6" opacity="0.55" pointer-events="none" />`;
-          }
-        } else {
-          const hr = Math.floor(hi / cols), hc = hi % cols;
-          out += `<rect x="${pad + 3}" y="${pad + hr * cell + 3}" width="${cols * cell - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
-          out += `<rect x="${pad + hc * cell + 3}" y="${pad + 3}" width="${cell - 6}" height="${rows * cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
-        }
+        const hr = Math.floor(hi / cols), hc = hi % cols;
+        out += `<rect x="${pad + 3}" y="${pad + hr * cell + 3}" width="${cols * cell - 6}" height="${cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
+        out += `<rect x="${pad + hc * cell + 3}" y="${pad + 3}" width="${cell - 6}" height="${rows * cell - 6}" rx="10" fill="${hCol}" fill-opacity="0.06" pointer-events="none" />`;
       }
 
       const mixHexColors = (h1, h2) => {
@@ -3664,6 +3796,23 @@
             }
           }
         }
+        if (hasWarps) {
+          for (const pt of warpPortals.list) {
+            const v = lvl.sol[pt.cell];
+            const vp = lvl.sol[pt.partner];
+            if (v < 0 || v !== vp) continue;
+            const col = colorHex(peekCellColor.has(pt.cell) ? peekCellColor.get(pt.cell) : v);
+            if (pt.dir === 'left') {
+              peekLineOut += `<line x1="${cx(pt.cell)}" y1="${cy(pt.cell)}" x2="${pad - 30}" y2="${cy(pt.cell)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
+            } else if (pt.dir === 'right') {
+              peekLineOut += `<line x1="${cx(pt.cell)}" y1="${cy(pt.cell)}" x2="${pad + cols * cell + 30}" y2="${cy(pt.cell)}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
+            } else if (pt.dir === 'top') {
+              peekLineOut += `<line x1="${cx(pt.cell)}" y1="${cy(pt.cell)}" x2="${cx(pt.cell)}" y2="${pad - 30}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
+            } else if (pt.dir === 'bottom') {
+              peekLineOut += `<line x1="${cx(pt.cell)}" y1="${cy(pt.cell)}" x2="${cx(pt.cell)}" y2="${pad + rows * cell + 30}" stroke="${col}" stroke-width="${cell * 0.36}" stroke-linecap="round" />`;
+            }
+          }
+        }
         if (peekLineOut || peekPrismLineOut) out += `<g opacity="0.65">${peekLineOut}${peekPrismLineOut}</g>`;
         if (peekBridgeOut) out += peekBridgeOut;
       } else {
@@ -3721,13 +3870,13 @@
                 const r1 = Math.floor(prev / cols), c1 = prev % cols;
                 const r2 = Math.floor(cur / cols), c2 = cur % cols;
                 if ((c1 === 0 && c2 === cols - 1) || (c2 === 0 && c1 === cols - 1)) {
-                  const ex1 = c1 === 0 ? 0 : cols * cell + pad * 2;
-                  const ex2 = c2 === 0 ? 0 : cols * cell + pad * 2;
+                  const ex1 = c1 === 0 ? pad - 30 : pad + cols * cell + 30;
+                  const ex2 = c2 === 0 ? pad - 30 : pad + cols * cell + 30;
                   d += ` L ${ex1} ${cy(prev)} M ${ex2} ${cy(cur)} L ${cx(cur)} ${cy(cur)}`;
                   hasSeg = true;
                 } else if ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1)) {
-                  const ey1 = r1 === 0 ? 0 : rows * cell + pad * 2;
-                  const ey2 = r2 === 0 ? 0 : rows * cell + pad * 2;
+                  const ey1 = r1 === 0 ? pad - 30 : pad + rows * cell + 30;
+                  const ey2 = r2 === 0 ? pad - 30 : pad + rows * cell + 30;
                   d += ` L ${cx(prev)} ${ey1} M ${cx(cur)} ${ey2} L ${cx(cur)} ${cy(cur)}`;
                   hasSeg = true;
                 } else {
@@ -3880,6 +4029,13 @@
           }
         }
       }
+      // Interactive voxel portal pills on active head cell (drag or tap to emit on adjacent layer)
+      if (voxel && activeVoxel && activeVoxelPortals.length) {
+        const hCol = colorHex(activeVoxel.color);
+        for (const vp of activeVoxelPortals) {
+          epsOut += `<g class="voxel-portal-pill" data-target-cell="${vp.target}" pointer-events="none"><circle cx="${vp.bx}" cy="${vp.by}" r="15" fill="#18181b" fill-opacity="0.94" stroke="${hCol}" stroke-width="3" /><text x="${vp.bx}" y="${vp.by + 1}" text-anchor="middle" dominant-baseline="central" font-size="16" font-weight="700" fill="#f4f4f5">${vp.sym}</text></g>`;
+        }
+      }
       // Active pipe head halo while dragging
       if (!isPeeking && draggingColor >= 0 && paths[draggingColor] && paths[draggingColor].length > 1) {
         const hp = paths[draggingColor];
@@ -3905,16 +4061,18 @@
       return inside;
     }
 
-    function cellFromEvent(e) {
+    function viewBoxPointFromEvent(e, vbW, vbH) {
       const svg = $('boardSvg');
-      const lvl = currentLevel();
       const rect = svg.getBoundingClientRect();
-      const toViewBox = (vbW, vbH) => {
-        const scale = Math.min(rect.width / vbW, rect.height / vbH) || 1;
-        const offX = (rect.width - vbW * scale) * 0.5;
-        const offY = (rect.height - vbH * scale) * 0.5;
-        return [(e.clientX - rect.left - offX) / scale, (e.clientY - rect.top - offY) / scale];
-      };
+      const scale = Math.min(rect.width / vbW, rect.height / vbH) || 1;
+      const offX = (rect.width - vbW * scale) * 0.5;
+      const offY = (rect.height - vbH * scale) * 0.5;
+      return [(e.clientX - rect.left - offX) / scale, (e.clientY - rect.top - offY) / scale];
+    }
+
+    function cellFromEvent(e) {
+      const lvl = currentLevel();
+      const toViewBox = (vbW, vbH) => viewBoxPointFromEvent(e, vbW, vbH);
       if (lvl.graph) {
         const [vbW, vbH] = lvl.graph.viewbox;
         const [x, y] = toViewBox(vbW, vbH);
@@ -3960,7 +4118,7 @@
         }
         return -1;
       }
-      const pad = 8;
+      const pad = gridBoardPad(lvl);
       const cell = 100;
       const vbW = lvl.cols * cell + pad * 2;
       const vbH = lvl.rows * cell + pad * 2;
@@ -4021,7 +4179,63 @@
           return;
         }
       }
-      if (idx < 0) return;
+
+      // 3D Voxel Layers: tapping a shown cross-layer portal target (or active head's ▲/▼ pill) emits directly onto the adjacent layer
+      if (isVoxelGrid(lvl) && !isOneStrokeActive(lvl)) {
+        const vl = getVoxelLayout(lvl);
+        const [vx, vy] = viewBoxPointFromEvent(e, vl.vbW, vl.vbH);
+        const activeVoxel = getActiveVoxelSelection(lvl);
+        if (activeVoxel) {
+          const vPortals = getValidVoxelPortals(lvl, activeVoxel.color, activeVoxel.cell);
+          let hitPortal = null;
+          let viaPill = false;
+          for (const vp of vPortals) {
+            if (Math.hypot(vx - vp.bx, vy - vp.by) <= 18) {
+              hitPortal = vp;
+              viaPill = true;
+              break;
+            }
+          }
+          if (!hitPortal && idx >= 0) {
+            hitPortal = vPortals.find((vp) => vp.target === idx) || null;
+          }
+          if (hitPortal) {
+            if (lockCompleted && isColorComplete(lvl, activeVoxel.color)) {
+              triggerBlockFeedback(activeVoxel.color);
+              return;
+            }
+            const preDragSnap = snapshotState();
+            if (!paths[activeVoxel.color] || !paths[activeVoxel.color].length) {
+              paths[activeVoxel.color] = [activeVoxel.cell];
+            }
+            draggingColor = activeVoxel.color;
+            dragStartSnap = preDragSnap;
+            dragStartColor = draggingColor;
+            const stepped = trySingleStep(lvl, hitPortal.target);
+            const curP = paths[draggingColor];
+            const curHead = (curP && curP.length) ? curP[curP.length - 1] : activeVoxel.cell;
+            dragLastDrawnColor = (curP && curP.length >= 2) ? draggingColor : -1;
+            voxelSelected = isColorComplete(lvl, draggingColor) ? null : { color: draggingColor, cell: curHead };
+            voxelDragState = {
+              anchorCell: curHead,
+              anchorX: vx,
+              anchorY: vy,
+              holdLayerFrom: (stepped && viaPill) ? activeVoxel.cell : -1,
+              holdLayerTo: (stepped && viaPill) ? curHead : -1,
+            };
+            if (!stepped) playPlop('start');
+            try { $('boardSvg').setPointerCapture(e.pointerId); } catch {}
+            renderBoard();
+            updateStats();
+            return;
+          }
+        }
+      }
+
+      if (idx < 0) {
+        voxelSelected = null;
+        return;
+      }
 
       const oneStroke = isOneStrokeActive(lvl);
       const partners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
@@ -4107,6 +4321,19 @@
       dragStartSnap = preDragSnap;
       dragStartColor = draggingColor;
       dragLastDrawnColor = (paths[draggingColor] && paths[draggingColor].length >= 2) ? draggingColor : -1;
+      if (isVoxelGrid(lvl)) {
+        const vl = getVoxelLayout(lvl);
+        const [vx, vy] = viewBoxPointFromEvent(e, vl.vbW, vl.vbH);
+        voxelSelected = { color: draggingColor, cell: idx };
+        voxelDragState = { anchorCell: idx, anchorX: vx, anchorY: vy, holdLayerFrom: -1, holdLayerTo: -1 };
+      } else if (!lvl.graph && lvl.warpPairs && lvl.warpPairs.length) {
+        const pad = gridBoardPad(lvl);
+        const [vx, vy] = viewBoxPointFromEvent(e, lvl.cols * 100 + pad * 2, lvl.rows * 100 + pad * 2);
+        warpDragState = { anchorCell: idx, anchorX: vx, anchorY: vy, emittedFrom: -1, emittedTo: -1, emittedDir: null };
+      } else {
+        warpDragState = null;
+        voxelDragState = null;
+      }
 
       playPlop('start');
       try { $('boardSvg').setPointerCapture(e.pointerId); } catch {}
@@ -4304,18 +4531,214 @@
         return;
       }
       if (draggingColor < 0 || solved || isPeeking) return;
-      const target = cellFromEvent(e);
-      if (target < 0) return;
       const lvl = currentLevel();
+      let target = cellFromEvent(e);
       let changed = false;
 
-      // Direct warp jump (single step across portal edge)
       const p0 = paths[draggingColor];
       if (!p0 || !p0.length) return;
-      const startHead = p0[p0.length - 1];
-      if (target === startHead) return;
+      let startHead = p0[p0.length - 1];
+
+      // 2D Warps: drawing into an outer portal mouth/chute emits the pipe from the opposite portal
+      const warpPortals = (!lvl.graph && !isVoxelGrid(lvl)) ? getGridWarpPortals(lvl) : null;
+      if (warpPortals && warpPortals.list.length) {
+        const pad = gridBoardPad(lvl);
+        const cell = 100;
+        const [vx, vy] = viewBoxPointFromEvent(e, lvl.cols * cell + pad * 2, lvl.rows * cell + pad * 2);
+        if (!warpDragState) {
+          warpDragState = { anchorCell: startHead, anchorX: vx, anchorY: vy, emittedFrom: -1, emittedTo: -1, emittedDir: null };
+        }
+        // Hold state right after auto-emitting across a warp portal so finger resting at entry portal doesn't bounce
+        if (warpDragState.emittedTo === startHead) {
+          const u = warpDragState.emittedFrom;
+          const ux0 = pad + (u % lvl.cols) * cell;
+          const uy0 = pad + Math.floor(u / lvl.cols) * cell;
+          const ed = warpDragState.emittedDir;
+          const pulledBackIntoEntry =
+            (ed === 'left' && vx >= ux0 + 48 && vy >= uy0 && vy <= uy0 + cell) ||
+            (ed === 'right' && vx <= ux0 + 52 && vy >= uy0 && vy <= uy0 + cell) ||
+            (ed === 'top' && vy >= uy0 + 48 && vx >= ux0 && vx <= ux0 + cell) ||
+            (ed === 'bottom' && vy <= uy0 + 52 && vx >= ux0 && vx <= ux0 + cell);
+          if (pulledBackIntoEntry && trySingleStep(lvl, u)) {
+            warpDragState = { anchorCell: u, anchorX: vx, anchorY: vy, emittedFrom: -1, emittedTo: -1, emittedDir: null };
+            renderBoard();
+            updateStats();
+            return;
+          }
+          if (target >= 0 && (target === startHead || isAdjacent(lvl, startHead, target))) {
+            warpDragState.emittedFrom = -1;
+            warpDragState.emittedTo = -1;
+            warpDragState.emittedDir = null;
+          } else {
+            return;
+          }
+        }
+        // Fast swipe from an interior cell straight into an outer warp chute: step to the portal cell first
+        let hitChutePortal = null;
+        if (target < 0) {
+          for (const pt of warpPortals.list) {
+            const px0 = pad + pt.col * cell, px1 = px0 + cell;
+            const py0 = pad + pt.row * cell, py1 = py0 + cell;
+            if (
+              (pt.dir === 'left' && vx < px0 && vy >= py0 - 16 && vy <= py1 + 16) ||
+              (pt.dir === 'right' && vx > px1 && vy >= py0 - 16 && vy <= py1 + 16) ||
+              (pt.dir === 'top' && vy < py0 && vx >= px0 - 16 && vx <= px1 + 16) ||
+              (pt.dir === 'bottom' && vy > py1 && vx >= px0 - 16 && vx <= px1 + 16)
+            ) {
+              hitChutePortal = pt;
+              target = pt.cell;
+              break;
+            }
+          }
+        }
+        if (target >= 0 && target !== startHead && !isWarpBetween(lvl, startHead, target)) {
+          const maxPreSteps = Math.max(lvl.rows, lvl.cols) * 2;
+          for (let step = 0; step < maxPreSteps; step++) {
+            const p = paths[draggingColor];
+            if (!p || !p.length) break;
+            const head = p[p.length - 1];
+            if (head === target) break;
+            const hr = Math.floor(head / lvl.cols), hc = head % lvl.cols;
+            const tr = Math.floor(target / lvl.cols), tc = target % lvl.cols;
+            const dr = tr - hr, dc = tc - hc;
+            const cands = [];
+            if (Math.abs(dc) >= Math.abs(dr)) {
+              if (dc !== 0) cands.push(hr * lvl.cols + hc + Math.sign(dc));
+              if (dr !== 0) cands.push((hr + Math.sign(dr)) * lvl.cols + hc);
+            } else {
+              if (dr !== 0) cands.push((hr + Math.sign(dr)) * lvl.cols + hc);
+              if (dc !== 0) cands.push(hr * lvl.cols + hc + Math.sign(dc));
+            }
+            let moved = false;
+            for (const nxt of cands) {
+              if (trySingleStep(lvl, nxt)) {
+                changed = true;
+                moved = true;
+                break;
+              }
+            }
+            if (!moved) break;
+          }
+          const pNow = paths[draggingColor];
+          if (!pNow || !pNow.length) {
+            if (changed) { renderBoard(); updateStats(); }
+            return;
+          }
+          const newHead = pNow[pNow.length - 1];
+          if (newHead !== startHead) {
+            startHead = newHead;
+            warpDragState.anchorCell = newHead;
+            warpDragState.anchorX = pad + (newHead % lvl.cols) * cell + 50;
+            warpDragState.anchorY = pad + Math.floor(newHead / lvl.cols) * cell + 50;
+          }
+        }
+        // Check if pointer is drawn into any portal attached to startHead
+        const headPortals = warpPortals.byCell.get(startHead);
+        if (headPortals && headPortals.length) {
+          const hx0 = pad + (startHead % lvl.cols) * cell, hx1 = hx0 + cell;
+          const hy0 = pad + Math.floor(startHead / lvl.cols) * cell, hy1 = hy0 + cell;
+          const ax = warpDragState.anchorCell === startHead ? warpDragState.anchorX : hx0 + 50;
+          const ay = warpDragState.anchorCell === startHead ? warpDragState.anchorY : hy0 + 50;
+          let bestPortal = null;
+          let bestScore = 0;
+          for (const pt of headPortals) {
+            let score = 0;
+            if (pt.dir === 'left' && vx <= hx0 + 18 && (vx <= hx0 || vx - ax <= -8) && vy >= hy0 - 18 && vy <= hy1 + 18) {
+              score = (hx0 + 18) - vx;
+            } else if (pt.dir === 'right' && vx >= hx1 - 18 && (vx >= hx1 || vx - ax >= 8) && vy >= hy0 - 18 && vy <= hy1 + 18) {
+              score = vx - (hx1 - 18);
+            } else if (pt.dir === 'top' && vy <= hy0 + 18 && (vy <= hy0 || vy - ay <= -8) && vx >= hx0 - 18 && vx <= hx1 + 18) {
+              score = (hy0 + 18) - vy;
+            } else if (pt.dir === 'bottom' && vy >= hy1 - 18 && (vy >= hy1 || vy - ay >= 8) && vx >= hx0 - 18 && vx <= hx1 + 18) {
+              score = vy - (hy1 - 18);
+            }
+            if (score > bestScore) {
+              bestScore = score;
+              bestPortal = pt;
+            }
+          }
+          if (bestPortal && trySingleStep(lvl, bestPortal.partner)) {
+            const pAfter = paths[draggingColor];
+            const afterHead = (pAfter && pAfter.length) ? pAfter[pAfter.length - 1] : bestPortal.partner;
+            warpDragState = {
+              anchorCell: afterHead,
+              anchorX: vx,
+              anchorY: vy,
+              emittedFrom: startHead,
+              emittedTo: afterHead,
+              emittedDir: bestPortal.dir,
+            };
+            renderBoard();
+            updateStats();
+            return;
+          }
+        }
+        if (hitChutePortal) {
+          if (changed) { renderBoard(); updateStats(); }
+          return;
+        }
+      }
+
+      // 3D Voxel Layers: dragging into the head cell's ▲/▼ portal pill emits onto the adjacent layer
+      if (isVoxelGrid(lvl)) {
+        const vl = getVoxelLayout(lvl);
+        const [vx, vy] = viewBoxPointFromEvent(e, vl.vbW, vl.vbH);
+        if (!voxelDragState) {
+          voxelDragState = { anchorCell: startHead, anchorX: vx, anchorY: vy, holdLayerFrom: -1, holdLayerTo: -1 };
+        }
+        if (voxelDragState.holdLayerTo === startHead) {
+          if (target >= 0 && voxelCoords(lvl, target)[0] === voxelCoords(lvl, startHead)[0]) {
+            voxelDragState.holdLayerFrom = -1;
+            voxelDragState.holdLayerTo = -1;
+          } else if (target === voxelDragState.holdLayerFrom) {
+            const [fz, fr, fc] = voxelCoords(lvl, target);
+            const fcx = vl.pad + fz * (vl.layerW + vl.gap) + fc * vl.cell + vl.cell * 0.5;
+            const fcy = vl.pad + vl.headerH + fr * vl.cell + vl.cell * 0.5;
+            if (Math.hypot(vx - fcx, vy - fcy) <= 22 && trySingleStep(lvl, target)) {
+              voxelDragState = { anchorCell: target, anchorX: vx, anchorY: vy, holdLayerFrom: -1, holdLayerTo: -1 };
+              voxelSelected = { color: draggingColor, cell: target };
+              renderBoard();
+              updateStats();
+            }
+            return;
+          } else {
+            return;
+          }
+        }
+        const vPortals = getValidVoxelPortals(lvl, draggingColor, startHead);
+        for (const vp of vPortals) {
+          const curDist = Math.hypot(vx - vp.bx, vy - vp.by);
+          const ancDist = voxelDragState.anchorCell === startHead
+            ? Math.hypot(voxelDragState.anchorX - vp.bx, voxelDragState.anchorY - vp.by)
+            : 50;
+          if (curDist <= 18 && ancDist - curDist >= 8 && trySingleStep(lvl, vp.target)) {
+            const pAfter = paths[draggingColor];
+            const afterHead = (pAfter && pAfter.length) ? pAfter[pAfter.length - 1] : vp.target;
+            voxelDragState = {
+              anchorCell: afterHead,
+              anchorX: vx,
+              anchorY: vy,
+              holdLayerFrom: startHead,
+              holdLayerTo: afterHead,
+            };
+            voxelSelected = isColorComplete(lvl, draggingColor) ? null : { color: draggingColor, cell: afterHead };
+            renderBoard();
+            updateStats();
+            return;
+          }
+        }
+      }
+
+      if (target < 0) {
+        if (changed) { renderBoard(); updateStats(); }
+        return;
+      }
+      if (target === startHead) {
+        if (changed) { renderBoard(); updateStats(); }
+        return;
+      }
       if (isWarpBetween(lvl, startHead, target) || isAdjacent(lvl, startHead, target)) {
-        changed = trySingleStep(lvl, target);
+        if (trySingleStep(lvl, target)) changed = true;
       } else if (lvl.graph) {
         // Bounded BFS interpolation over graph adjacency for smooth fast drags on hex/ring/oval/cube/knot boards.
         const adj = lvl.graph.adj;
@@ -4354,29 +4777,33 @@
         }
       } else if (isVoxelGrid(lvl)) {
         const H = lvl.rows / lvl.layerCount, W = lvl.cols;
-        const maxSteps = (lvl.layerCount + H + W) * 2;
-        for (let step = 0; step < maxSteps; step++) {
-          const p = paths[draggingColor];
-          if (!p || !p.length) break;
-          const head = p[p.length - 1];
-          if (head === target) break;
-          const [hz, hr, hc] = voxelCoords(lvl, head);
-          const [tz, tr, tc] = voxelCoords(lvl, target);
-          const dz = tz - hz, dr = tr - hr, dc = tc - hc;
-          const dims = [
-            [Math.abs(dc), dc !== 0 ? (hz * H + hr) * W + (hc + Math.sign(dc)) : -1],
-            [Math.abs(dr), dr !== 0 ? (hz * H + (hr + Math.sign(dr))) * W + hc : -1],
-            [Math.abs(dz), dz !== 0 ? ((hz + Math.sign(dz)) * H + hr) * W + hc : -1],
-          ].filter(([d, ni]) => d > 0 && ni >= 0).sort((a, b) => b[0] - a[0]);
-          let moved = false;
-          for (const [, nxt] of dims) {
-            if (trySingleStep(lvl, nxt)) {
-              changed = true;
-              moved = true;
-              break;
+        const [hz0] = voxelCoords(lvl, startHead);
+        const [tz0] = voxelCoords(lvl, target);
+        // Only greedily interpolate 2D steps within the same layer (avoid accidental sideways scribbles when reaching across layers)
+        if (hz0 === tz0) {
+          const maxSteps = (H + W) * 2;
+          for (let step = 0; step < maxSteps; step++) {
+            const p = paths[draggingColor];
+            if (!p || !p.length) break;
+            const head = p[p.length - 1];
+            if (head === target) break;
+            const [hz, hr, hc] = voxelCoords(lvl, head);
+            const [, tr, tc] = voxelCoords(lvl, target);
+            const dr = tr - hr, dc = tc - hc;
+            const dims = [
+              [Math.abs(dc), dc !== 0 ? (hz * H + hr) * W + (hc + Math.sign(dc)) : -1],
+              [Math.abs(dr), dr !== 0 ? (hz * H + (hr + Math.sign(dr))) * W + hc : -1],
+            ].filter(([d, ni]) => d > 0 && ni >= 0).sort((a, b) => b[0] - a[0]);
+            let moved = false;
+            for (const [, nxt] of dims) {
+              if (trySingleStep(lvl, nxt)) {
+                changed = true;
+                moved = true;
+                break;
+              }
             }
+            if (!moved) break;
           }
-          if (!moved) break;
         }
       } else {
         // Fast/diagonal drag: greedily interpolate orthogonally toward target
@@ -4410,6 +4837,25 @@
       }
 
       if (changed) {
+        const pEnd = paths[draggingColor];
+        if (pEnd && pEnd.length) {
+          const endHead = pEnd[pEnd.length - 1];
+          if (isVoxelGrid(lvl)) {
+            const vl = getVoxelLayout(lvl);
+            const [vx, vy] = viewBoxPointFromEvent(e, vl.vbW, vl.vbH);
+            voxelSelected = isColorComplete(lvl, draggingColor) ? null : { color: draggingColor, cell: endHead };
+            if (voxelDragState && voxelDragState.anchorCell !== endHead) {
+              voxelDragState.anchorCell = endHead;
+              voxelDragState.anchorX = vx;
+              voxelDragState.anchorY = vy;
+            }
+          } else if (warpDragState && warpDragState.anchorCell !== endHead) {
+            const pad = gridBoardPad(lvl);
+            warpDragState.anchorCell = endHead;
+            warpDragState.anchorX = pad + (endHead % lvl.cols) * 100 + 50;
+            warpDragState.anchorY = pad + Math.floor(endHead / lvl.cols) * 100 + 50;
+          }
+        }
         renderBoard();
         updateStats();
       }
@@ -4517,10 +4963,15 @@
       const startColor = dragStartColor;
       const finalColor = draggingColor;
       const lastDrawnColor = dragLastDrawnColor;
+      const preReleaseHead = (paths[finalColor] && paths[finalColor].length)
+        ? paths[finalColor][paths[finalColor].length - 1]
+        : -1;
       dragStartSnap = null;
       dragStartColor = -1;
       dragLastDrawnColor = -1;
       draggingColor = -1;
+      warpDragState = null;
+      voxelDragState = null;
 
       const partners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
       if (paths[finalColor] && paths[finalColor].length <= 1) {
@@ -4528,6 +4979,13 @@
         const twin = partners && partners[finalColor] !== undefined ? partners[finalColor] : -1;
         if (twin >= 0 && paths[twin] && paths[twin].length <= 1) {
           delete paths[twin];
+        }
+      }
+      if (isVoxelGrid(lvl)) {
+        if (preReleaseHead >= 0 && !isColorComplete(lvl, finalColor)) {
+          voxelSelected = { color: finalColor, cell: preReleaseHead };
+        } else {
+          voxelSelected = null;
         }
       }
 
@@ -4931,6 +5389,9 @@
       moves = 0;
       strokes = 0;
       lastColor = -1;
+      warpDragState = null;
+      voxelSelected = null;
+      voxelDragState = null;
       solved = false;
       $('solvedBanner').classList.add('hidden');
       $('solvedBanner').classList.remove('flex');
@@ -4944,6 +5405,9 @@
       dragStartSnap = null;
       dragStartColor = -1;
       dragLastDrawnColor = -1;
+      warpDragState = null;
+      voxelSelected = null;
+      voxelDragState = null;
       solved = false;
       $('solvedBanner').classList.add('hidden');
       $('solvedBanner').classList.remove('flex');
