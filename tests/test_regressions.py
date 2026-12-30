@@ -1588,3 +1588,275 @@ def test_progressive_warps_difficulty_curve_and_variety() -> None:
     ordered = cli_registry.sort_levels_by_difficulty(lvls)
     assert [len(lv["warps"]) for lv in ordered] == [1, 1, 2, 2, 3, 3]
     assert cli_registry.PRESETS["warps-h-5x5"].params["warp_mode"] == "progressive"
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_js_player_crack_overlay_deferred_lock_undo_links_and_mobius() -> None:
+    script = r"""
+const fs = require('fs'), vm = require('vm'), zlib = require('zlib');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+
+let fakeNow = 1000;
+const elements = new Map();
+function makeEl(id = '') {
+  const listeners = {};
+  const classes = new Set();
+  const children = new Map();
+  const el = {
+    id,
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    title: '',
+    disabled: false,
+    dataset: {},
+    style: {},
+    className: '',
+    classList: {
+      add(...cs) { cs.forEach((c) => classes.add(c)); },
+      remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+      toggle(c, force) {
+        const on = force === undefined ? !classes.has(c) : Boolean(force);
+        if (on) classes.add(c); else classes.delete(c);
+        return on;
+      },
+      contains(c) { return classes.has(c); },
+    },
+    addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+    click() { (listeners.click || []).forEach((fn) => fn({ preventDefault(){} })); },
+    setAttribute() {},
+    appendChild() {},
+    setPointerCapture() {},
+    querySelector(sel) {
+      if (sel.startsWith('#')) {
+        const cid = sel.slice(1);
+        if (this.innerHTML.includes(`id="${cid}"`)) {
+          return getEl(cid);
+        }
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 600, height: 600 }; },
+    _listeners: listeners,
+  };
+  return el;
+}
+const getEl = (id) => {
+  if (!elements.has(id)) elements.set(id, makeEl(id));
+  return elements.get(id);
+};
+
+const ctx = {
+  console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error,
+  Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite,
+  performance: { now: () => fakeNow },
+  localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+  location: { protocol: 'http:', search: '', href: 'http://localhost/' },
+  document: {
+    getElementById: getEl,
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: () => makeEl(),
+    createDocumentFragment: () => makeEl(),
+    body: makeEl('body'),
+  },
+  window: { addEventListener() {}, devicePixelRatio: 1, matchMedia: () => ({ matches: false, addEventListener() {} }) },
+  navigator: {},
+  URLSearchParams,
+  fetch: async () => ({ ok: false }),
+  requestAnimationFrame() {},
+  setTimeout: () => 1,
+  clearTimeout() {},
+  setInterval: () => 1,
+  clearInterval() {},
+};
+ctx.window.document = ctx.document;
+ctx.window.location = ctx.location;
+vm.createContext(ctx);
+vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+
+function loadPackGz(rel) {
+  const raw = zlib.gunzipSync(fs.readFileSync(rel));
+  const dec = ctx.decodeFlpk(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+  ctx.setPack(dec, rel);
+  return dec;
+}
+
+function cellEvent(lvl, cellIdx) {
+  const pad = ctx.gridBoardPad(lvl);
+  const cell = 100;
+  const vbW = lvl.cols * cell + pad * 2;
+  const vbH = lvl.rows * cell + pad * 2;
+  const scale = Math.min(600 / vbW, 600 / vbH);
+  const offX = (600 - vbW * scale) * 0.5;
+  const offY = (600 - vbH * scale) * 0.5;
+  const r = Math.floor(cellIdx / lvl.cols), c = cellIdx % lvl.cols;
+  const vx = pad + c * cell + 50, vy = pad + r * cell + 50;
+  return { clientX: offX + vx * scale, clientY: offY + vy * scale, pointerId: 1, button: 0 };
+}
+
+function dragCells(lvl, cells) {
+  fakeNow += 500;
+  ctx.onPointerDown(cellEvent(lvl, cells[0]));
+  for (let i = 1; i < cells.length; i++) {
+    ctx.onPointerMove(cellEvent(lvl, cells[i]));
+  }
+  ctx.onPointerUp();
+}
+
+// 1. Color-matched crack warning + seamless curved path joining
+loadPackGz('packs/kids-4x4.flp.gz');
+let lvl = ctx.currentLevel();
+const colors4 = Object.keys(lvl.endpoints).map(Number);
+const sp0 = ctx.reconstructSolutionPath(lvl, colors4[0]);
+const crack0 = ctx.blockedCrackColors(ctx.colorHex(colors4[0]));
+const crack1 = ctx.blockedCrackColors(ctx.colorHex(colors4[1]));
+if (crack0.fissure === crack1.fissure) throw new Error('Crack fissure colors did not adapt to pipe hue');
+vm.runInContext(`paths[${colors4[0]}] = ${JSON.stringify(sp0)}; blockedColor = ${colors4[0]}; renderBoard();`, ctx);
+const gridDyn = getEl('layerDyn').innerHTML;
+if (!gridDyn.includes('flow-blocked-pattern') || gridDyn.includes('stroke-dasharray') || !gridDyn.includes(crack0.fissure)) {
+  throw new Error('Expected color-matched non-dashed crack overlay on 2D grid');
+}
+vm.runInContext('blockedColor = -1;', ctx);
+
+loadPackGz('packs/celtic-knots.flp.gz');
+const ringIdx = vm.runInContext(`pack.levels.findIndex((lv) => lv.graph && (lv.graph.shape.startsWith('ring-') || lv.graph.shape.startsWith('figure8-')))`, ctx);
+if (ringIdx < 0) throw new Error('Expected curved ring/figure8 level in celtic-knots');
+ctx.loadLevel(ringIdx);
+lvl = ctx.currentLevel();
+let arcColor = -1, arcPath = null;
+for (const ck of Object.keys(lvl.endpoints)) {
+  const cp = ctx.reconstructSolutionPath(lvl, Number(ck));
+  if (cp && cp.length >= 4) { arcColor = Number(ck); arcPath = cp; break; }
+}
+vm.runInContext(`paths = { ${arcColor}: ${JSON.stringify(arcPath)} }; blockedColor = ${arcColor}; renderBoard();`, ctx);
+const curvedDyn = getEl('layerDyn').innerHTML;
+if (!curvedDyn.includes('flow-blocked-pattern')) throw new Error('Missing crack group on curved graph');
+const mainPipeMatches = (curvedDyn.match(/stroke-linecap="round" stroke-linejoin="round"/g) || []).length;
+const crackSubPaths = (curvedDyn.match(/opacity="0\.92"/g) || []).length;
+if (crackSubPaths < 2) throw new Error('Expected multiple crack marks along multi-step curved path');
+if (mainPipeMatches >= arcPath.length + crackSubPaths * 2) {
+  throw new Error('Curved graph segments were not joined into continuous runs');
+}
+vm.runInContext('blockedColor = -1;', ctx);
+
+// 2. Deferred flow locking: completed flow stays editable until the next flow starts
+loadPackGz('packs/kids-4x4.flp.gz');
+ctx.loadLevel(0);
+lvl = ctx.currentLevel();
+const cA = Number(Object.keys(lvl.endpoints)[0]);
+const cB = Number(Object.keys(lvl.endpoints)[1]);
+const pathA = ctx.reconstructSolutionPath(lvl, cA);
+const pathB = ctx.reconstructSolutionPath(lvl, cB);
+vm.runInContext('lockCompleted = true;', ctx);
+dragCells(lvl, pathA);
+if (!ctx.isColorComplete(lvl, cA)) throw new Error('cA should be complete');
+if (ctx.isFlowLocked(lvl, cA)) throw new Error('Just-completed flow cA locked prematurely before next flow started');
+dragCells(lvl, pathA.slice(1));
+if (!ctx.isColorComplete(lvl, cA)) throw new Error('Editing just-completed flow cA failed');
+dragCells(lvl, pathB.slice(0, 2));
+if (!ctx.isFlowLocked(lvl, cA)) throw new Error('cA should lock once cB starts');
+const beforeLockedTap = JSON.stringify(vm.runInContext('paths', ctx));
+fakeNow += 500;
+ctx.onPointerDown(cellEvent(lvl, pathA[0]));
+if (JSON.stringify(vm.runInContext('paths', ctx)) !== beforeLockedTap) {
+  throw new Error('Locked flow cA was modified after cB started');
+}
+fakeNow += 500;
+if (!ctx.performUndo()) throw new Error('Free undo failed');
+if (ctx.isFlowLocked(lvl, cA)) throw new Error('Undoing cB should restore cA as editable');
+vm.runInContext('lockCompleted = false;', ctx);
+
+// 3. Single free undo per level + 350ms cooldown + Reset->Undo exploit guard
+ctx.loadLevel(0);
+lvl = ctx.currentLevel();
+dragCells(lvl, pathA);
+dragCells(lvl, pathB.slice(0, 2));
+if (vm.runInContext('moves', ctx) !== 2) throw new Error('Expected 2 moves');
+fakeNow = 5000;
+if (!ctx.performUndo()) throw new Error('First undo should succeed');
+if (vm.runInContext('moves', ctx) !== 1 || !vm.runInContext('freeUndoUsed', ctx)) {
+  throw new Error('First undo must refund move count and mark freeUndoUsed');
+}
+fakeNow = 5150;
+if (ctx.performUndo() !== false) throw new Error('Cooldown failed to block double-tap undo');
+if (!ctx.isColorComplete(lvl, cA)) throw new Error('Cooldown-blocked undo mutated paths');
+dragCells(lvl, pathB.slice(0, 2));
+if (vm.runInContext('moves', ctx) !== 2) throw new Error('Expected 2 moves after re-drawing cB');
+fakeNow += 500;
+if (!ctx.performUndo()) throw new Error('Second undo after cooldown should revert pipes');
+if (vm.runInContext('moves', ctx) !== 2) throw new Error('Second undo must NOT refund moves');
+if (vm.runInContext(`Boolean(paths[${cB}])`, ctx)) throw new Error('Second undo failed to revert cB pipe');
+getEl('btnReset').click();
+if (vm.runInContext('moves', ctx) !== 0 || vm.runInContext('freeUndoUsed', ctx) !== false) {
+  throw new Error('Fresh reset should clear moves and allow 1 free undo on a fresh run');
+}
+fakeNow += 500;
+if (!ctx.performUndo()) throw new Error('Undoing reset should succeed');
+if (vm.runInContext('moves', ctx) !== 2 || vm.runInContext('freeUndoUsed', ctx) !== true) {
+  throw new Error('Undoing reset must restore pre-reset moves and freeUndoUsed=true');
+}
+
+// 4. Link level finger-lift continuation (mid-flow and across linked endpoint junction)
+loadPackGz('packs/links-chain-5x5.flp.gz');
+ctx.loadLevel(0);
+lvl = ctx.currentLevel();
+const [lu, lv] = lvl.linkPairs[0];
+const lc1 = lvl.sol[lu], lc2 = lvl.sol[lv];
+let lPath1 = ctx.reconstructSolutionPath(lvl, lc1);
+if (lPath1[lPath1.length - 1] !== lu) lPath1 = lPath1.slice().reverse();
+let lPath2 = ctx.reconstructSolutionPath(lvl, lc2);
+if (lPath2[0] !== lv) lPath2 = lPath2.slice().reverse();
+const splitAt = Math.max(1, Math.floor(lPath1.length / 2));
+dragCells(lvl, lPath1.slice(0, splitAt + 1));
+if (vm.runInContext('strokes', ctx) !== 1 || vm.runInContext('moves', ctx) !== 1) {
+  throw new Error('Initial partial link stroke should be 1 stroke, 1 move');
+}
+dragCells(lvl, lPath1.slice(splitAt));
+if (vm.runInContext('strokes', ctx) !== 1 || vm.runInContext('moves', ctx) !== 1) {
+  throw new Error('Continuing same color after finger lift incremented strokes/moves');
+}
+dragCells(lvl, lPath2);
+if (vm.runInContext('strokes', ctx) !== 1 || vm.runInContext('moves', ctx) !== 2) {
+  throw new Error('Continuing across link junction after finger lift should stay 1 stroke and 2 moves');
+}
+
+// 5. 3D Mobius strip rendering (uniform inradius-scaled ribbons, 0 NaN/stripe-washout, peek & active joints)
+loadPackGz('packs/mobius3d-sample.flp.gz');
+ctx.loadLevel(0);
+lvl = ctx.currentLevel();
+for (const ck of Object.keys(lvl.endpoints)) {
+  const mp = ctx.reconstructSolutionPath(lvl, Number(ck));
+  vm.runInContext(`paths[${Number(ck)}] = ${JSON.stringify(mp)};`, ctx);
+}
+for (const [yaw, pitch] of [[-0.65, 0.48], [0.5, -0.6], [1.7, 0.25]]) {
+  const mc0 = Number(Object.keys(lvl.endpoints)[0]);
+  vm.runInContext(`
+    currentLevel().graph._rotMat = makeRotMat(${yaw}, ${pitch});
+    currentLevel().graph._rotVer = (currentLevel().graph._rotVer || 0) + 1;
+    blockedColor = ${mc0};
+    isPeeking = false;
+    renderBoard();
+  `, ctx);
+  const mobHtml = getEl('layerDyn').innerHTML;
+  if (mobHtml.includes('flowBlockedStripePat') || mobHtml.includes('NaN')) {
+    throw new Error('Broken 3D Mobius SVG output at yaw=' + yaw);
+  }
+  if (!mobHtml.includes('flow-blocked-pattern')) {
+    throw new Error('Missing 3D crack pattern on blocked Mobius pipe');
+  }
+  vm.runInContext('blockedColor = -1; isPeeking = true; renderBoard();', ctx);
+  const peekHtml = getEl('layerDyn').innerHTML;
+  if (peekHtml.includes('NaN') || (peekHtml.match(/<polygon /g) || []).length < 80) {
+    throw new Error('Expected tiles + ribbons + joint caps in Mobius peek mode');
+  }
+}
+
+console.log('ALL_5_PLAYER_FIXES_OK');
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr + res.stdout
+    assert "ALL_5_PLAYER_FIXES_OK" in res.stdout

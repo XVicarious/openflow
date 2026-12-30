@@ -1058,10 +1058,16 @@
     let moves = 0;
     let strokes = 0;        // number of separate drag lines drawn
     let lastColor = -1;
+    let unlockedFlowColor = -1; // most recently active flow remains editable when lockCompleted is on
+    const UNDO_COOLDOWN_MS = 350;
+    let freeUndoUsed = false;
+    let lastUndoAt = -Infinity;
+    let undoCooldownTimer = null;
     let draggingColor = -1;
     let dragStartSnap = null;
     let dragStartColor = -1;
     let dragLastDrawnColor = -1;
+    let dragContinuesStroke = false;
     let isPeeking = false;
     let activeStepHint = null; // { color, from, to }
     let lastHintColor = -1;
@@ -2301,6 +2307,7 @@
         moves,
         strokes,
         lastColor,
+        unlockedFlowColor,
       };
     }
 
@@ -2309,6 +2316,29 @@
       moves = snap.moves;
       strokes = snap.strokes;
       lastColor = snap.lastColor;
+      unlockedFlowColor = snap.unlockedFlowColor !== undefined ? snap.unlockedFlowColor : snap.lastColor;
+    }
+
+    function syncUndoButtonUi() {
+      const btn = $('btnUndo');
+      if (!btn) return;
+      const inCooldown = history.length > 0 && (performance.now() - lastUndoAt < UNDO_COOLDOWN_MS);
+      btn.classList.toggle('opacity-50', inCooldown);
+      btn.title = !history.length
+        ? 'Nothing to undo'
+        : freeUndoUsed
+          ? 'Undo pipes (free undo already used this level — move count kept)'
+          : 'Undo last move (1 free undo available)';
+    }
+
+    function isFlowLocked(lvl, colorId) {
+      if (!lockCompleted || colorId < 0) return false;
+      const partners = lvl.mirrorAxis ? getMirrorPartners(lvl) : null;
+      const twin = partners && partners[colorId] !== undefined ? partners[colorId] : -1;
+      const complete = isColorComplete(lvl, colorId) || (twin >= 0 && isColorComplete(lvl, twin));
+      if (!complete) return false;
+      if (colorId === unlockedFlowColor || (twin >= 0 && twin === unlockedFlowColor)) return false;
+      return true;
     }
 
     function pathsEqual(a, b) {
@@ -2332,10 +2362,16 @@
       moves = 0;
       strokes = 0;
       lastColor = -1;
+      unlockedFlowColor = -1;
+      freeUndoUsed = false;
+      lastUndoAt = -Infinity;
+      clearTimeout(undoCooldownTimer);
+      undoCooldownTimer = null;
       draggingColor = -1;
       dragStartSnap = null;
       dragStartColor = -1;
       dragLastDrawnColor = -1;
+      dragContinuesStroke = false;
       warpDragState = null;
       voxelSelected = null;
       voxelDragState = null;
@@ -2583,6 +2619,7 @@
       updatePackMeta(lvl);
       updateModeButtons(hasLinks);
       updateHeaderCounters();
+      syncUndoButtonUi();
       if (typeof syncTimeTrialModeUi === 'function') syncTimeTrialModeUi();
     }
 
@@ -2822,21 +2859,48 @@
       g._seamMids = seamMids;
     }
 
-    function blockedStripePatternDef() {
-      return '<pattern id="flowBlockedStripePat" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="14" fill="#09090b" fill-opacity="0.76" /><rect x="7" width="7" height="14" fill="#ffffff" fill-opacity="0.82" /></pattern>';
+    function blockedCrackColors(hex) {
+      const h = (hex && hex[0] === '#' && hex.length >= 7) ? hex : '#a1a1aa';
+      const r = parseInt(h.slice(1, 3), 16);
+      const g = parseInt(h.slice(3, 5), 16);
+      const b = parseInt(h.slice(5, 7), 16);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      if (lum > 0.85) {
+        return { fissure: '#334155', glint: '#ffffff' };
+      }
+      const shadeF = lum > 0.65 ? 0.30 : (lum < 0.20 ? 0.15 : 0.24);
+      const fissure = shadeHexColor(h, shadeF);
+      const mixW = lum > 0.72 ? 0.36 : 0.58;
+      const hx = (v) => Math.min(255, Math.round(v)).toString(16).padStart(2, '0');
+      const glint = `#${hx(r + (255 - r) * mixW)}${hx(g + (255 - g) * mixW)}${hx(b + (255 - b) * mixW)}`;
+      return { fissure, glint };
     }
 
-    function blockedPipePatternPath(d, strokeW) {
-      if (!d) return '';
-      const w = (strokeW * 0.56).toFixed(2);
-      const dash = Math.max(6, Math.round(strokeW * 0.42));
-      return `<g class="flow-blocked-pattern" pointer-events="none"><path d="${d}" fill="none" stroke="#09090b" stroke-width="${w}" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="${dash} ${dash}" opacity="0.88" /><path d="${d}" fill="none" stroke="#ffffff" stroke-width="${w}" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="${dash} ${dash}" stroke-dashoffset="${dash}" opacity="0.92" /></g>`;
+    function blockedCrackMarkSvg(mx, my, dx, dy, pipeW, colHex, flip = 1, wrapGroup = true) {
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-3) return '';
+      const ux = dx / len, uy = dy / len;
+      const nx = -uy * flip, ny = ux * flip;
+      const r = pipeW * 0.38;
+      const { fissure, glint } = blockedCrackColors(colHex);
+      const x0 = mx - nx * r * 0.94 - ux * r * 0.28, y0 = my - ny * r * 0.94 - uy * r * 0.28;
+      const x1 = mx - nx * r * 0.22 + ux * r * 0.22, y1 = my - ny * r * 0.22 + uy * r * 0.22;
+      const x2 = mx + nx * r * 0.26 - ux * r * 0.18, y2 = my + ny * r * 0.26 - uy * r * 0.18;
+      const x3 = mx + nx * r * 0.94 + ux * r * 0.26, y3 = my + ny * r * 0.94 + uy * r * 0.26;
+      const xs = mx - nx * r * 0.58 + ux * r * 0.62, ys = my - ny * r * 0.58 + uy * r * 0.62;
+      const ox = ux * pipeW * 0.045, oy = uy * pipeW * 0.045;
+      const mainW = Math.max(1.4, pipeW * 0.108).toFixed(2);
+      const spurW = Math.max(1.05, pipeW * 0.072).toFixed(2);
+      const glintW = Math.max(1.1, pipeW * 0.068).toFixed(2);
+      const crackD = `M ${x0.toFixed(2)} ${y0.toFixed(2)} L ${x1.toFixed(2)} ${y1.toFixed(2)} L ${x2.toFixed(2)} ${y2.toFixed(2)} L ${x3.toFixed(2)} ${y3.toFixed(2)}`;
+      const glintD = `M ${(x0 + ox).toFixed(2)} ${(y0 + oy).toFixed(2)} L ${(x1 + ox).toFixed(2)} ${(y1 + oy).toFixed(2)} L ${(x2 + ox).toFixed(2)} ${(y2 + oy).toFixed(2)} L ${(x3 + ox).toFixed(2)} ${(y3 + oy).toFixed(2)}`;
+      const spurD = `M ${x1.toFixed(2)} ${y1.toFixed(2)} L ${xs.toFixed(2)} ${ys.toFixed(2)}`;
+      const inner = `<path d="${glintD}" fill="none" stroke="${glint}" stroke-width="${glintW}" stroke-linecap="round" stroke-linejoin="round" opacity="0.72" /><path d="${crackD}" fill="none" stroke="${fissure}" stroke-width="${mainW}" stroke-linecap="round" stroke-linejoin="round" opacity="0.92" /><path d="${spurD}" fill="none" stroke="${fissure}" stroke-width="${spurW}" stroke-linecap="round" opacity="0.88" />`;
+      return wrapGroup ? `<g class="flow-blocked-pattern" pointer-events="none">${inner}</g>` : inner;
     }
 
-    function blockedPipePatternLine(x1, y1, x2, y2, strokeW) {
-      const w = (strokeW * 0.56).toFixed(2);
-      const dash = Math.max(6, Math.round(strokeW * 0.42));
-      return `<g class="flow-blocked-pattern" pointer-events="none"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#09090b" stroke-width="${w}" stroke-linecap="butt" stroke-dasharray="${dash} ${dash}" opacity="0.88" /><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#ffffff" stroke-width="${w}" stroke-linecap="butt" stroke-dasharray="${dash} ${dash}" stroke-dashoffset="${dash}" opacity="0.92" /></g>`;
+    function blockedPipePatternLine(x1, y1, x2, y2, strokeW, colHex = '#a1a1aa', flip = 1) {
+      return blockedCrackMarkSvg((x1 + x2) * 0.5, (y1 + y2) * 0.5, x2 - x1, y2 - y1, strokeW, colHex, flip, true);
     }
 
     function shadeHexColor(hex, factor) {
@@ -3169,12 +3233,36 @@
       }
       const seamMid = (u, v) => (g._seamMids ? g._seamMids[wallKey(u, v)] : null);
 
-      // True 3D surface-aligned ribbon helper (paints pipes flush onto 3D faces & creases).
-      const ribbon3DPairs = (u, v, widthFrac) => {
+      // True 3D surface-aligned inradius & shared-edge mitered ribbon helpers.
+      const faceInrad3D = (fi) => {
+        if (!g._inrad3d) g._inrad3d = new Array(n).fill(0);
+        if (g._inrad3d[fi] > 0) return g._inrad3d[fi];
+        const p3 = g.mesh3d.polys3d[fi];
+        const c3 = [
+          p3.reduce((s, p) => s + p[0], 0) / p3.length,
+          p3.reduce((s, p) => s + p[1], 0) / p3.length,
+          p3.reduce((s, p) => s + p[2], 0) / p3.length,
+        ];
+        let inrad = Infinity;
+        for (let k = 0; k < p3.length; k++) {
+          const a = p3[k], b = p3[(k + 1) % p3.length];
+          const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+          const acx = c3[0] - a[0], acy = c3[1] - a[1], acz = c3[2] - a[2];
+          const abLen = Math.hypot(abx, aby, abz) || 1;
+          const crx = aby * acz - abz * acy;
+          const cry = abz * acx - abx * acz;
+          const crz = abx * acy - aby * acx;
+          const dist = Math.hypot(crx, cry, crz) / abLen;
+          if (dist < inrad) inrad = dist;
+        }
+        if (!Number.isFinite(inrad) || inrad <= 0) inrad = 0.25;
+        g._inrad3d[fi] = inrad;
+        return inrad;
+      };
+      const ribbon3DSegs = (u, v, widthFrac, overlapToPartner = false) => {
         const m = g.mesh3d;
         const pu = m.polys3d[u], pv = m.polys3d[v];
-        const edgeLen = (pts) => Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]);
-        const halfW = Math.min(edgeLen(pu), edgeLen(pv)) * 0.5 * widthFrac;
+        const halfW = Math.min(faceInrad3D(u), faceInrad3D(v)) * widthFrac;
         const avg = (pts) => [
           pts.reduce((s, p) => s + p[0], 0) / pts.length,
           pts.reduce((s, p) => s + p[1], 0) / pts.length,
@@ -3187,38 +3275,89 @@
         const mid3 = shared.length >= 2
           ? [(shared[0][0] + shared[1][0]) * 0.5, (shared[0][1] + shared[1][1]) * 0.5, (shared[0][2] + shared[1][2]) * 0.5]
           : [(cu3[0] + cv3[0]) * 0.5, (cu3[1] + cv3[1]) * 0.5, (cu3[2] + cv3[2]) * 0.5];
-        const faceQuad = (fi, a3, b3) => {
-          if (!isVis(fi)) return '';
-          const n3 = (g._effNormals3d && g._effNormals3d[fi]) || m.normals3d[fi];
+        const sideAt = (fi, a3, b3) => {
+          const n3 = m.normals3d[fi];
           const dx = b3[0] - a3[0], dy = b3[1] - a3[1], dz = b3[2] - a3[2];
-          // side = normalize(cross(normal, dir))
           let sx = n3[1] * dz - n3[2] * dy;
           let sy = n3[2] * dx - n3[0] * dz;
           let sz = n3[0] * dy - n3[1] * dx;
           const len = Math.hypot(sx, sy, sz) || 1;
-          sx = (sx / len) * halfW; sy = (sy / len) * halfW; sz = (sz / len) * halfW;
-          const pts = [
-            [a3[0] - sx, a3[1] - sy, a3[2] - sz],
-            [a3[0] + sx, a3[1] + sy, a3[2] + sz],
-            [b3[0] + sx, b3[1] + sy, b3[2] + sz],
-            [b3[0] - sx, b3[1] - sy, b3[2] - sz],
-          ].map((p) => g._proj(g._rot(p)));
-          return pts.map((p) => `${p[0]},${p[1]}`).join(' ');
+          return [(sx / len) * halfW, (sy / len) * halfW, (sz / len) * halfW];
         };
+        let su = sideAt(u, cu3, mid3);
+        let sv = sideAt(v, mid3, cv3);
+        let ev;
+        if (shared.length >= 2) {
+          const ex = shared[1][0] - shared[0][0], ey = shared[1][1] - shared[0][1], ez = shared[1][2] - shared[0][2];
+          const eLen = Math.hypot(ex, ey, ez) || 1;
+          const ehx = ex / eLen, ehy = ey / eLen, ehz = ez / eLen;
+          if (su[0] * ehx + su[1] * ehy + su[2] * ehz < 0) su = [-su[0], -su[1], -su[2]];
+          if (sv[0] * ehx + sv[1] * ehy + sv[2] * ehz < 0) sv = [-sv[0], -sv[1], -sv[2]];
+          const dux = mid3[0] - cu3[0], duy = mid3[1] - cu3[1], duz = mid3[2] - cu3[2];
+          const duLen = Math.hypot(dux, duy, duz) || 1;
+          const sinTh = Math.hypot(
+            ehy * (duz / duLen) - ehz * (duy / duLen),
+            ehz * (dux / duLen) - ehx * (duz / duLen),
+            ehx * (duy / duLen) - ehy * (dux / duLen),
+          );
+          const mw = Math.min(eLen * 0.44, halfW / Math.max(0.65, sinTh));
+          ev = [ehx * mw, ehy * mw, ehz * mw];
+        } else {
+          if (su[0] * sv[0] + su[1] * sv[1] + su[2] * sv[2] < 0) sv = [-sv[0], -sv[1], -sv[2]];
+          ev = [(su[0] + sv[0]) * 0.5, (su[1] + sv[1]) * 0.5, (su[2] + sv[2]) * 0.5];
+        }
+        const projQuad = (a3, sa, b3, sb) => [
+          [a3[0] - sa[0], a3[1] - sa[1], a3[2] - sa[2]],
+          [a3[0] + sa[0], a3[1] + sa[1], a3[2] + sa[2]],
+          [b3[0] + sb[0], b3[1] + sb[1], b3[2] + sb[2]],
+          [b3[0] - sb[0], b3[1] - sb[1], b3[2] - sb[2]],
+        ].map((p) => g._proj(g._rot(p))).map((p) => `${p[0]},${p[1]}`).join(' ');
+        const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        const uCloser = Boolean(overlapToPartner && g._faceDepth && g._faceDepth[u] >= g._faceDepth[v]);
+        const vCloser = Boolean(overlapToPartner && g._faceDepth && g._faceDepth[v] > g._faceDepth[u]);
         const out = [];
-        const q1 = faceQuad(u, cu3, mid3);
-        if (q1) out.push([u, q1]);
-        const q2 = faceQuad(v, mid3, cv3);
-        if (q2) out.push([v, q2]);
+        if (isVis(u)) {
+          const end3 = uCloser ? lerp3(mid3, cv3, 0.12) : mid3;
+          const endS = uCloser ? lerp3(ev, sv, 0.12) : ev;
+          out.push({ fi: u, pts: projQuad(cu3, su, end3, endS), a3: cu3, b3: mid3, side: su, halfW });
+        }
+        if (isVis(v)) {
+          const start3 = vCloser ? lerp3(mid3, cu3, 0.12) : mid3;
+          const startS = vCloser ? lerp3(ev, su, 0.12) : ev;
+          out.push({ fi: v, pts: projQuad(start3, startS, cv3, sv), a3: mid3, b3: cv3, side: sv, halfW });
+        }
         return out;
       };
+      const ribbon3DPairs = (u, v, widthFrac, overlapToPartner = false) =>
+        ribbon3DSegs(u, v, widthFrac, overlapToPartner).map((s) => [s.fi, s.pts]);
       const ribbon3D = (u, v, widthFrac) => ribbon3DPairs(u, v, widthFrac).map((pair) => pair[1]);
+      const blockedCrack3D = (seg, colHex, flip = 1) => {
+        const { a3, b3, side } = seg;
+        const mx = (a3[0] + b3[0]) * 0.5, my = (a3[1] + b3[1]) * 0.5, mz = (a3[2] + b3[2]) * 0.5;
+        const dx = b3[0] - a3[0], dy = b3[1] - a3[1], dz = b3[2] - a3[2];
+        const dLen = Math.hypot(dx, dy, dz) || 1;
+        const sLen = Math.hypot(side[0], side[1], side[2]) || 1;
+        const ux = (dx / dLen) * sLen, uy = (dy / dLen) * sLen, uz = (dz / dLen) * sLen;
+        const nx = side[0] * flip * 0.78, ny = side[1] * flip * 0.78, nz = side[2] * flip * 0.78;
+        const mk = (nt, ut) => g._proj(g._rot([mx + nx * nt + ux * ut, my + ny * nt + uy * ut, mz + nz * nt + uz * ut]));
+        const p0 = mk(-0.96, -0.28), p1 = mk(-0.22, 0.22), p2 = mk(0.26, -0.18), p3 = mk(0.96, 0.26);
+        const ps = mk(-0.58, 0.62);
+        const g0 = mk(-0.96, -0.16), g1 = mk(-0.22, 0.34), g2 = mk(0.26, -0.06), g3 = mk(0.96, 0.38);
+        const projW = Math.max(8, Math.hypot(p3[0] - p0[0], p3[1] - p0[1]));
+        const { fissure, glint } = blockedCrackColors(colHex);
+        const mainW = Math.max(1.3, projW * 0.14).toFixed(2);
+        const spurW = Math.max(1.0, projW * 0.095).toFixed(2);
+        const glintW = Math.max(1.0, projW * 0.09).toFixed(2);
+        const crackD = `M ${p0[0]} ${p0[1]} L ${p1[0]} ${p1[1]} L ${p2[0]} ${p2[1]} L ${p3[0]} ${p3[1]}`;
+        const glintD = `M ${g0[0]} ${g0[1]} L ${g1[0]} ${g1[1]} L ${g2[0]} ${g2[1]} L ${g3[0]} ${g3[1]}`;
+        const spurD = `M ${p1[0]} ${p1[1]} L ${ps[0]} ${ps[1]}`;
+        return `<g class="flow-blocked-pattern" pointer-events="none"><path d="${glintD}" fill="none" stroke="${glint}" stroke-width="${glintW}" stroke-linecap="round" stroke-linejoin="round" opacity="0.72" /><path d="${crackD}" fill="none" stroke="${fissure}" stroke-width="${mainW}" stroke-linecap="round" stroke-linejoin="round" opacity="0.92" /><path d="${spurD}" fill="none" stroke="${fissure}" stroke-width="${spurW}" stroke-linecap="round" opacity="0.88" /></g>`;
+      };
       const flushDot3D = (fi, widthFrac, fill, opacity = 1) => {
         if (!isVis(fi)) return '';
         const p3 = g.mesh3d.polys3d[fi];
         const n3 = (g._effNormals3d && g._effNormals3d[fi]) || g.mesh3d.normals3d[fi];
-        const edgeLen = Math.hypot(p3[1][0] - p3[0][0], p3[1][1] - p3[0][1], p3[1][2] - p3[0][2]);
-        const rad = edgeLen * 0.5 * widthFrac;
+        const rad = faceInrad3D(fi) * widthFrac;
         const c3 = [
           p3.reduce((s, p) => s + p[0], 0) / p3.length,
           p3.reduce((s, p) => s + p[1], 0) / p3.length,
@@ -3371,6 +3510,8 @@
 
       // Double-sided 3D meshes (e.g. rotatable Möbius strip): depth-sort tiles, pipes, and endpoints per-face back-to-front by cz3.
       if (isDoubleSided) {
+        const dsPipeW = 0.36;
+        const dsGlowW = 0.54;
         const drawOrder = Array.from({ length: n }, (_, i) => i).sort((a, b) => g._faceDepth[a] - g._faceDepth[b]);
         const faceTint = new Array(n).fill(null);
         const faceGlow = Array.from({ length: n }, () => []);
@@ -3384,14 +3525,18 @@
         if (isPeeking) {
           for (let i = 0; i < n; i++) {
             const v = lvl.sol[i];
-            if (v >= 0) faceTint[i] = { col: colorHex(v), op: 0.18 };
+            if (v >= 0) {
+              const col = colorHex(v);
+              faceTint[i] = { col, op: 0.18 };
+              if (!faceEp.has(i)) faceJoint[i] = { col: shadeHexColor(col, faceLightOf(i)), op: 0.78, glow: null };
+            }
           }
           for (const [u, v] of g.edges) {
             const cu = lvl.sol[u];
             if (cu >= 0 && cu === lvl.sol[v]) {
               const col = colorHex(cu);
-              for (const [fi, pts] of ribbon3DPairs(u, v, 0.30)) {
-                facePipe[fi].push({ pts, col: shadeHexColor(col, faceLightOf(fi)), op: 0.78 });
+              for (const seg of ribbon3DSegs(u, v, 0.34, true)) {
+                facePipe[seg.fi].push({ pts: seg.pts, col: shadeHexColor(col, faceLightOf(seg.fi)), op: 0.78, crack: '' });
               }
             }
           }
@@ -3400,33 +3545,45 @@
             const c = Number(cKey);
             const p = paths[c];
             if (!p || !p.length) continue;
-            const col = colorHex(c);
+            const prism = getColorPrismInfo(lvl, c);
+            const startColId = (prism && p[0] === prism.ep1) ? prism.cb : c;
+            const afterColId = (prism && p[0] === prism.ep1) ? prism.ca : (prism ? prism.cb : c);
+            const prismPos = prism ? p.indexOf(prism.cell) : -1;
             const isBlocked = blockedColor === c;
             const stealth = blindOn && draggingColor !== c && isColorComplete(lvl, c);
             const tintOp = stealth ? 0.03 : 0.18;
             const pipeOp = stealth ? 0.08 : 1;
-            for (const idx of p) faceTint[idx] = { col, op: tintOp };
+            for (let i = 0; i < p.length; i++) {
+              const idx = p[i];
+              const col = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+              faceTint[idx] = { col, op: tintOp };
+            }
             if (p.length >= 2) {
               if (draggingColor === c) {
                 for (let i = 1; i < p.length; i++) {
-                  for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.50)) {
+                  const col = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+                  for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], dsGlowW, true)) {
                     faceGlow[fi].push({ pts, col });
                   }
                 }
               }
               for (let i = 1; i < p.length; i++) {
-                for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.32)) {
-                  facePipe[fi].push({ pts, col: shadeHexColor(col, faceLightOf(fi)), op: pipeOp, blocked: isBlocked });
+                const rawCol = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+                const flip = (i & 1) ? 1 : -1;
+                for (const seg of ribbon3DSegs(p[i - 1], p[i], dsPipeW, true)) {
+                  const shadedCol = shadeHexColor(rawCol, faceLightOf(seg.fi));
+                  const crack = isBlocked ? blockedCrack3D(seg, shadedCol, flip) : '';
+                  facePipe[seg.fi].push({ pts: seg.pts, col: shadedCol, op: pipeOp, crack });
                 }
               }
               for (let i = 0; i < p.length; i++) {
-                const isEp = lvl.endpoints[c] && lvl.endpoints[c].includes(p[i]);
-                if (!isEp) faceJoint[p[i]] = { col: shadeHexColor(col, faceLightOf(p[i])), op: pipeOp, glow: draggingColor === c ? col : null, blocked: isBlocked };
+                const rawCol = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+                faceJoint[p[i]] = { col: shadeHexColor(rawCol, faceLightOf(p[i])), op: pipeOp, glow: draggingColor === c ? rawCol : null };
               }
             }
           }
         }
-        let dsOut = blockedColor >= 0 ? `<defs>${blockedStripePatternDef()}</defs>` : '';
+        let dsOut = '';
         for (const i of drawOrder) {
           dsOut += `<polygon points="${ptsStr(g.polygons[i])}" fill="${g._faceShade[i]}" fill-opacity="0.96" stroke="#3f3f46" stroke-width="2.2" stroke-linejoin="round" />`;
           if (faceTint[i]) {
@@ -3435,20 +3592,15 @@
           if (faceGlow[i].length) {
             dsOut += `<g opacity="0.24" pointer-events="none">`;
             for (const gl of faceGlow[i]) dsOut += `<polygon points="${gl.pts}" fill="${gl.col}" stroke="none" />`;
-            if (faceJoint[i] && faceJoint[i].glow) dsOut += flushDot3D(i, 0.50, faceJoint[i].glow, 1);
+            if (faceJoint[i] && faceJoint[i].glow) dsOut += flushDot3D(i, dsGlowW, faceJoint[i].glow, 1);
             dsOut += `</g>`;
+          }
+          if (faceJoint[i]) {
+            dsOut += flushDot3D(i, dsPipeW, faceJoint[i].col, faceJoint[i].op);
           }
           for (const seg of facePipe[i]) {
             dsOut += `<polygon points="${seg.pts}" fill="${seg.col}" fill-opacity="${seg.op}" stroke="none" pointer-events="none" />`;
-            if (seg.blocked) {
-              dsOut += `<polygon class="flow-blocked-pattern" points="${seg.pts}" fill="url(#flowBlockedStripePat)" stroke="none" pointer-events="none" />`;
-            }
-          }
-          if (faceJoint[i]) {
-            dsOut += flushDot3D(i, 0.32, faceJoint[i].col, faceJoint[i].op);
-            if (faceJoint[i].blocked) {
-              dsOut += flushDot3D(i, 0.24, 'url(#flowBlockedStripePat)', 1);
-            }
+            if (seg.crack) dsOut += seg.crack;
           }
           if (faceEp.has(i)) {
             dsOut += renderGraphEndpoint(faceEp.get(i), i, nowMs);
@@ -3574,7 +3726,7 @@
               }
               isoOut += `<line class="iso-shaded-pipe" data-face-idx="${i}" x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${seg.col}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" opacity="${seg.op}" />`;
               if (seg.blocked) {
-                isoOut += blockedPipePatternLine(seg.x1, seg.y1, seg.x2, seg.y2, cellScale * 0.38);
+                isoOut += blockedPipePatternLine(seg.x1, seg.y1, seg.x2, seg.y2, cellScale * 0.38, seg.col);
               }
             }
             isoOut += `</g>`;
@@ -3665,6 +3817,66 @@
           return vu ? `M ${cx(u)} ${cy(u)} L ${m[0]} ${m[1]}` : `M ${m[0]} ${m[1]} L ${cx(v)} ${cy(v)}`;
         }
         return '';
+      };
+
+      const segMidAndTangent = (u, v) => {
+        const vu = isVis(u), vv = isVis(v);
+        if (!vu && !vv) return null;
+        const m = seamMid(u, v);
+        if (m) {
+          if (vu && !vv) return { mx: (cx(u) + m[0]) * 0.5, my: (cy(u) + m[1]) * 0.5, dx: m[0] - cx(u), dy: m[1] - cy(u) };
+          if (!vu && vv) return { mx: (m[0] + cx(v)) * 0.5, my: (m[1] + cy(v)) * 0.5, dx: cx(v) - m[0], dy: cy(v) - m[1] };
+          const d1 = Math.hypot(m[0] - cx(u), m[1] - cy(u));
+          const d2 = Math.hypot(cx(v) - m[0], cy(v) - m[1]);
+          return d1 >= d2
+            ? { mx: (cx(u) + m[0]) * 0.5, my: (cy(u) + m[1]) * 0.5, dx: m[0] - cx(u), dy: m[1] - cy(u) }
+            : { mx: (m[0] + cx(v)) * 0.5, my: (m[1] + cy(v)) * 0.5, dx: cx(v) - m[0], dy: cy(v) - m[1] };
+        }
+        if (!vu || !vv) return null;
+        const arcOrigin = figure8LobeOrigins
+          ? ((u < 32 && v < 32 && (u < 16) === (v < 16)) ? figure8LobeOrigins[u < 16 ? 0 : 1] : null)
+          : ringOrigin;
+        if (isCurvedShape && arcOrigin) {
+          const [ox, oy] = arcOrigin;
+          const du = Math.hypot(cx(u) - ox, cy(u) - oy);
+          const dv = Math.hypot(cx(v) - ox, cy(v) - oy);
+          const isOval = g.shape.startsWith('oval-');
+          const au = Math.atan2(cy(u) - oy, cx(u) - ox);
+          const av = Math.atan2(cy(v) - oy, cx(v) - ox);
+          let da = av - au;
+          while (da > Math.PI) da -= 2 * Math.PI;
+          while (da < -Math.PI) da += 2 * Math.PI;
+          const dirSign = da >= 0 ? 1 : -1;
+          if (!isOval && Math.abs(du - dv) < Math.max(du, dv) * 0.12 && Math.abs(da) < Math.PI * 0.75) {
+            const r = (du + dv) * 0.5;
+            const am = au + da * 0.5;
+            return { mx: ox + r * Math.cos(am), my: oy + r * Math.sin(am), dx: -Math.sin(am) * dirSign, dy: Math.cos(am) * dirSign };
+          }
+          if (isOval && Math.abs(da) > 0.08 && Math.abs(da) < Math.PI * 0.75) {
+            const x1 = cx(u) - ox, y1 = cy(u) - oy;
+            const x2 = cx(v) - ox, y2 = cy(v) - oy;
+            const det = x1 * x1 * y2 * y2 - x2 * x2 * y1 * y1;
+            if (Math.abs(det) > 1e-3) {
+              const rx2 = det / (y2 * y2 - y1 * y1);
+              const ry2 = det / (x1 * x1 - x2 * x2);
+              if (rx2 > 10 && ry2 > 10) {
+                const rx = Math.sqrt(rx2), ry = Math.sqrt(ry2);
+                const ratio = rx / ry;
+                if (ratio > 1.1 && ratio < 2.4) {
+                  const t1 = Math.atan2(y1 / ry, x1 / rx);
+                  const t2 = Math.atan2(y2 / ry, x2 / rx);
+                  let dt = t2 - t1;
+                  while (dt > Math.PI) dt -= 2 * Math.PI;
+                  while (dt < -Math.PI) dt += 2 * Math.PI;
+                  const tm = t1 + dt * 0.5;
+                  const sgn = dt >= 0 ? 1 : -1;
+                  return { mx: ox + rx * Math.cos(tm), my: oy + ry * Math.sin(tm), dx: -rx * Math.sin(tm) * sgn, dy: ry * Math.cos(tm) * sgn };
+                }
+              }
+            }
+          }
+        }
+        return { mx: (cx(u) + cx(v)) * 0.5, my: (cy(u) + cy(v)) * 0.5, dx: cx(v) - cx(u), dy: cy(v) - cy(u) };
       };
 
       const isOverBridgeSeg = (u, v) => {
@@ -3787,7 +3999,6 @@
           const col = colorHex(startColId);
           const isBlocked = blockedColor === c;
           if (g.mesh3d) {
-            if (isBlocked) out += `<defs>${blockedStripePatternDef()}</defs>`;
             // Unified glow silhouette group: ribbon + rounded head + endpoint halos blend seamlessly with zero overlap seams.
             if (draggingColor === c) {
               out += `<g opacity="0.24" pointer-events="none">`;
@@ -3811,12 +4022,15 @@
               out += `</g>`;
             }
             const meshOp = stealth ? 0.06 : 1;
+            let meshCracks = '';
             for (let i = 1; i < p.length; i++) {
               const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
-              for (const [fi, pts] of ribbon3DPairs(p[i - 1], p[i], 0.32)) {
-                out += `<polygon class="mesh3d-shaded-pipe" data-face-idx="${fi}" points="${pts}" fill="${shadeHexColor(segHex, faceLightOf(fi))}" fill-opacity="${meshOp}" stroke="none" pointer-events="none" />`;
+              const flip = (i & 1) ? 1 : -1;
+              for (const seg of ribbon3DSegs(p[i - 1], p[i], 0.32)) {
+                const shadedCol = shadeHexColor(segHex, faceLightOf(seg.fi));
+                out += `<polygon class="mesh3d-shaded-pipe" data-face-idx="${seg.fi}" points="${seg.pts}" fill="${shadedCol}" fill-opacity="${meshOp}" stroke="none" pointer-events="none" />`;
                 if (isBlocked) {
-                  out += `<polygon class="flow-blocked-pattern" points="${pts}" fill="url(#flowBlockedStripePat)" stroke="none" pointer-events="none" />`;
+                  meshCracks += blockedCrack3D(seg, shadedCol, flip);
                 }
               }
             }
@@ -3826,31 +4040,49 @@
               if (isEp) continue;
               const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
               out += flushDot3D(p[i], 0.32, shadeHexColor(segHex, faceLightOf(p[i])), meshOp);
-              if (isBlocked) {
-                out += flushDot3D(p[i], 0.24, 'url(#flowBlockedStripePat)', 1);
-              }
             }
+            if (meshCracks) out += meshCracks;
           } else {
+            // Merge consecutive connected steps on the same layer & color into one continuous SVG path
+            // so curved arcs (ring/oval/figure8), corners, glows, and crack warnings join seamlessly.
+            const runs = [];
+            let curRun = null;
             for (let i = 1; i < p.length; i++) {
               const u = p[i - 1], v = p[i];
               const sp = segPath(u, v);
-              if (!sp) continue;
+              if (!sp) { curRun = null; continue; }
               const segHex = colorHex((prism && prismPos >= 0 && i > prismPos) ? afterColId : startColId);
+              const bucket = isOverBridgeSeg(u, v)
+                ? 'bridge'
+                : ((hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) ? 'over' : 'base');
+              const startPrefix = `M ${cx(u)} ${cy(u)} `;
+              const canAppend = Boolean(curRun && curRun.lastNode === u && curRun.bucket === bucket && curRun.segHex === segHex && sp.startsWith(startPrefix));
+              if (canAppend) {
+                curRun.d += ' ' + sp.slice(startPrefix.length);
+                curRun.lastNode = v;
+              } else {
+                curRun = { bucket, segHex, d: sp, lastNode: v, cracks: '' };
+                runs.push(curRun);
+              }
+              if (isBlocked) {
+                const mt = segMidAndTangent(u, v);
+                if (mt) {
+                  curRun.cracks += blockedCrackMarkSvg(mt.mx, mt.my, mt.dx, mt.dy, cellScale * 0.38, segHex, (i & 1) ? 1 : -1, false);
+                }
+              }
+            }
+            for (const run of runs) {
               let segSvg = '';
               if (draggingColor === c) {
-                segSvg += `<path d="${sp}" fill="none" stroke="${segHex}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+                segSvg += `<path d="${run.d}" fill="none" stroke="${run.segHex}" stroke-width="${cellScale * 0.56}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
               }
-              segSvg += `<path d="${sp}" fill="none" stroke="${segHex}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
-              if (isBlocked) {
-                segSvg += blockedPipePatternPath(sp, cellScale * 0.38);
+              segSvg += `<path d="${run.d}" fill="none" stroke="${run.segHex}" stroke-width="${cellScale * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+              if (run.cracks) {
+                segSvg += `<g class="flow-blocked-pattern" pointer-events="none">${run.cracks}</g>`;
               }
-              if (isOverBridgeSeg(u, v)) {
-                bridgeOverOut += segSvg;
-              } else if (hasOverpass && ((g.layerZ[u] || 0) > 0 || (g.layerZ[v] || 0) > 0)) {
-                overDyn += segSvg;
-              } else {
-                out += segSvg;
-              }
+              if (run.bucket === 'bridge') bridgeOverOut += segSvg;
+              else if (run.bucket === 'over') overDyn += segSvg;
+              else out += segSvg;
             }
           }
         }
@@ -4421,11 +4653,15 @@
           const pipeOpAttr = stealth ? ' opacity="0.06"' : '';
           const isActive = draggingColor === c;
 
-          const buildSubPath = (fromIdx, toIdx) => {
+          const buildSubPath = (fromIdx, toIdx, colId) => {
             let d = `M ${cx(p[fromIdx])} ${cy(p[fromIdx])}`;
             let hasSeg = false;
+            let cracks = '';
+            const crackCol = colorHex(colId);
+            const pipeW = cell * 0.38;
             for (let i = fromIdx + 1; i <= toIdx; i++) {
               const prev = p[i - 1], cur = p[i];
+              const flip = (i & 1) ? 1 : -1;
               if (voxel) {
                 const z1 = voxelCoords(lvl, prev)[0];
                 const z2 = voxelCoords(lvl, cur)[0];
@@ -4448,31 +4684,42 @@
                   const ex2 = c2 === 0 ? pad - 30 : pad + cols * cell + 30;
                   d += ` L ${ex1} ${cy(prev)} M ${ex2} ${cy(cur)} L ${cx(cur)} ${cy(cur)}`;
                   hasSeg = true;
+                  if (blockedColor === c) {
+                    cracks += blockedCrackMarkSvg((cx(prev) + ex1) * 0.5, cy(prev), ex1 - cx(prev), 0, pipeW, crackCol, flip, false);
+                    cracks += blockedCrackMarkSvg((ex2 + cx(cur)) * 0.5, cy(cur), cx(cur) - ex2, 0, pipeW, crackCol, -flip, false);
+                  }
                 } else if ((r1 === 0 && r2 === rows - 1) || (r2 === 0 && r1 === rows - 1)) {
                   const ey1 = r1 === 0 ? pad - 30 : pad + rows * cell + 30;
                   const ey2 = r2 === 0 ? pad - 30 : pad + rows * cell + 30;
                   d += ` L ${cx(prev)} ${ey1} M ${cx(cur)} ${ey2} L ${cx(cur)} ${cy(cur)}`;
                   hasSeg = true;
+                  if (blockedColor === c) {
+                    cracks += blockedCrackMarkSvg(cx(prev), (cy(prev) + ey1) * 0.5, 0, ey1 - cy(prev), pipeW, crackCol, flip, false);
+                    cracks += blockedCrackMarkSvg(cx(cur), (ey2 + cy(cur)) * 0.5, 0, cy(cur) - ey2, pipeW, crackCol, -flip, false);
+                  }
                 } else {
                   d += ` M ${cx(cur)} ${cy(cur)}`;
                 }
               } else {
                 d += ` L ${cx(cur)} ${cy(cur)}`;
                 hasSeg = true;
+                if (blockedColor === c) {
+                  cracks += blockedCrackMarkSvg((cx(prev) + cx(cur)) * 0.5, (cy(prev) + cy(cur)) * 0.5, cx(cur) - cx(prev), cy(cur) - cy(prev), pipeW, crackCol, flip, false);
+                }
               }
             }
-            return hasSeg ? d : '';
+            return { d: hasSeg ? d : '', cracks };
           };
 
-          const emitPipe = (d, colId) => {
-            if (!d) return;
+          const emitPipe = (sub, colId) => {
+            if (!sub.d) return;
             const col = colorHex(colId);
             if (isActive) {
-              out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.54}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
+              out += `<path d="${sub.d}" fill="none" stroke="${col}" stroke-width="${cell * 0.54}" stroke-linecap="round" stroke-linejoin="round" opacity="0.24" />`;
             }
-            out += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
-            if (blockedColor === c) {
-              out += blockedPipePatternPath(d, cell * 0.38);
+            out += `<path d="${sub.d}" fill="none" stroke="${col}" stroke-width="${cell * 0.38}" stroke-linecap="round" stroke-linejoin="round"${pipeOpAttr} />`;
+            if (blockedColor === c && sub.cracks) {
+              out += `<g class="flow-blocked-pattern" pointer-events="none">${sub.cracks}</g>`;
             }
           };
 
@@ -4480,8 +4727,8 @@
             const prev = p[prismPos - 1], cur = p[prismPos], next = p[prismPos + 1];
             const canGrad = !voxel && !isWarpBetween(lvl, prev, cur) && !isWarpBetween(lvl, cur, next);
             if (canGrad) {
-              emitPipe(buildSubPath(0, prismPos - 1), startColId);
-              emitPipe(buildSubPath(prismPos + 1, p.length - 1), afterColId);
+              emitPipe(buildSubPath(0, prismPos - 1, startColId), startColId);
+              emitPipe(buildSubPath(prismPos + 1, p.length - 1, afterColId), afterColId);
               const startHex = colorHex(startColId);
               const afterHex = colorHex(afterColId);
               const midHex = mixHexColors(startHex, afterHex);
@@ -4492,15 +4739,15 @@
               out += makeGradLine(prev, cur, startHex, midHex, cell * 0.38, pipeOpAttr);
               out += makeGradLine(cur, next, midHex, afterHex, cell * 0.38, pipeOpAttr);
               if (blockedColor === c) {
-                out += blockedPipePatternLine(cx(prev), cy(prev), cx(cur), cy(cur), cell * 0.38);
-                out += blockedPipePatternLine(cx(cur), cy(cur), cx(next), cy(next), cell * 0.38);
+                out += blockedPipePatternLine(cx(prev), cy(prev), cx(cur), cy(cur), cell * 0.38, mixHexColors(startHex, midHex), 1);
+                out += blockedPipePatternLine(cx(cur), cy(cur), cx(next), cy(next), cell * 0.38, mixHexColors(midHex, afterHex), -1);
               }
             } else {
-              emitPipe(buildSubPath(0, prismPos), startColId);
-              emitPipe(buildSubPath(prismPos, p.length - 1), afterColId);
+              emitPipe(buildSubPath(0, prismPos, startColId), startColId);
+              emitPipe(buildSubPath(prismPos, p.length - 1, afterColId), afterColId);
             }
           } else {
-            emitPipe(buildSubPath(0, p.length - 1), startColId);
+            emitPipe(buildSubPath(0, p.length - 1, startColId), startColId);
           }
         }
       }
@@ -4785,11 +5032,13 @@
             hitPortal = vPortals.find((vp) => vp.target === idx) || null;
           }
           if (hitPortal) {
-            if (lockCompleted && isColorComplete(lvl, activeVoxel.color)) {
+            if (isFlowLocked(lvl, activeVoxel.color)) {
               triggerBlockFeedback(activeVoxel.color);
               return;
             }
             const preDragSnap = snapshotState();
+            const prevLastP = lastColor >= 0 ? preDragSnap.paths[lastColor] : null;
+            dragContinuesStroke = strokes > 0 && activeVoxel.color === lastColor && Boolean(prevLastP && prevLastP.length >= 2);
             if (!paths[activeVoxel.color] || !paths[activeVoxel.color].length) {
               paths[activeVoxel.color] = [activeVoxel.cell];
             }
@@ -4799,6 +5048,7 @@
             const stepped = trySingleStep(lvl, hitPortal.target);
             const curP = paths[draggingColor];
             const curHead = (curP && curP.length) ? curP[curP.length - 1] : activeVoxel.cell;
+            if (curP && curP.length >= 2) unlockedFlowColor = draggingColor;
             dragLastDrawnColor = (curP && curP.length >= 2) ? draggingColor : -1;
             voxelSelected = isColorComplete(lvl, draggingColor) ? null : { color: draggingColor, cell: curHead };
             voxelDragState = {
@@ -4834,6 +5084,7 @@
         strokes = 0;
         moves = 0;
         lastColor = -1;
+        unlockedFlowColor = -1;
         if (color < 0) {
           draggingColor = -1;
           playPlop('block');
@@ -4844,10 +5095,14 @@
       }
 
       const preDragSnap = snapshotState();
+      const prevLastPath = lastColor >= 0 ? preDragSnap.paths[lastColor] : null;
+      const prevLastComplete = lastColor >= 0 && isColorComplete(lvl, lastColor);
+      const linkingActive = flowLinking || oneStroke;
+      let continuesCurrentStroke = false;
       if (color >= 0) {
         const now = performance.now();
         const twin = partners && partners[color] !== undefined ? partners[color] : -1;
-        if (!oneStroke && idx === lastTapCell && now - lastTapTime < 320 && paths[color] && paths[color].length > 1) {
+        if (!oneStroke && !isFlowLocked(lvl, color) && idx === lastTapCell && now - lastTapTime < 320 && paths[color] && paths[color].length > 1) {
           history.push(snapshotState());
           delete paths[color];
           if (twin >= 0) delete paths[twin];
@@ -4861,9 +5116,19 @@
         }
         lastTapCell = idx;
         lastTapTime = now;
-        if (lockCompleted && (isColorComplete(lvl, color) || (twin >= 0 && isColorComplete(lvl, twin)))) {
+        if (isFlowLocked(lvl, color)) {
           triggerBlockFeedback(color);
           return;
+        }
+        if (strokes > 0 && Array.isArray(prevLastPath) && prevLastPath.length >= 2) {
+          if (color === lastColor && prevLastPath.includes(idx)) {
+            continuesCurrentStroke = true;
+          } else if (linkingActive && prevLastComplete && Array.isArray(lvl.linkPairs) && lvl.linkPairs.length) {
+            const prevTip = prevLastPath[prevLastPath.length - 1];
+            if (lvl.linkPairs.some(([lu, lv]) => (lu === idx && lv === prevTip) || (lv === idx && lu === prevTip))) {
+              continuesCurrentStroke = true;
+            }
+          }
         }
         paths[color] = [idx];
         if (twin >= 0) {
@@ -4892,19 +5157,24 @@
         }
         if (color < 0) return;
         const twin = partners && partners[color] !== undefined ? partners[color] : -1;
-        if (lockCompleted && (isColorComplete(lvl, color) || (twin >= 0 && isColorComplete(lvl, twin)))) {
+        if (isFlowLocked(lvl, color)) {
           triggerBlockFeedback(color);
           return;
+        }
+        if (strokes > 0 && color === lastColor && Array.isArray(prevLastPath) && prevLastPath.length >= 2 && prevLastPath.includes(idx)) {
+          continuesCurrentStroke = true;
         }
         paths[color] = paths[color].slice(0, startIdx + 1);
         if (twin >= 0) {
           paths[twin] = paths[color].map((u) => mirrorCellIdx(lvl, u));
         }
         draggingColor = color;
+        if (paths[color].length >= 2) unlockedFlowColor = color;
       }
 
       dragStartSnap = preDragSnap;
       dragStartColor = draggingColor;
+      dragContinuesStroke = continuesCurrentStroke;
       dragLastDrawnColor = (paths[draggingColor] && paths[draggingColor].length >= 2) ? draggingColor : -1;
       if (isVoxelGrid(lvl)) {
         const vl = getVoxelLayout(lvl);
@@ -5070,7 +5340,10 @@
       if (isMirror) trimOtherColorsAt(twin, mIdx, mAxis);
       p.push(idx);
       if (isMirror) tp.push(mIdx);
-      if (p.length >= 2) dragLastDrawnColor = draggingColor;
+      if (p.length >= 2) {
+        dragLastDrawnColor = draggingColor;
+        unlockedFlowColor = draggingColor;
+      }
 
       const justConnected = !wasConnected && isEndpointsConnected(lvl, draggingColor);
       const justCompleted = !wasComplete && isColorComplete(lvl, draggingColor);
@@ -5551,12 +5824,14 @@
       const startColor = dragStartColor;
       const finalColor = draggingColor;
       const lastDrawnColor = dragLastDrawnColor;
+      const continuesStroke = dragContinuesStroke;
       const preReleaseHead = (paths[finalColor] && paths[finalColor].length)
         ? paths[finalColor][paths[finalColor].length - 1]
         : -1;
       dragStartSnap = null;
       dragStartColor = -1;
       dragLastDrawnColor = -1;
+      dragContinuesStroke = false;
       draggingColor = -1;
       warpDragState = null;
       voxelDragState = null;
@@ -5585,11 +5860,14 @@
       if (changed) {
         if (snap) history.push(snap);
         if (committedColor >= 0) {
-          strokes++;
+          if (!continuesStroke || strokes === 0) {
+            strokes++;
+          }
           if (startColor !== lastColor) {
             moves++;
           }
           lastColor = committedColor;
+          unlockedFlowColor = committedColor;
         }
       }
 
@@ -5974,13 +6252,58 @@
     $('btnNext').addEventListener('click', () => { if (!timeTrialActive) loadLevel(levelIdx + 1); });
     $('btnNextSolved').addEventListener('click', () => loadLevel(levelIdx + 1));
     $('btnReplay').addEventListener('click', () => loadLevel(levelIdx));
+    function performUndo() {
+      const now = performance.now();
+      if (now - lastUndoAt < UNDO_COOLDOWN_MS) return false;
+      if (!history.length) return false;
+      lastUndoAt = now;
+      const snap = history.pop();
+      if (snap.fromReset) {
+        restoreState(snap);
+        freeUndoUsed = Boolean(snap.freeUndoUsed);
+      } else if (!freeUndoUsed) {
+        freeUndoUsed = true;
+        restoreState(snap);
+      } else {
+        const keptMoves = moves;
+        const keptStrokes = strokes;
+        restoreState(snap);
+        moves = keptMoves;
+        strokes = keptStrokes;
+      }
+      draggingColor = -1;
+      dragStartSnap = null;
+      dragStartColor = -1;
+      dragLastDrawnColor = -1;
+      dragContinuesStroke = false;
+      warpDragState = null;
+      voxelSelected = null;
+      voxelDragState = null;
+      solved = false;
+      $('solvedBanner').classList.add('hidden');
+      $('solvedBanner').classList.remove('flex');
+      renderBoard();
+      updateStats();
+      clearTimeout(undoCooldownTimer);
+      undoCooldownTimer = setTimeout(() => {
+        undoCooldownTimer = null;
+        syncUndoButtonUi();
+      }, UNDO_COOLDOWN_MS + 10);
+      return true;
+    }
+
     $('btnReset').addEventListener('click', () => {
       if (Object.keys(paths).length === 0) return;
-      history.push(snapshotState());
+      const preResetSnap = snapshotState();
+      preResetSnap.fromReset = true;
+      preResetSnap.freeUndoUsed = freeUndoUsed;
+      history.push(preResetSnap);
       paths = {};
       moves = 0;
       strokes = 0;
       lastColor = -1;
+      unlockedFlowColor = -1;
+      freeUndoUsed = false;
       warpDragState = null;
       voxelSelected = null;
       voxelDragState = null;
@@ -5991,20 +6314,7 @@
       updateStats();
     });
     $('btnUndo').addEventListener('click', () => {
-      if (!history.length) return;
-      restoreState(history.pop());
-      draggingColor = -1;
-      dragStartSnap = null;
-      dragStartColor = -1;
-      dragLastDrawnColor = -1;
-      warpDragState = null;
-      voxelSelected = null;
-      voxelDragState = null;
-      solved = false;
-      $('solvedBanner').classList.add('hidden');
-      $('solvedBanner').classList.remove('flex');
-      renderBoard();
-      updateStats();
+      performUndo();
     });
     $('btnHint').addEventListener('click', giveHint);
     $('btnPeek').addEventListener('click', () => {
