@@ -252,6 +252,9 @@ def sort_levels_by_difficulty(
             key=lambda i: _compute_v2_level_fun_score(dec["levels"][i], dec["topologies"]),
         )
         return [levels[i] for i in order]
+    warp_counts = {len(lvl.get("warps") or []) for lvl in levels}
+    if len(warp_counts) > 1:
+        return sorted(levels, key=lambda lvl: (len(lvl.get("warps") or []), compute_fun_score(lvl)))
     return sorted(levels, key=compute_fun_score)
 
 
@@ -606,6 +609,7 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
         "wall_count": ("wall_count", None),
         "warp_mode": ("warp_mode", "none"),
         "warp_count": ("warp_count", None),
+        "warp_step": ("warp_step", 30),
         "link_mode": ("link_mode", "none"),
         "link_count": ("link_count", None),
         "max_solutions_to_find": ("max_solutions_to_find", 2),
@@ -1636,13 +1640,13 @@ def _build_presets() -> dict[str, PresetSpec]:
         specs.append(
             PresetSpec(
                 f"warps-h-{n}x{n}",
-                f"Warps H {n}x{n}",
+                f"Warps {n}x{n}",
                 "A",
                 150,
                 "warps",
-                ("warps", "horizontal", f"{n}x{n}"),
+                ("warps", "progressive", f"{n}x{n}"),
                 "grid",
-                {"rows": n, "cols": n, "warp_mode": "horizontal"},
+                {"rows": n, "cols": n, "warp_mode": "progressive"},
             )
         )
 
@@ -1745,7 +1749,7 @@ def _build_presets() -> dict[str, PresetSpec]:
                 "walls",
                 ("walls", "warps", "6x6"),
                 "grid",
-                {"rows": 6, "cols": 6, "wall_mode": "courtyard", "warp_mode": "horizontal"},
+                {"rows": 6, "cols": 6, "wall_mode": "courtyard", "warp_mode": "progressive"},
             ),
             PresetSpec(
                 "interval-5x8",

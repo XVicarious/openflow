@@ -83,6 +83,7 @@ from openflow.geometry import (
     normalize_walls,
     normalize_warps,
     parse_color_range,
+    progressive_warp_count,
     touches_own_path_illegally,
     verify_bridge_solution,
     verify_solution_paths,
@@ -154,6 +155,7 @@ __all__ = [
     "normalize_walls",
     "normalize_warps",
     "parse_color_range",
+    "progressive_warp_count",
     "sat_available",
     "save_levels_file",
     "should_skip_cached",
@@ -322,6 +324,7 @@ def _parse_generation_config(cfg: dict) -> dict:
     wall_count = int(cfg["wall_count"]) if cfg.get("wall_count") is not None else None
     warp_mode = str(cfg.get("warp_mode", "none")).lower()
     warp_count = int(cfg["warp_count"]) if cfg.get("warp_count") is not None else None
+    warp_step = max(1, int(cfg.get("warp_step", 30) or 30))
     link_mode = str(cfg.get("link_mode", "none")).lower()
     link_count = int(cfg["link_count"]) if cfg.get("link_count") is not None else None
     return {
@@ -357,6 +360,7 @@ def _parse_generation_config(cfg: dict) -> dict:
         "wall_count": wall_count,
         "warp_mode": warp_mode,
         "warp_count": warp_count,
+        "warp_step": warp_step,
         "link_mode": link_mode,
         "link_count": link_count,
         "rkey": color_rules_key(
@@ -571,9 +575,68 @@ def generate_levels(
     wall_count = pc["wall_count"]
     warp_mode = pc["warp_mode"]
     warp_count = pc["warp_count"]
+    warp_step = pc["warp_step"]
     link_mode = pc["link_mode"]
     link_count = pc["link_count"]
     rkey = pc["rkey"]
+
+    # FlowFree-style progressive warps: ramp warp portal count every `warp_step` levels (1..30 -> 1, 31..60 -> 2, ...)
+    if warp_mode == "progressive" and warp_count is None and num_levels > 0:
+        bands: list[tuple[int, int]] = []
+        for idx in range(num_levels):
+            wc = progressive_warp_count(idx, rows, cols, step_levels=warp_step)
+            if bands and bands[-1][0] == wc:
+                bands[-1] = (wc, bands[-1][1] + 1)
+            else:
+                bands.append((wc, 1))
+        pack_id = normalize_pack_id(output_file) if output_file else rkey
+        owns_prog_session = False
+        prog_session: CacheSession | None = cache_session
+        if prog_session is None and use_cache and cache_file is not None:
+            prog_session = CacheSession(
+                pack_id=pack_id,
+                cache_path=cache_file,
+                enabled=True,
+                ignore_emitted=ignore_cache_accepted,
+            )
+            owns_prog_session = True
+        try:
+            all_results: list[dict] = []
+            running_keys: set[str] = set(existing_keys or ())
+            t0_prog = time.perf_counter()
+            rem_levels = num_levels
+            for band_idx, (wc, band_n) in enumerate(bands):
+                band_cfg = dict(cfg)
+                band_cfg["warp_mode"] = "progressive"
+                band_cfg["warp_count"] = wc
+                band_cfg["num_levels"] = band_n
+                if base_seed is not None:
+                    band_cfg["seed"] = int(base_seed) + band_idx * 1009
+                if max_seconds and float(max_seconds) > 0 and rem_levels > 0:
+                    elapsed = time.perf_counter() - t0_prog
+                    rem_sec = max(0.0, float(max_seconds) - elapsed)
+                    if rem_sec <= 0.0:
+                        break
+                    band_cfg["max_seconds"] = rem_sec * (band_n / rem_levels)
+                band_lvls = generate_levels(
+                    band_cfg,
+                    existing_keys=running_keys,
+                    ignore_cache_accepted=ignore_cache_accepted,
+                    cache_session=prog_session,
+                )
+                for item in band_lvls:
+                    item["level"] = len(all_results) + 1
+                    all_results.append(item)
+                    dk = item.get("dedupe_key")
+                    if isinstance(dk, str):
+                        running_keys.add(dk)
+                rem_levels -= band_n
+                if len(band_lvls) < band_n:
+                    break
+            return all_results
+        finally:
+            if owns_prog_session and prog_session is not None:
+                prog_session.close()
 
     board_key = grid_board_key(rows, cols, fill_all=fill_all, mode="standard")
     pack_id = normalize_pack_id(output_file) if output_file else rkey
@@ -1283,17 +1346,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     board_group.add_argument(
         "--warp-mode",
-        choices=("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges"),
+        choices=("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges", "progressive"),
         type=str.lower,
         default=_UNSET,
-        help="Override border warp mode: 'none', 'horizontal', 'vertical', 'torus', or 'edges' (warp_mode).",
+        help="Override border warp mode: 'none', 'horizontal', 'vertical', 'torus', 'edges', or 'progressive' (warp_mode).",
     )
     board_group.add_argument(
         "--warp-count",
         type=_parse_optional_int,
         default=_UNSET,
         metavar="N|none",
-        help="Override target warp portal count for 'edges' mode (warp_count).",
+        help="Override target warp portal count for 'edges'/'progressive' modes (warp_count).",
+    )
+    board_group.add_argument(
+        "--warp-step",
+        type=int,
+        default=_UNSET,
+        metavar="N",
+        help="Levels per warp-count tier in 'progressive' warp mode (default: 30).",
     )
     board_group.add_argument(
         "--link-mode",
@@ -1463,6 +1533,7 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
         "wall_count",
         "warp_mode",
         "warp_count",
+        "warp_step",
         "link_mode",
         "link_count",
         "num_levels",
@@ -1538,10 +1609,12 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
         raise ValueError("wall_mode must be one of: none, random, courtyard")
     if merged.get("wall_count") is not None and int(merged["wall_count"]) < 0:
         raise ValueError("wall_count must be >= 0 or null")
-    if str(merged.get("warp_mode", "none")).lower() not in ("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges"):
-        raise ValueError("warp_mode must be one of: none, horizontal, vertical, torus, mobius, klein, edges")
+    if str(merged.get("warp_mode", "none")).lower() not in ("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges", "progressive"):
+        raise ValueError("warp_mode must be one of: none, horizontal, vertical, torus, mobius, klein, edges, progressive")
     if merged.get("warp_count") is not None and int(merged["warp_count"]) < 0:
         raise ValueError("warp_count must be >= 0 or null")
+    if merged.get("warp_step") is not None and int(merged["warp_step"]) < 1:
+        raise ValueError("warp_step must be >= 1")
     if str(merged.get("link_mode", "none")).lower() not in ("none", "pairs", "chain", "loop", "multi_loop", "single_line"):
         raise ValueError("link_mode must be one of: none, pairs, chain, loop, multi_loop, single_line")
     if merged.get("link_count") is not None and int(merged["link_count"]) < 0:

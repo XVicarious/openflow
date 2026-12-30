@@ -112,7 +112,7 @@ class GenJobReq(BaseModel):
     uniqueness: str = Field(default="unique", pattern=r"^(any|unique|multi)$")
     wall_mode: str = Field(default="none", pattern=r"^(none|random|courtyard)$")
     wall_count: int | None = Field(default=None, ge=0, le=200)
-    warp_mode: str = Field(default="none", pattern=r"^(none|horizontal|vertical|torus|mobius|klein|edges)$")
+    warp_mode: str = Field(default="none", pattern=r"^(none|horizontal|vertical|torus|mobius|klein|edges|progressive)$")
     warp_count: int | None = Field(default=None, ge=0, le=200)
     link_mode: str = Field(default="none", pattern=r"^(none|pairs|chain|loop|multi_loop|single_line)$")
     link_count: int | None = Field(default=None, ge=0, le=200)

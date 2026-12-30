@@ -1535,3 +1535,56 @@ const stub = () => ({ textContent:'', innerHTML:'', value:'', style:{}, dataset:
 """
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr + res.stdout
+
+
+def test_progressive_warps_difficulty_curve_and_variety() -> None:
+    from openflow import cli_registry
+
+    # 1. FlowFree 30-level warp ramp: 1 warp for 0..29, 2 for 30..59, 3 for 60..89, 4 for 90..119, 5 for 120..149
+    counts = [geometry.progressive_warp_count(i, 5, 5, step_levels=30) for i in (0, 29, 30, 59, 60, 89, 90, 119, 120, 149)]
+    assert counts == [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+
+    # 2. Direction & position variety on 1-warp and 2-warp draws
+    rng = random.Random(2026)
+    seen_dirs_1: set[str] = set()
+    seen_pos_1: set[tuple[int, int]] = set()
+    for _ in range(30):
+        w = geometry.generate_warps(6, 6, "progressive", 1, rng)
+        assert len(w) == 1
+        u, v = w[0]
+        is_h = {u % 6, v % 6} == {0, 5}
+        seen_dirs_1.add("h" if is_h else "v")
+        seen_pos_1.add((u, v))
+    assert seen_dirs_1 == {"h", "v"}
+    assert len(seen_pos_1) >= 6
+
+    seen_mix_2: set[tuple[int, int]] = set()
+    for _ in range(40):
+        w2 = geometry.generate_warps(6, 6, "progressive", 2, rng)
+        assert len(w2) == 2
+        nh = sum(1 for u, v in w2 if {u % 6, v % 6} == {0, 5})
+        seen_mix_2.add((nh, 2 - nh))
+    assert (1, 1) in seen_mix_2
+    assert len(seen_mix_2) >= 2
+
+    # 3. End-to-end progressive generation + difficulty sort preserves warp-count tiers
+    lvls = cli_registry.run_grid(
+        {
+            "rows": 5,
+            "cols": 5,
+            "warp_mode": "progressive",
+            "warp_step": 2,
+            "count": 6,
+            "seed": 42,
+            "workers": 1,
+            "solver": "dfs",
+            "use_cache": False,
+        }
+    )
+    assert [len(lv["warps"]) for lv in lvls] == [1, 1, 2, 2, 3, 3]
+    for lv in lvls:
+        sol0 = lv["solutions"][0]
+        assert any(sol0[p1[0]][p1[1]] == sol0[p2[0]][p2[1]] >= 0 for p1, p2 in lv["warps"])
+    ordered = cli_registry.sort_levels_by_difficulty(lvls)
+    assert [len(lv["warps"]) for lv in ordered] == [1, 1, 2, 2, 3, 3]
+    assert cli_registry.PRESETS["warps-h-5x5"].params["warp_mode"] == "progressive"

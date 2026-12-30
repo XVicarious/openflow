@@ -120,6 +120,93 @@ def normalize_warps(
     return sorted(out)
 
 
+def progressive_warp_count(
+    level_index: int,
+    rows: int,
+    cols: int,
+    *,
+    step_levels: int = 30,
+) -> int:
+    """Return target warp count for 0-based `level_index` (1 for 0..29, 2 for 30..59, ...)."""
+    h_cap = rows if cols >= 3 else 0
+    v_cap = cols if rows >= 3 else 0
+    total_cap = h_cap + v_cap
+    if total_cap <= 0:
+        return 0
+    # Leave at least 2 enclosed perimeter segments on normal grids so high tiers don't collapse to full torus
+    reasonable_cap = max(1, min(total_cap, max(1, rows + cols - 2)))
+    tier = 1 + max(0, int(level_index)) // max(1, int(step_levels))
+    return min(reasonable_cap, tier)
+
+
+def _pick_varied_axis_warps(
+    pool: list[WallEdge],
+    k: int,
+    rng: random.Random,
+) -> list[WallEdge]:
+    """Sample `k` boundary warps along one axis with varied spacing and edge/interior positions."""
+    if k <= 0 or not pool:
+        return []
+    if k >= len(pool):
+        return list(pool)
+    if k == 1:
+        return [rng.choice(pool)]
+    n = len(pool)
+    # 60% of the time prefer wider positional spread (avoiding clumped adjacent portals); 40% uniform
+    if n >= 2 * k - 1 and rng.random() < 0.6:
+        best_idxs: list[int] | None = None
+        best_score = (-1, -1)
+        for _ in range(6):
+            cand = sorted(rng.sample(range(n), k))
+            min_gap = min(cand[i + 1] - cand[i] for i in range(k - 1))
+            span = cand[-1] - cand[0]
+            score = (min_gap, span)
+            if score > best_score:
+                best_score = score
+                best_idxs = cand
+        if best_idxs is not None:
+            return [pool[i] for i in best_idxs]
+    return rng.sample(pool, k)
+
+
+def _sample_varied_warps(
+    h_warps: list[WallEdge],
+    v_warps: list[WallEdge],
+    target: int,
+    rng: random.Random,
+) -> list[WallEdge]:
+    """Sample `target` warps across horizontal and vertical boundaries with varied directions & positions."""
+    total_pool = len(h_warps) + len(v_warps)
+    if total_pool <= 0 or target <= 0:
+        return []
+    k = min(target, total_pool)
+    if not v_warps:
+        nh, nv = k, 0
+    elif not h_warps:
+        nh, nv = 0, k
+    elif k == 1:
+        # Equal 50/50 horizontal vs vertical chance regardless of rectangular aspect ratio
+        nh, nv = (1, 0) if rng.random() < 0.5 else (0, 1)
+    else:
+        roll = rng.random()
+        if roll < 0.22 and len(h_warps) >= k:
+            nh, nv = k, 0
+        elif roll < 0.44 and len(v_warps) >= k:
+            nh, nv = 0, k
+        else:
+            min_nh = max(1, k - len(v_warps))
+            max_nh = min(k - 1, len(h_warps))
+            if min_nh <= max_nh:
+                nh = rng.randint(min_nh, max_nh)
+                nv = k - nh
+            elif len(h_warps) >= k:
+                nh, nv = k, 0
+            else:
+                nh, nv = 0, k
+    chosen = _pick_varied_axis_warps(h_warps, nh, rng) + _pick_varied_axis_warps(v_warps, nv, rng)
+    return sorted(chosen)
+
+
 def generate_warps(
     rows: int,
     cols: int,
@@ -127,7 +214,7 @@ def generate_warps(
     warp_count: int | None,
     rng: random.Random,
 ) -> list[WallEdge]:
-    """Generate border warp portal pairs for 'horizontal', 'vertical', 'torus', 'mobius', 'klein', or 'edges'."""
+    """Generate border warp portal pairs for 'horizontal', 'vertical', 'torus', 'mobius', 'klein', 'edges', or 'progressive'."""
     m = mode.lower()
     if m == "none" or (rows < 3 and cols < 3):
         return []
@@ -155,13 +242,10 @@ def generate_warps(
         return sorted(set(h_mobius))
     if m == "klein":
         return sorted(set(h_mobius + v_warps))
-    if m == "edges":
-        pool = h_warps + v_warps
-        if not pool:
-            return []
-        target = warp_count if (warp_count is not None and warp_count > 0) else max(2, (rows + cols) // 4)
-        target = min(target, len(pool))
-        return sorted(rng.sample(pool, target))
+    if m in ("edges", "progressive"):
+        default_cnt = 1 if m == "progressive" else max(2, (rows + cols) // 4)
+        target = warp_count if (warp_count is not None and warp_count > 0) else default_cnt
+        return _sample_varied_warps(h_warps, v_warps, target, rng)
     return []
 
 

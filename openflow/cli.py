@@ -238,11 +238,12 @@ def build_cli_parser() -> argparse.ArgumentParser:
     p_grid.add_argument("--wall-count", type=fg._parse_optional_int, default=fg._UNSET)
     p_grid.add_argument(
         "--warp-mode",
-        choices=("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges"),
+        choices=("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges", "progressive"),
         type=str.lower,
         default=None,
     )
     p_grid.add_argument("--warp-count", type=fg._parse_optional_int, default=fg._UNSET)
+    p_grid.add_argument("--warp-step", type=int, default=None, help="Levels per warp-count tier in progressive mode (default: 30).")
     p_grid.add_argument(
         "--link-mode",
         choices=("none", "pairs", "chain", "loop", "multi_loop", "single_line"),

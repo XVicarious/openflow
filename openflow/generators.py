@@ -1916,6 +1916,14 @@ def _roll_partition_worker(
     if part is None:
         return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": gen_capped}
     sol_grid, endpoints = part
+    if warps and str(warp_mode).lower() == "progressive":
+        uses_warp = any(
+            sol_grid[u // cols][u % cols] >= 0
+            and sol_grid[u // cols][u % cols] == sol_grid[v // cols][v % cols]
+            for u, v in warps
+        )
+        if not uses_warp:
+            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
     links: list[WallEdge] = []
     if links_preset is not None:
         links = links_preset
