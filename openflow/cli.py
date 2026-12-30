@@ -349,17 +349,46 @@ def build_cli_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--plain", action="store_true", help="Force plain stdlib output.")
 
     # 13. cache
-    p_cache = sub.add_parser("cache", help="Inspect, seed, clear-pack, or optimize the static SQLite generation cache.")
+    p_cache = sub.add_parser("cache", help="Inspect and manage solve, emitted, and artifact caches.")
     cache_sub = p_cache.add_subparsers(dest="cache_action", metavar="<action>", required=True)
 
-    p_cstats = cache_sub.add_parser("stats", help="Display solve_cache and emitted_corpus statistics.")
+    p_cstats = cache_sub.add_parser("stats", help="Display solve, emitted, and artifact statistics.")
     p_cstats.add_argument("--cache-file", default=None, help="Optional SQLite cache DB path.")
+    p_cstats.add_argument("--artifact-dir", default=None, help="Optional content-addressed artifact directory.")
     p_cstats.add_argument("--json", action="store_true", help="Output JSON.")
 
     p_cseed = cache_sub.add_parser("seed-packs", help="Seed emitted_corpus from existing .flp(.gz) packs.")
     p_cseed.add_argument("packs_dir", nargs="?", default="packs", help="Directory containing .flp(.gz) packs.")
     p_cseed.add_argument("--replace", action="store_true", help="Replace existing corpus rows per seeded pack.")
     p_cseed.add_argument("--cache-file", default=None, help="Optional SQLite cache DB path.")
+
+    p_cseed_artifacts = cache_sub.add_parser(
+        "seed-artifacts", help="Import solution-witness candidates from existing .flp(.gz) packs."
+    )
+    p_cseed_artifacts.add_argument("packs_dir", nargs="?", default="packs", help="Directory containing pack files.")
+    p_cseed_artifacts.add_argument("--replace", action="store_true", help="Replace artifacts sourced from each pack.")
+    p_cseed_artifacts.add_argument("--cache-file", default=None, help="Optional SQLite cache DB path.")
+    p_cseed_artifacts.add_argument("--artifact-dir", default=None, help="Optional content-addressed artifact directory.")
+
+    p_c_artifacts = cache_sub.add_parser("artifacts", help="List artifact metadata without loading payloads.")
+    p_c_artifacts.add_argument("--mode", default=None, help="Filter by generator mode.")
+    p_c_artifacts.add_argument("--rows", type=int, default=None)
+    p_c_artifacts.add_argument("--cols", type=int, default=None)
+    p_c_artifacts.add_argument("--include-unverified", action="store_true")
+    p_c_artifacts.add_argument("--limit", type=int, default=100)
+    p_c_artifacts.add_argument("--cache-file", default=None, help="Optional SQLite cache DB path.")
+    p_c_artifacts.add_argument("--artifact-dir", default=None, help="Optional content-addressed artifact directory.")
+    p_c_artifacts.add_argument("--json", action="store_true", help="Output JSON.")
+
+    p_cclear_artifacts = cache_sub.add_parser("clear-artifacts", help="Remove artifacts imported from a source pack.")
+    p_cclear_artifacts.add_argument("source_id", help="Source pack ID or filename.")
+    p_cclear_artifacts.add_argument("--cache-file", default=None, help="Optional SQLite cache DB path.")
+    p_cclear_artifacts.add_argument("--artifact-dir", default=None, help="Optional content-addressed artifact directory.")
+
+    p_cclear_artifact = cache_sub.add_parser("clear-artifact", help="Remove one artifact and its unreferenced payload.")
+    p_cclear_artifact.add_argument("artifact_hash", help="64-character SHA-256 artifact hash.")
+    p_cclear_artifact.add_argument("--cache-file", default=None, help="Optional SQLite cache DB path.")
+    p_cclear_artifact.add_argument("--artifact-dir", default=None, help="Optional content-addressed artifact directory.")
 
     p_cclear = cache_sub.add_parser("clear-pack", help="Remove a pack's emitted_corpus rows while keeping solve_cache intact.")
     p_cclear.add_argument("pack_id", help="Pack ID or filename (e.g. `standard-6x6`).")
@@ -483,7 +512,7 @@ def _handle_list(args: argparse.Namespace) -> int:
 
 def _handle_cache(args: argparse.Namespace) -> int:
     action = args.cache_action
-    db = StaticCacheDB(args.cache_file)
+    db = StaticCacheDB(args.cache_file, artifact_dir=getattr(args, "artifact_dir", None))
     try:
         if action == "stats":
             st = db.stats()
@@ -505,11 +534,52 @@ def _handle_cache(args: argparse.Namespace) -> int:
                     f"generator_runs:    {st['generator_runs_total']:,} run(s) across "
                     f"{st['generator_presets']} preset(s)"
                 )
+                print(
+                    f"artifacts:         {st['artifact_total']:,} stored "
+                    f"({st['artifact_verified']:,} witness-verified), "
+                    f"{st['artifact_payload_bytes']:,} indexed payload bytes"
+                )
             return 0
         if action == "seed-packs":
             seeded = db.seed_packs(args.packs_dir, replace=bool(args.replace))
             total = sum(seeded.values())
             print(f"Seeded {total:,} level(s) across {len(seeded)} pack(s) from {args.packs_dir}.")
+            return 0
+        if action == "seed-artifacts":
+            imported = db.seed_artifacts_from_packs(args.packs_dir, replace=bool(args.replace))
+            total = sum(imported.values())
+            print(
+                f"Imported {total:,} artifact candidate(s) across {len(imported)} pack(s) "
+                f"from {args.packs_dir}."
+            )
+            return 0
+        if action == "artifacts":
+            entries = db.find_artifacts(
+                mode=args.mode,
+                rows=args.rows,
+                cols=args.cols,
+                verified_only=not args.include_unverified,
+                limit=args.limit,
+            )
+            if args.json:
+                print(json.dumps(entries, indent=2))
+            else:
+                for entry in entries:
+                    print(
+                        f"{entry['artifact_hash']}  {entry['rows']}x{entry['cols']} "
+                        f"{entry['mode']}  {entry['validation_status']} "
+                        f"proof={entry['proof_status']}  uses={entry['use_count']}"
+                    )
+                print(f"{len(entries)} artifact(s)")
+            return 0
+        if action == "clear-artifacts":
+            source_id = normalize_pack_id(args.source_id)
+            removed = db.remove_artifacts(source_id=source_id)
+            print(f"Removed {removed:,} artifact(s) sourced only from {source_id!r}.")
+            return 0
+        if action == "clear-artifact":
+            removed = db.remove_artifacts(artifact_hash=args.artifact_hash)
+            print(f"Removed {removed:,} artifact(s).")
             return 0
         if action == "clear-pack":
             removed = db.clear_pack(args.pack_id)

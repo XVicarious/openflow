@@ -156,6 +156,84 @@ def test_wizard_interactive_prompt(tmp_path: Path) -> None:
     assert out_p.is_file()
 
 
+def test_artifact_cache_cli_seed_list_stats_and_clear(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packs_dir = tmp_path / "artifact-packs"
+    packs_dir.mkdir()
+    level = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "fill_all": False,
+        "forbid_self_touch": True,
+        "puzzle": [[0, -1, 0], [-1, -1, -1], [1, -1, 1]],
+        "solutions": [[[0, 0, 0], [-1, -1, -1], [1, 1, 1]]],
+    }
+    with gzip.open(packs_dir / "tiny.flp.gz", "wb") as stream:
+        stream.write(pack.encode_pack_v2([level], title="Tiny", fill_all=False, forbid_self_touch=True))
+
+    cache_db = tmp_path / "artifact-cli.db"
+    artifact_dir = tmp_path / "artifact-cli-files"
+    assert cli.run_cli(
+        [
+            "cache",
+            "seed-artifacts",
+            str(packs_dir),
+            "--cache-file",
+            str(cache_db),
+            "--artifact-dir",
+            str(artifact_dir),
+        ]
+    ) == 0
+    assert "Imported 1 artifact candidate" in capsys.readouterr().out
+
+    assert cli.run_cli(
+        [
+            "cache",
+            "artifacts",
+            "--rows",
+            "3",
+            "--cols",
+            "3",
+            "--cache-file",
+            str(cache_db),
+            "--artifact-dir",
+            str(artifact_dir),
+            "--json",
+        ]
+    ) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert len(listed) == 1
+    assert listed[0]["validation_status"] == "verified"
+
+    assert cli.run_cli(
+        [
+            "cache",
+            "stats",
+            "--cache-file",
+            str(cache_db),
+            "--artifact-dir",
+            str(artifact_dir),
+            "--json",
+        ]
+    ) == 0
+    assert json.loads(capsys.readouterr().out)["artifact_total"] == 1
+
+    assert cli.run_cli(
+        [
+            "cache",
+            "clear-artifacts",
+            "tiny.flp.gz",
+            "--cache-file",
+            str(cache_db),
+            "--artifact-dir",
+            str(artifact_dir),
+        ]
+    ) == 0
+    assert "Removed 1 artifact" in capsys.readouterr().out
+
+
 def test_build_v1_packs_dry_run_and_mini_pipeline(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

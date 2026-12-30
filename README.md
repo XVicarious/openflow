@@ -50,6 +50,19 @@ uv run flow-pack --inspect packs/levels.flp.gz
 uv run flow-pack --manifest packs/
 ```
 
+### Experimental reusable artifact cache
+
+The static cache can catalog full puzzle candidates from existing packs. Artifacts are stored as compressed, content-addressed files with searchable metadata in SQLite; imported solution witnesses do **not** prove uniqueness. Standard grid witnesses are checked with the existing path verifier, while other modes remain unverified and are omitted from the default listing. No generator uses these seeds automatically yet.
+
+```bash
+uv run flow-gen cache seed-artifacts packs/
+uv run flow-gen cache artifacts --rows 6 --cols 6
+uv run flow-gen cache stats
+uv run flow-gen cache clear-artifacts standard-6x6
+```
+
+`CacheSession.find_artifact_seeds_for()` and `get_artifact_seed()` expose opt-in retrieval to generator code. Every retrieved or transformed candidate still needs the applicable validation and uniqueness checks.
+
 ### Host on GitHub Pages
 
 `flow_player.html` automatically fetches `./packs/manifest.json` when served over HTTP(S), shows all hosted packs in the **Packs** picker, remembers the last played pack in `localStorage`, and supports direct links via `?pack=<id-or-url>`.

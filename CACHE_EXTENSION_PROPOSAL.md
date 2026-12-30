@@ -6,6 +6,12 @@ Item 12, “Unified Static SQLite Generation Cache,” is present on the updated
 
 The extension targets reuse of generated material for larger, more constrained, or mechanically richer puzzles. It is intentionally not an implementation plan for every optimization idea: first establish whether storing reusable artifacts improves generation throughput and puzzle quality.
 
+## Experimental implementation status
+
+The first slice is implemented on this branch: SQLite artifact metadata, compressed SHA-256-addressed level payloads, import from existing packs, filtered metadata lookup, hash-checked retrieval, source-aware cleanup, statistics, and `CacheSession` seed-access methods. `flow-gen cache seed-artifacts`, `artifacts`, `clear-artifacts`, and `clear-artifact` expose basic catalog operations.
+
+Imported artifacts record proof status as `unknown`; a solution witness is not a uniqueness proof. Only standard grid witnesses checked by the existing path verifier are marked `verified`. Other modes remain `unverified` and are excluded from default artifact listings. Generator code can opt into the `CacheSession` retrieval API, but no generator consumes artifacts automatically yet. Motif composition and persistent search-state caching remain deferred.
+
 ## Goals
 
 - Reuse verified puzzles and useful structural seeds across runs and generator modes.

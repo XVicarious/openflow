@@ -65,9 +65,15 @@ def test_two_layer_without_rowid_schema_and_pragmas(tmp_path: Path) -> None:
             "SELECT name, sql FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
         table_sql = {name: sql for name, sql in rows}
-        assert set(table_sql) == {"solve_cache", "emitted_corpus", "generator_runs"}
-        for name, sql in table_sql.items():
-            assert "WITHOUT ROWID" in sql.upper(), f"{name} missing WITHOUT ROWID"
+        assert {
+            "solve_cache",
+            "emitted_corpus",
+            "generator_runs",
+            "artifacts",
+            "artifact_sources",
+        } <= set(table_sql)
+        for name in ("solve_cache", "emitted_corpus", "generator_runs", "artifacts", "artifact_sources"):
+            assert "WITHOUT ROWID" in table_sql[name].upper(), f"{name} missing WITHOUT ROWID"
 
         jmode = str(db.conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
         assert jmode == "wal"
@@ -204,6 +210,91 @@ def test_batched_queries_seed_packs_clear_pack_and_optimize(tmp_path: Path) -> N
 
         opt = db.optimize()
         assert opt["after_bytes"] > 0
+    finally:
+        db.close()
+
+
+def test_artifact_catalog_content_addressing_validation_and_source_cleanup(tmp_path: Path) -> None:
+    db = cache.StaticCacheDB(
+        tmp_path / "artifact_cache.db",
+        artifact_dir=tmp_path / "artifacts",
+    )
+    level = {
+        "rows": 3,
+        "cols": 3,
+        "num_colors": 2,
+        "fill_all": False,
+        "forbid_self_touch": True,
+        "puzzle": [[0, -1, 0], [-1, -1, -1], [1, -1, 1]],
+        "solutions": [[[0, 0, 0], [-1, -1, -1], [1, 1, 1]]],
+    }
+    try:
+        digest = db.add_artifact(
+            level,
+            source_id="pack-a",
+            generator_version="test-generator-1",
+            quality={"fun_score": 4.25},
+        )
+        assert len(digest) == 64
+        assert db.add_artifact(level, source_id="pack-b") == digest
+
+        entries = db.find_artifacts(rows=3, cols=3)
+        assert len(entries) == 1
+        assert entries[0]["validation_status"] == "verified"
+        assert entries[0]["proof_status"] == "unknown"
+        assert entries[0]["generator_version"] == "test-generator-1"
+        assert entries[0]["quality"] == {"fun_score": 4.25}
+        assert db.get_artifact(digest) == level
+        assert db.find_artifacts()[0]["use_count"] == 1
+        session = cache.CacheSession(db=db)
+        assert session.find_artifact_seeds_for(level)[0]["artifact_hash"] == digest
+        assert session.get_artifact_seed(digest) == level
+        session.close()
+
+        assert db.remove_artifacts(source_id="pack-a") == 0
+        assert db.get_artifact(digest) == level
+        assert db.remove_artifacts(artifact_hash=digest) == 1
+        assert db.get_artifact(digest) is None
+
+        digest = db.add_artifact(level, source_id="pack-b")
+        assert db.remove_artifacts(source_id="pack-b") == 1
+        assert db.get_artifact(digest) is None
+
+        with pytest.raises(ValueError, match="solution witness"):
+            db.add_artifact({**level, "solutions": []})
+    finally:
+        db.close()
+
+
+def test_artifact_retrieval_rejects_modified_payload_and_filters_unverified(
+    tmp_path: Path,
+) -> None:
+    artifacts_dir = tmp_path / "artifact-files"
+    db = cache.StaticCacheDB(tmp_path / "artifact_cache.db", artifact_dir=artifacts_dir)
+    level = {
+        "rows": 2,
+        "cols": 2,
+        "num_colors": 1,
+        "mode": "one_stroke",
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": [[0, -1], [-1, 0]],
+        "solutions": [[[0, 0], [-1, -1]]],
+    }
+    try:
+        digest = db.add_artifact(level, source_id="mode-pack")
+        assert db.find_artifacts() == []
+        assert len(db.find_artifacts(verified_only=False)) == 1
+        hinted = {**level, "mode": "standard", "length_hints": {"0": 2}}
+        hinted_digest = db.add_artifact(hinted, source_id="hinted-pack")
+        candidates = db.find_artifacts(verified_only=False)
+        assert {candidate["validation_status"] for candidate in candidates} == {"unverified"}
+
+        artifact_path = artifacts_dir / "sha256" / digest[:2] / f"{digest}.json.gz"
+        artifact_path.write_bytes(gzip.compress(b"{}"))
+        with pytest.raises(RuntimeError, match="hash check"):
+            db.get_artifact(digest)
+        assert db.get_artifact(hinted_digest) == hinted
     finally:
         db.close()
 

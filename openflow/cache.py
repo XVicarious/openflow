@@ -20,7 +20,9 @@ import json
 import logging
 import os
 import sqlite3
+import tempfile
 import time
+import zlib
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -59,6 +61,8 @@ _SOLVE_FLAG_LEGACY_NOT_MULTI = 0x80
 _BATCH_QUERY_CHUNK = 256
 _DEFAULT_FLUSH_BATCH = 128
 _MEMO_LIMIT = 16384
+_ARTIFACT_SCHEMA_VERSION = 1
+_ARTIFACT_HASH_SIZE = 64
 
 
 def blake2b_16(payload: bytes | str) -> bytes:
@@ -637,20 +641,31 @@ def evaluate_cached_solve(
 
 
 class StaticCacheDB:
-    """Two-layer ``WITHOUT ROWID`` SQLite generation cache with batched queries."""
+    """SQLite generation cache with batched solve lookups and artifact metadata."""
 
-    def __init__(self, db_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        db_path: str | Path | None = None,
+        *,
+        artifact_dir: str | Path | None = None,
+    ) -> None:
         resolved = resolve_cache_path(db_path)
         _assert_not_static_cache_in_tests(resolved)
         self.is_memory = resolved == ":memory:"
         if self.is_memory:
             self.path = Path(":memory:")
             connect_target = ":memory:"
+            self.artifact_dir = Path(artifact_dir).expanduser().resolve() if artifact_dir else None
         else:
             p = Path(resolved)
             p.parent.mkdir(parents=True, exist_ok=True)
             self.path = p
             connect_target = str(p)
+            self.artifact_dir = (
+                Path(artifact_dir).expanduser().resolve()
+                if artifact_dir is not None
+                else p.with_suffix("").with_name(f"{p.stem}_artifacts").resolve()
+            )
 
         self.conn = sqlite3.connect(connect_target, timeout=30.0)
         self._configure_pragmas()
@@ -692,9 +707,475 @@ class StaticCacheDB:
                 preset_key TEXT PRIMARY KEY,
                 run_count INT NOT NULL DEFAULT 0
             ) WITHOUT ROWID;
+
+            CREATE TABLE IF NOT EXISTS artifacts (
+                artifact_hash TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                schema_version INT NOT NULL,
+                generator_version TEXT NOT NULL,
+                payload_path TEXT NOT NULL,
+                payload_bytes INT NOT NULL,
+                raw_bytes INT NOT NULL,
+                rows INT NOT NULL,
+                cols INT NOT NULL,
+                mode TEXT NOT NULL,
+                topology_key BLOB NOT NULL,
+                rules_key BLOB NOT NULL,
+                validation_status TEXT NOT NULL,
+                proof_status TEXT NOT NULL,
+                quality_json TEXT NOT NULL,
+                created_at INT NOT NULL,
+                last_used_at INT NOT NULL,
+                use_count INT NOT NULL DEFAULT 0
+            ) WITHOUT ROWID;
+
+            CREATE INDEX IF NOT EXISTS idx_artifacts_compatibility
+                ON artifacts (mode, rows, cols, topology_key, rules_key, validation_status);
+
+            CREATE TABLE IF NOT EXISTS artifact_sources (
+                artifact_hash TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                added_at INT NOT NULL,
+                PRIMARY KEY (artifact_hash, source_id),
+                FOREIGN KEY (artifact_hash) REFERENCES artifacts (artifact_hash) ON DELETE CASCADE
+            ) WITHOUT ROWID;
+
+            CREATE INDEX IF NOT EXISTS idx_artifact_sources_source_id
+                ON artifact_sources (source_id);
             """
         )
+        self.conn.execute("PRAGMA foreign_keys=ON;")
         self.conn.commit()
+
+    @staticmethod
+    def _artifact_metadata(level: Mapping[str, Any]) -> dict[str, Any]:
+        rows = int(level["rows"])
+        cols = int(level["cols"])
+        if rows < 1 or cols < 1:
+            raise ValueError("Artifact dimensions must be positive")
+
+        payload_keys = {"puzzle", "solutions", "metrics", "level", "title", "sig", "attempt", "seed"}
+        rule_data = {
+            str(key): value
+            for key, value in level.items()
+            if key not in payload_keys and key not in {"rows", "cols"}
+        }
+        topology_fields = (
+            "board_kind",
+            "edges",
+            "polygons",
+            "blocked",
+            "walls",
+            "edge_walls",
+            "warps",
+            "links",
+            "bridges",
+        )
+        topology_data = {
+            key: level[key]
+            for key in topology_fields
+            if key in level
+        }
+        mode = str(level.get("mode") or "standard")
+        return {
+            "rows": rows,
+            "cols": cols,
+            "mode": mode,
+            "topology_key": blake2b_16(
+                json.dumps(
+                    {"rows": rows, "cols": cols, **topology_data},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=True,
+                    allow_nan=False,
+                )
+            ),
+            "rules_key": blake2b_16(
+                json.dumps(
+                    rule_data,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=True,
+                    allow_nan=False,
+                )
+            ),
+        }
+
+    @classmethod
+    def artifact_compatibility_keys(
+        cls, level: Mapping[str, Any]
+    ) -> tuple[int, int, str, bytes, bytes]:
+        """Return dimensions, mode, topology key, and rule key for seed lookup."""
+        metadata = cls._artifact_metadata(level)
+        return (
+            metadata["rows"],
+            metadata["cols"],
+            metadata["mode"],
+            metadata["topology_key"],
+            metadata["rules_key"],
+        )
+
+    @staticmethod
+    def _validate_artifact_witness(level: Mapping[str, Any]) -> str:
+        solutions = level.get("solutions")
+        if not isinstance(solutions, list) or not solutions:
+            raise ValueError("Artifact must include at least one solution witness")
+        puzzle = level.get("puzzle")
+        solution = solutions[0]
+        if not isinstance(puzzle, list) or not isinstance(solution, list):
+            raise ValueError("Artifact puzzle and solution witness must be grids")
+
+        mode = str(level.get("mode") or "standard")
+        supported_grid_fields = {
+            "rows",
+            "cols",
+            "num_colors",
+            "fill_all",
+            "forbid_self_touch",
+            "puzzle",
+            "solutions",
+            "metrics",
+            "level",
+            "title",
+            "sig",
+            "attempt",
+            "seed",
+            "mode",
+            "walls",
+            "warps",
+            "links",
+            "blocked",
+        }
+        if (
+            level.get("board_kind") == "topology"
+            or "edges" in level
+            or level.get("bridges")
+            or mode not in ("", "standard", "grid")
+            or set(level) - supported_grid_fields
+        ):
+            return "unverified"
+
+        rows, cols = int(level["rows"]), int(level["cols"])
+        ok, reason = verify_solution_paths(
+            solution,
+            puzzle,
+            rows,
+            cols,
+            bool(level.get("fill_all", True)),
+            bool(level.get("forbid_self_touch", True)),
+            walls=level.get("walls"),
+            warps=level.get("warps"),
+            links=level.get("links"),
+            blocked=level.get("blocked"),
+        )
+        if not ok:
+            raise ValueError(f"Invalid artifact solution witness: {reason}")
+        return "verified"
+
+    def _artifact_file(self, payload_path: str) -> Path:
+        if self.artifact_dir is None:
+            raise RuntimeError(
+                "Artifact storage requires a persistent cache database or an explicit artifact_dir"
+            )
+        relative = Path(payload_path)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise RuntimeError("Invalid artifact payload path in cache metadata")
+        root = self.artifact_dir.resolve()
+        target = (root / relative).resolve()
+        if root not in target.parents:
+            raise RuntimeError("Artifact payload path escapes the configured artifact directory")
+        return target
+
+    def add_artifact(
+        self,
+        level: Mapping[str, Any],
+        *,
+        source_id: str = "manual",
+        kind: str = "puzzle",
+        generator_version: str = "unknown",
+        quality: Mapping[str, Any] | None = None,
+        proof_status: str = "unknown",
+        commit: bool = True,
+    ) -> str:
+        """Store a puzzle candidate as a compressed content-addressed JSON artifact.
+
+        ``proof_status`` is provenance supplied by the caller; a stored witness is
+        not itself evidence of uniqueness or a complete solution count.
+        """
+        if kind != "puzzle":
+            raise ValueError("Only complete puzzle artifacts are supported currently")
+        if not proof_status:
+            raise ValueError("proof_status must be a non-empty label")
+        metadata = self._artifact_metadata(level)
+        validation_status = self._validate_artifact_witness(level)
+        raw = json.dumps(
+            dict(level),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("utf-8")
+        artifact_hash = hashlib.sha256(raw).hexdigest()
+        compressed = gzip.compress(raw, mtime=0)
+        payload_path = f"sha256/{artifact_hash[:2]}/{artifact_hash}.json.gz"
+        target = self._artifact_file(payload_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existing_valid = False
+        if target.is_file():
+            try:
+                existing_valid = (
+                    hashlib.sha256(gzip.decompress(target.read_bytes())).hexdigest() == artifact_hash
+                )
+            except (OSError, EOFError, zlib.error):
+                existing_valid = False
+        if not existing_valid:
+            fd, temp_name = tempfile.mkstemp(prefix=f".{artifact_hash}.", dir=target.parent)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(compressed)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temp_name, target)
+            finally:
+                if os.path.exists(temp_name):
+                    os.unlink(temp_name)
+
+        now = int(time.time())
+        quality_json = json.dumps(
+            dict(quality or {}),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        )
+        self.conn.execute(
+            """
+            INSERT INTO artifacts (
+                artifact_hash, kind, schema_version, payload_path, payload_bytes, raw_bytes,
+                generator_version, rows, cols, mode, topology_key, rules_key, validation_status,
+                proof_status, quality_json, created_at, last_used_at, use_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            ON CONFLICT(artifact_hash) DO UPDATE SET
+                last_used_at = artifacts.last_used_at
+            """,
+            (
+                artifact_hash,
+                kind,
+                _ARTIFACT_SCHEMA_VERSION,
+                payload_path,
+                len(compressed),
+                len(raw),
+                str(generator_version),
+                metadata["rows"],
+                metadata["cols"],
+                metadata["mode"],
+                sqlite3.Binary(metadata["topology_key"]),
+                sqlite3.Binary(metadata["rules_key"]),
+                validation_status,
+                proof_status,
+                quality_json,
+                now,
+                now,
+            ),
+        )
+        self.conn.execute(
+            "INSERT OR IGNORE INTO artifact_sources (artifact_hash, source_id, added_at) VALUES (?, ?, ?)",
+            (artifact_hash, str(source_id), now),
+        )
+        if commit:
+            self.conn.commit()
+        return artifact_hash
+
+    def get_artifact(self, artifact_hash: str) -> dict[str, Any] | None:
+        """Load and hash-verify an artifact payload, updating its reuse metadata."""
+        if (
+            len(artifact_hash) != _ARTIFACT_HASH_SIZE
+            or any(ch not in "0123456789abcdef" for ch in artifact_hash)
+        ):
+            raise ValueError("artifact_hash must be a lowercase SHA-256 hex digest")
+        row = self.conn.execute(
+            "SELECT payload_path FROM artifacts WHERE artifact_hash = ?",
+            (artifact_hash,),
+        ).fetchone()
+        if row is None:
+            return None
+        path = self._artifact_file(str(row[0]))
+        try:
+            raw = gzip.decompress(path.read_bytes())
+        except (OSError, EOFError, zlib.error) as exc:
+            raise RuntimeError(f"Unable to read cached artifact {artifact_hash}: {exc}") from exc
+        if hashlib.sha256(raw).hexdigest() != artifact_hash:
+            raise RuntimeError(f"Cached artifact {artifact_hash} failed its content hash check")
+        try:
+            level = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Cached artifact {artifact_hash} contains invalid JSON") from exc
+        if not isinstance(level, dict):
+            raise RuntimeError(f"Cached artifact {artifact_hash} is not a level object")
+        self.conn.execute(
+            "UPDATE artifacts SET last_used_at = ?, use_count = use_count + 1 WHERE artifact_hash = ?",
+            (int(time.time()), artifact_hash),
+        )
+        self.conn.commit()
+        return level
+
+    def find_artifacts(
+        self,
+        *,
+        mode: str | None = None,
+        rows: int | None = None,
+        cols: int | None = None,
+        topology_key: bytes | None = None,
+        rules_key: bytes | None = None,
+        verified_only: bool = True,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Find compatible artifact metadata without loading payloads."""
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        clauses: list[str] = []
+        params: list[Any] = []
+        for column, value in (
+            ("mode", mode),
+            ("rows", rows),
+            ("cols", cols),
+            ("topology_key", topology_key),
+            ("rules_key", rules_key),
+        ):
+            if value is not None:
+                clauses.append(f"{column} = ?")
+                if column.endswith("_key"):
+                    if not isinstance(value, bytes):
+                        raise TypeError(f"{column} must be bytes")
+                    params.append(sqlite3.Binary(value))
+                else:
+                    params.append(value)
+        if verified_only:
+            clauses.append("validation_status = 'verified'")
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows_out = self.conn.execute(
+            f"""
+            SELECT artifact_hash, kind, generator_version, rows, cols, mode, topology_key, rules_key,
+                   validation_status, proof_status, quality_json, payload_bytes,
+                   created_at, last_used_at, use_count
+            FROM artifacts
+            {where_sql}
+            ORDER BY use_count DESC, created_at DESC
+            LIMIT ?
+            """,
+            (*params, int(limit)),
+        )
+        return [
+            {
+                "artifact_hash": str(row[0]),
+                "kind": str(row[1]),
+                "generator_version": str(row[2]),
+                "rows": int(row[3]),
+                "cols": int(row[4]),
+                "mode": str(row[5]),
+                "topology_key": bytes(row[6]).hex(),
+                "rules_key": bytes(row[7]).hex(),
+                "validation_status": str(row[8]),
+                "proof_status": str(row[9]),
+                "quality": json.loads(str(row[10])),
+                "payload_bytes": int(row[11]),
+                "created_at": int(row[12]),
+                "last_used_at": int(row[13]),
+                "use_count": int(row[14]),
+            }
+            for row in rows_out
+        ]
+
+    def seed_artifacts_from_packs(
+        self,
+        packs_dir: str | Path = "packs",
+        *,
+        replace: bool = False,
+    ) -> dict[str, int]:
+        """Import pack levels with solution witnesses into the artifact catalog."""
+        from openflow.pack import _decode_pack_to_dicts, decode_pack
+
+        pdir = Path(packs_dir)
+        if not pdir.is_dir():
+            raise FileNotFoundError(f"Packs directory not found: {pdir.resolve()}")
+        pack_files = sorted(
+            path
+            for path in pdir.iterdir()
+            if path.is_file() and (path.name.endswith(".flp.gz") or path.name.endswith(".flp"))
+        )
+        imported: dict[str, int] = {}
+        from openflow.pack import compute_fun_score
+
+        for pack_file in pack_files:
+            pack_id = normalize_pack_id(pack_file.name)
+            raw_pack = gzip.decompress(pack_file.read_bytes()) if pack_file.name.endswith(".gz") else pack_file.read_bytes()
+            levels = _decode_pack_to_dicts(decode_pack(raw_pack))
+            if replace:
+                self.remove_artifacts(source_id=pack_id)
+            count = 0
+            for level in levels:
+                quality: dict[str, Any] = {}
+                metrics = level.get("metrics")
+                if isinstance(metrics, Mapping):
+                    quality.update(metrics)
+                try:
+                    quality.setdefault("fun_score", compute_fun_score(level))
+                    self.add_artifact(level, source_id=pack_id, quality=quality, commit=False)
+                except ValueError as exc:
+                    logger.warning("Skipping invalid artifact in %s: %s", pack_file.name, exc)
+                    continue
+                count += 1
+            self.conn.commit()
+            imported[pack_id] = count
+        return imported
+
+    def remove_artifacts(
+        self,
+        *,
+        source_id: str | None = None,
+        artifact_hash: str | None = None,
+    ) -> int:
+        """Remove artifact catalog rows (and unreferenced payloads) by source or hash."""
+        if (source_id is None) == (artifact_hash is None):
+            raise ValueError("Specify exactly one of source_id or artifact_hash")
+        if artifact_hash is not None and (
+            len(artifact_hash) != _ARTIFACT_HASH_SIZE
+            or any(ch not in "0123456789abcdef" for ch in artifact_hash)
+        ):
+            raise ValueError("artifact_hash must be a lowercase SHA-256 hex digest")
+        if source_id is not None:
+            hashes = [
+                str(row[0])
+                for row in self.conn.execute(
+                    "SELECT artifact_hash FROM artifact_sources WHERE source_id = ?",
+                    (source_id,),
+                )
+            ]
+            self.conn.execute("DELETE FROM artifact_sources WHERE source_id = ?", (source_id,))
+            for digest in hashes:
+                remaining = self.conn.execute(
+                    "SELECT 1 FROM artifact_sources WHERE artifact_hash = ? LIMIT 1", (digest,)
+                ).fetchone()
+                if remaining is None:
+                    self.conn.execute("DELETE FROM artifacts WHERE artifact_hash = ?", (digest,))
+        else:
+            hashes = [str(artifact_hash)]
+            self.conn.execute("DELETE FROM artifact_sources WHERE artifact_hash = ?", (artifact_hash,))
+            self.conn.execute("DELETE FROM artifacts WHERE artifact_hash = ?", (artifact_hash,))
+        self.conn.commit()
+        removed = 0
+        for digest in hashes:
+            if self.conn.execute(
+                "SELECT 1 FROM artifacts WHERE artifact_hash = ?", (digest,)
+            ).fetchone() is not None:
+                continue
+            payload_path = f"sha256/{digest[:2]}/{digest}.json.gz"
+            try:
+                self._artifact_file(payload_path).unlink()
+            except FileNotFoundError:
+                pass
+            removed += 1
+        return removed
 
     def get_and_bump_run_count(self, preset_key: str) -> int:
         row = self.conn.execute(
@@ -926,7 +1407,7 @@ class StaticCacheDB:
         return seeded
 
     def stats(self) -> dict[str, Any]:
-        """Return summary statistics across ``solve_cache``, ``emitted_corpus``, and disk usage."""
+        """Return summary statistics across solve, emitted, and reusable artifact caches."""
         self.conn.commit()
         size_bytes = 0
         if not self.is_memory and self.path.exists():
@@ -968,6 +1449,14 @@ class StaticCacheDB:
         run_presets, run_sum = self.conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(run_count), 0) FROM generator_runs"
         ).fetchone()
+        artifact_total, verified_artifacts, artifact_payload_bytes = self.conn.execute(
+            """
+            SELECT COUNT(*),
+                   COALESCE(SUM(validation_status = 'verified'), 0),
+                   COALESCE(SUM(payload_bytes), 0)
+            FROM artifacts
+            """
+        ).fetchone()
         return {
             "path": ":memory:" if self.is_memory else str(self.path.resolve()),
             "size_bytes": size_bytes,
@@ -980,6 +1469,10 @@ class StaticCacheDB:
             "emitted_by_pack": emitted_by_pack,
             "generator_presets": int(run_presets),
             "generator_runs_total": int(run_sum),
+            "artifact_total": int(artifact_total),
+            "artifact_verified": int(verified_artifacts),
+            "artifact_payload_bytes": int(artifact_payload_bytes),
+            "artifact_dir": str(self.artifact_dir.resolve()) if self.artifact_dir else None,
         }
 
     def optimize(self) -> dict[str, int]:
@@ -1199,6 +1692,39 @@ class CacheSession:
         if self.db is None:
             return 0
         return self.db.add_emitted_batch(keys, self.pack_id, commit=True)
+
+    def find_artifact_seeds(self, **filters: Any) -> list[dict[str, Any]]:
+        """Return compatible artifact metadata for an opt-in generator seed path."""
+        if self.db is None:
+            return []
+        return self.db.find_artifacts(**filters)
+
+    def find_artifact_seeds_for(
+        self,
+        level: Mapping[str, Any],
+        *,
+        verified_only: bool = True,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Find seed candidates matching a level's dimensions, topology, and rules."""
+        if self.db is None:
+            return []
+        rows, cols, mode, topology_key, rules_key = self.db.artifact_compatibility_keys(level)
+        return self.db.find_artifacts(
+            mode=mode,
+            rows=rows,
+            cols=cols,
+            topology_key=topology_key,
+            rules_key=rules_key,
+            verified_only=verified_only,
+            limit=limit,
+        )
+
+    def get_artifact_seed(self, artifact_hash: str) -> dict[str, Any] | None:
+        """Load a verified-by-hash artifact payload for generator-side revalidation."""
+        if self.db is None:
+            return None
+        return self.db.get_artifact(artifact_hash)
 
     def _maybe_flush(self) -> None:
         if len(self._pending_solves) + len(self._pending_emitted) >= self.batch_size:
