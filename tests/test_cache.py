@@ -208,6 +208,77 @@ def test_batched_queries_seed_packs_clear_pack_and_optimize(tmp_path: Path) -> N
         db.close()
 
 
+def test_session_preloads_board_solves_and_preserves_pending_priority(tmp_path: Path) -> None:
+    db = cache.StaticCacheDB(tmp_path / "session_preload.db")
+    try:
+        board_a = cache.grid_board_key(5, 5, fill_all=True)
+        board_b = cache.grid_board_key(4, 4, fill_all=True)
+        sig_a1 = cache.blake2b_16("a1")
+        sig_a2 = cache.blake2b_16("a2")
+        sig_b1 = cache.blake2b_16("b1")
+
+        rec_a1 = cache.SolveRecord(
+            status=cache.encode_solve_status(solutions_strict=1, solutions_loose=1),
+            solutions_strict=1,
+            solutions_loose=1,
+            max_nodes=100,
+            fun_score_x100=10,
+        )
+        rec_b1 = cache.SolveRecord(
+            status=cache.encode_solve_status(solutions_strict=1, solutions_loose=1),
+            solutions_strict=1,
+            solutions_loose=1,
+            max_nodes=100,
+            fun_score_x100=20,
+        )
+        db.upsert_solve_batch([(board_a, sig_a1, rec_a1), (board_b, sig_b1, rec_b1)], commit=True)
+
+        session = cache.CacheSession(pack_id="preload-test", db=db)
+        try:
+            session.preload_solve_board(board_a)
+            fetched = session.get_solve_batch(board_a, [sig_a1, sig_a2])
+            assert fetched == {sig_a1: rec_a1}
+            # Same sig on a different board is isolated.
+            assert session.get_solve_batch(board_b, [sig_a1]) == {}
+
+            # Recording before the board snapshot is loaded still has priority.
+            merged_c = session.record_solve(
+                board_b,
+                sig_a2,
+                solutions_strict=1,
+                solutions_loose=1,
+                max_nodes=50,
+            )
+            session.preload_solve_board(board_b)
+            assert session.get_solve_batch(board_b, [sig_a2]) == {sig_a2: merged_c}
+            session.flush()
+            assert session.get_solve_batch(board_b, [sig_a2]) == {sig_a2: merged_c}
+
+            # Simulate an external writer after preload: the session snapshot is
+            # intentionally stale, so the miss falls back to local solve/caching.
+            session.preload_solve_board(board_a)
+            external = cache.SolveRecord(
+                status=cache.encode_solve_status(solutions_strict=1, solutions_loose=1),
+                solutions_strict=1,
+                solutions_loose=1,
+                max_nodes=999,
+            )
+            db.upsert_solve_batch([(board_a, sig_a2, external)], commit=True)
+            assert session.get_solve_batch(board_a, [sig_a2]) == {}
+            local = session.record_solve(
+                board_a,
+                sig_a2,
+                solutions_strict=1,
+                solutions_loose=1,
+                max_nodes=200,
+            )
+            assert session.get_solve_batch(board_a, [sig_a2]) == {sig_a2: local}
+        finally:
+            session.close()
+    finally:
+        db.close()
+
+
 def test_flow_generator_shares_solve_cache_across_sampling_ranges(tmp_path: Path) -> None:
     cache_db = tmp_path / "shared_static.db"
     cfg1 = {

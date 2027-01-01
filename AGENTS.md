@@ -1,15 +1,10 @@
-# OpenFlow Workspace Rules
+# OpenFlow
+- Edits: atomic, minimal; stage with `git add` (`git diff --check`), show `--stat`, ask before `git commit` (never commit automatically).
+- Python: default to stdlib (`python-sat` optional) for edits; native/external deps allowed only in explicit perf proposals or spikes; run `uv run python -m py_compile <files>` and `uv run ruff check <files>`; run `uv run pytest -q <target>` first, full suite only if asked/pre-release.
+- Web/JS: `node --check` on touched inline scripts (`flow_player.html`).
+- Scope: read only needed files; no broad repo scans unless asked; emit real tool calls or plain prose (no `{ "name": ... }` JSON blocks as final answers).
+- Guardrails: never run destructive git commands (`reset --hard`, `checkout --`, force-push); leave `packs/`, `*.flp.gz`, and `.cache/` untouched unless asked.
+- Docs: consult `IMPLEMENTATION.md` or `PERF_FINDINGS.md` only when explicitly referenced.
+- Failures: stop, paste exact error, never claim done on red checks.
+- Replies: brief unless detail requested.
 
-## Git Commit Workflow
-- Make atomic changes: keep each change minimal, self-contained, and focused on a single logical commit.
-- After making and verifying a change, stage the relevant files with `git add`.
-- Do NOT run `git commit` automatically. Summarize the staged changes and prompt the user to review and explicitly approve before committing.
-- Repository uses branch `master` and SHA-256 object format.
-
-## Verification
-- Python changes: run `uv run pytest -v` and `uv run ruff check`.
-- Keep runtime pure stdlib; `python-sat` stays optional (`--extra sat`).
-- HTML/JS changes (e.g. `flow_player.html`): syntax-check inline scripts with `node --check`.
-
-## Communication
-- Keep explanations brief unless the user explicitly asks for detail.

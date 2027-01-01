@@ -21,7 +21,6 @@ import logging
 import os
 import sqlite3
 import time
-from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,7 +57,6 @@ _SOLVE_FLAG_LEGACY_NOT_MULTI = 0x80
 
 _BATCH_QUERY_CHUNK = 256
 _DEFAULT_FLUSH_BATCH = 128
-_MEMO_LIMIT = 16384
 
 
 def blake2b_16(payload: bytes | str) -> bytes:
@@ -726,6 +724,23 @@ class StaticCacheDB:
             return None
         return SolveRecord(int(row[0]), int(row[1]), int(row[2]), int(row[3]), int(row[4]))
 
+    def get_solve_board(self, board_key: bytes) -> dict[bytes, SolveRecord]:
+        """Return all ``solve_cache`` records for one board keyed by ``puzzle_sig``."""
+        out: dict[bytes, SolveRecord] = {}
+        rows = self.conn.execute(
+            """
+            SELECT puzzle_sig, status, solutions_strict, solutions_loose, max_nodes, fun_score_x100
+            FROM solve_cache
+            WHERE board_key = ?
+            """,
+            (sqlite3.Binary(board_key),),
+        )
+        for psig, st, s_strict, s_loose, mnodes, fscore in rows:
+            out[bytes(psig)] = SolveRecord(
+                int(st), int(s_strict), int(s_loose), int(mnodes), int(fscore)
+            )
+        return out
+
     def get_solve_batch(
         self,
         board_key: bytes,
@@ -1031,7 +1046,14 @@ class CacheSession:
         self.db: StaticCacheDB | None = (
             db if db is not None else (StaticCacheDB(cache_path) if self.enabled else None)
         )
-        self._solve_memo: OrderedDict[tuple[bytes, bytes], SolveRecord] = OrderedDict()
+        # Per-board solve snapshots replace the old fixed-size global LRU, which
+        # churned once a single board had more than 16,384 rows. Snapshots are
+        # loaded lazily on first lookup (or eagerly via preload_solve_board). Rows
+        # committed by another writer after the snapshot are not visible to this
+        # session; such a miss is safe because callers fall back to solving. Local
+        # solves live in _pending_solves (highest priority) and mirror into any
+        # already-loaded board snapshot.
+        self._board_solves: dict[bytes, dict[bytes, SolveRecord]] = {}
         self._pending_solves: dict[tuple[bytes, bytes], SolveRecord] = {}
         self._pending_emitted: list[str] = []
         self._session_emitted: set[str] = set()
@@ -1051,12 +1073,27 @@ class CacheSession:
     def path(self) -> Path | None:
         return self.db.path if self.db is not None else None
 
-    def _memo_put(self, pk: tuple[bytes, bytes], rec: SolveRecord) -> None:
-        if pk in self._solve_memo:
-            self._solve_memo.move_to_end(pk)
-        self._solve_memo[pk] = rec
-        if len(self._solve_memo) > _MEMO_LIMIT:
-            self._solve_memo.popitem(last=False)
+    def _ensure_board_loaded(self, board_key: bytes) -> dict[bytes, SolveRecord]:
+        board = self._board_solves.get(board_key)
+        if board is None:
+            board = self.db.get_solve_board(board_key) if self.db is not None else {}
+            # Pending local solves are always newer than the DB snapshot, even
+            # when a board is loaded after those solves were recorded.
+            for (bk, psig), rec in self._pending_solves.items():
+                if bk == board_key:
+                    board[psig] = rec
+            self._board_solves[board_key] = board
+        return board
+
+    def preload_solve_board(self, board_key: bytes) -> None:
+        """Snapshot ``solve_cache`` for the active board key into memory.
+
+        Concurrent-writer tradeoff: rows added by another process after this
+        snapshot are not observed by this session; a miss is safe because callers
+        fall back to solving and local results are tracked in ``_pending_solves``.
+        """
+        if self.db is not None:
+            self._ensure_board_loaded(board_key)
 
     def bump_run_count(self, preset_key: str) -> int:
         if self.db is None:
@@ -1071,21 +1108,19 @@ class CacheSession:
         if self.db is None or not puzzle_sigs:
             return {}
         out: dict[bytes, SolveRecord] = {}
-        missing: list[bytes] = []
+        unresolved: list[bytes] = []
         for psig in dict.fromkeys(puzzle_sigs):
             pk = (board_key, psig)
             if pk in self._pending_solves:
                 out[psig] = self._pending_solves[pk]
-            elif pk in self._solve_memo:
-                self._solve_memo.move_to_end(pk)
-                out[psig] = self._solve_memo[pk]
             else:
-                missing.append(psig)
-        if missing:
-            fetched = self.db.get_solve_batch(board_key, missing)
-            for psig, rec in fetched.items():
-                self._memo_put((board_key, psig), rec)
-                out[psig] = rec
+                unresolved.append(psig)
+        if unresolved:
+            board = self._ensure_board_loaded(board_key)
+            for psig in unresolved:
+                rec = board.get(psig)
+                if rec is not None:
+                    out[psig] = rec
         return out
 
     def get_solve(self, board_key: bytes, puzzle_sig: bytes) -> SolveRecord | None:
@@ -1143,10 +1178,14 @@ class CacheSession:
         if self.db is None:
             return incoming
         pk = (board_key, puzzle_sig)
-        prev = self._pending_solves.get(pk) or self._solve_memo.get(pk)
+        loaded_board = self._board_solves.get(board_key)
+        prev = self._pending_solves.get(pk)
+        if prev is None and loaded_board is not None:
+            prev = loaded_board.get(puzzle_sig)
         merged = merge_solve_records(prev, incoming)
         self._pending_solves[pk] = merged
-        self._memo_put(pk, merged)
+        if loaded_board is not None:
+            loaded_board[puzzle_sig] = merged
         self._maybe_flush()
         return merged
 

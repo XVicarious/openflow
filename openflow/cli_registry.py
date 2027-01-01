@@ -18,7 +18,11 @@ from openflow.cache import (
     normalize_pack_id,
     save_levels_file,
 )
-from openflow.generators import generate_partition_bridges, generate_partition_shape
+from openflow.generators import (
+    generate_partition_bridges,
+    generate_partition_shape,
+    generate_walls_for_solution,
+)
 from openflow.geometry import (
     Coord,
     blocked_to_json,
@@ -26,9 +30,13 @@ from openflow.geometry import (
     endpoints_to_grid,
     generate_amoeba_mask,
     generate_shape_mask,
+    normalize_blocked,
+    normalize_walls,
+    normalize_warps,
     parse_color_range,
     verify_bridge_solution,
     verify_solution_paths,
+    walls_to_json,
 )
 from openflow.graph_shapes import (
     GRAPH_BOARD_BUILDERS,
@@ -369,6 +377,9 @@ def _solve_bridge_grid_stdlib_or_sat(
     forbid_self_touch: bool,
     solver_backend: str,
     max_nodes: int = 150000,
+    walls: object = None,
+    warps: object = None,
+    blocked: object = None,
 ) -> tuple[int, bool]:
     """Return `(solution_count_up_to_2, capped)` for a 2D grid with perpendicular bridges."""
     use_sat = solver_backend == "sat" or (solver_backend == "auto" and sat_available())
@@ -382,17 +393,27 @@ def _solve_bridge_grid_stdlib_or_sat(
             forbid_self_touch=forbid_self_touch,
             max_solutions=2,
             max_nodes=max_nodes,
+            walls=walls,
+            warps=warps,
+            blocked=blocked,
         )
         return len(sols), bool(capped)
 
     # Pure-stdlib expanded GraphBoard fallback when python-sat is not installed.
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
     b_set = set(bridges)
+    if b_set & blocked_set:
+        return 0, False
     total = rows * cols
     h_node: dict[int, int] = {}
     v_node: dict[int, int] = {}
     cell_node: dict[int, int] = {}
     n_nodes = 0
     for idx in range(total):
+        if idx in blocked_set:
+            continue
         if idx in b_set:
             h_node[idx] = n_nodes
             v_node[idx] = n_nodes + 1
@@ -400,32 +421,51 @@ def _solve_bridge_grid_stdlib_or_sat(
         else:
             cell_node[idx] = n_nodes
             n_nodes += 1
-    edges: list[tuple[int, int]] = []
+    edges_set: set[tuple[int, int]] = set()
     adj: list[list[int]] = [[] for _ in range(n_nodes)]
+
+    def add_edge_expanded(un: int, vn: int) -> None:
+        e = (un, vn) if un < vn else (vn, un)
+        if e in edges_set:
+            return
+        edges_set.add(e)
+        adj[un].append(vn)
+        adj[vn].append(un)
+
     for r in range(rows):
         for c in range(cols):
             u = r * cols + c
+            if u in blocked_set:
+                continue
             if c + 1 < cols:
                 v = u + 1
-                un = h_node[u] if u in b_set else cell_node[u]
-                vn = h_node[v] if v in b_set else cell_node[v]
-                e = (un, vn) if un < vn else (vn, un)
-                edges.append(e)
-                adj[un].append(vn)
-                adj[vn].append(un)
+                if v not in blocked_set and (u, v) not in wall_set:
+                    un = h_node[u] if u in b_set else cell_node[u]
+                    vn = h_node[v] if v in b_set else cell_node[v]
+                    add_edge_expanded(un, vn)
             if r + 1 < rows:
                 v = u + cols
-                un = v_node[u] if u in b_set else cell_node[u]
-                vn = v_node[v] if v in b_set else cell_node[v]
-                e = (un, vn) if un < vn else (vn, un)
-                edges.append(e)
-                adj[un].append(vn)
-                adj[vn].append(un)
+                if v not in blocked_set and (u, v) not in wall_set:
+                    un = v_node[u] if u in b_set else cell_node[u]
+                    vn = v_node[v] if v in b_set else cell_node[v]
+                    add_edge_expanded(un, vn)
+    for u, v in sorted(warp_set):
+        if u in blocked_set or v in blocked_set:
+            continue
+        us = (h_node[u], v_node[u]) if u in b_set else (cell_node[u],)
+        vs = (h_node[v], v_node[v]) if v in b_set else (cell_node[v],)
+        for un in us:
+            for vn in vs:
+                add_edge_expanded(un, vn)
+    for (sr, sc), (er, ec) in endpoints.values():
+        si, ei = sr * cols + sc, er * cols + ec
+        if si in blocked_set or ei in blocked_set or ei in b_set or si in b_set:
+            return 0, False
     exp_board = GraphBoard(
         name=f"bridge-grid-{rows}x{cols}",
         polygons=tuple(((0.0, 0.0),) for _ in range(n_nodes)),
         centers=tuple((0.0, 0.0) for _ in range(n_nodes)),
-        edges=tuple(sorted(set(edges))),
+        edges=tuple(sorted(edges_set)),
         adj=tuple(tuple(ns) for ns in adj),
         viewbox=(float(cols), float(rows)),
     )

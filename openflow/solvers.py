@@ -477,6 +477,9 @@ def solve_bridge_puzzle_sat(
     forbid_self_touch: bool = True,
     max_solutions: int = 2,
     max_nodes: int = 150000,
+    walls: object = None,
+    warps: object = None,
+    blocked: object = None,
 ) -> tuple[list[tuple[list[list[int]], dict[str, list[int]]]], int, bool]:
     """Solve a Flow puzzle with perpendicular bridge crossings using python-sat CEGAR.
 
@@ -488,9 +491,24 @@ def solve_bridge_puzzle_sat(
     bridge_set = set(normalize_bridges(rows, cols, bridges))
     if not bridge_set:
         sols, nodes, capped = solve_puzzle_sat(
-            rows, cols, endpoints, fill_all, forbid_self_touch, max_solutions, max_nodes
+            rows,
+            cols,
+            endpoints,
+            fill_all,
+            forbid_self_touch,
+            max_solutions,
+            max_nodes,
+            walls=walls,
+            warps=warps,
+            blocked=blocked,
         )
         return [(s, {}) for s in sols], nodes, capped
+
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
+    if bridge_set & blocked_set:
+        return [], 0, False
 
     from pysat.solvers import Solver
 
@@ -500,12 +518,15 @@ def solve_bridge_puzzle_sat(
         return [], 0, False
     total = rows * cols
 
-    # Build expanded node table.
+    # Build expanded node table (blocked cells have no virtual node).
     h_node: dict[int, int] = {}
     v_node: dict[int, int] = {}
     node_ids: list[int] = []
     node_to_cell: dict[int, int] = {}
+    cell_to_node: dict[int, int] = {}
     for i in range(total):
+        if i in blocked_set:
+            continue
         if i in bridge_set:
             hid = len(node_ids)
             node_ids.append(hid)
@@ -519,17 +540,14 @@ def solve_bridge_puzzle_sat(
             nid = len(node_ids)
             node_ids.append(nid)
             node_to_cell[nid] = i
-    cell_to_node = {i: node_ids[0] for i in range(total)}  # overwritten below
-    for nid, ci in node_to_cell.items():
-        if ci not in bridge_set:
-            cell_to_node[ci] = nid
+            cell_to_node[i] = nid
     n_nodes = len(node_ids)
 
     ep_node_color: dict[int, int] = {}
     for ci, orig_c in enumerate(orig_colors):
         (r1, c1), (r2, c2) = endpoints[orig_c]
         i1, i2 = r1 * cols + c1, r2 * cols + c2
-        if i1 in bridge_set or i2 in bridge_set:
+        if i1 in blocked_set or i2 in blocked_set or i1 in bridge_set or i2 in bridge_set:
             return [], 0, False
         ep_node_color[cell_to_node[i1]] = ci
         ep_node_color[cell_to_node[i2]] = ci
@@ -558,15 +576,27 @@ def solve_bridge_puzzle_sat(
     for r in range(rows):
         for c in range(cols):
             u = r * cols + c
+            if u in blocked_set:
+                continue
             if c + 1 < cols:
                 v = u + 1
-                un = h_node[u] if u in bridge_set else cell_to_node[u]
-                vn = h_node[v] if v in bridge_set else cell_to_node[v]
-                add_edge(un, vn)
+                if v not in blocked_set and (u, v) not in wall_set:
+                    un = h_node[u] if u in bridge_set else cell_to_node[u]
+                    vn = h_node[v] if v in bridge_set else cell_to_node[v]
+                    add_edge(un, vn)
             if r + 1 < rows:
                 v = u + cols
-                un = v_node[u] if u in bridge_set else cell_to_node[u]
-                vn = v_node[v] if v in bridge_set else cell_to_node[v]
+                if v not in blocked_set and (u, v) not in wall_set:
+                    un = v_node[u] if u in bridge_set else cell_to_node[u]
+                    vn = v_node[v] if v in bridge_set else cell_to_node[v]
+                    add_edge(un, vn)
+    for u, v in sorted(warp_set):
+        if u in blocked_set or v in blocked_set:
+            continue
+        us = (h_node[u], v_node[u]) if u in bridge_set else (cell_to_node[u],)
+        vs = (h_node[v], v_node[v]) if v in bridge_set else (cell_to_node[v],)
+        for un in us:
+            for vn in vs:
                 add_edge(un, vn)
 
     occ = None if fill_all else [new_var() for _ in range(n_nodes)]
@@ -715,6 +745,8 @@ def solve_bridge_puzzle_sat(
                 sol_2d = [[-1] * cols for _ in range(rows)]
                 b_colors: dict[str, list[int]] = {}
                 for ci in range(total):
+                    if ci in blocked_set:
+                        continue
                     r, c = divmod(ci, cols)
                     if ci in bridge_set:
                         hc = node_assign[h_node[ci]]
