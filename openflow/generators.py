@@ -738,16 +738,28 @@ def generate_walls_for_solution(
     wall_count: int | None,
     grid_2d: list[list[int]],
     rng: random.Random,
+    bridge_colors: dict[str, list[int]] | None = None,
 ) -> list[WallEdge]:
-    """Place walls only between different-color cells of an already-valid solution."""
+    """Place walls only between different-color cells of an already-valid solution.
+
+    When ``bridge_colors`` is provided, walls are chosen against the bridge's
+    horizontal/vertical track color so a wall never blocks the solution.
+    """
     m = mode.lower()
     if m == "none" or rows * cols < 9:
         return []
 
+    def cell_color(u: int, horizontal: bool) -> int:
+        r, c = divmod(u, cols)
+        if bridge_colors:
+            pair = bridge_colors.get(f"{r},{c}")
+            if pair:
+                return int(pair[0] if horizontal else pair[1])
+        return grid_2d[r][c]
+
     def is_diff(u: int, v: int) -> bool:
-        r1, c1 = divmod(u, cols)
-        r2, c2 = divmod(v, cols)
-        return grid_2d[r1][c1] != grid_2d[r2][c2]
+        horizontal = u // cols == v // cols
+        return cell_color(u, horizontal) != cell_color(v, horizontal)
 
     if m == "courtyard":
         max_h = max(2, rows - 2)
@@ -793,12 +805,12 @@ def generate_walls_for_solution(
         for r in range(rows):
             for c in range(cols - 1):
                 u, v = r * cols + c, r * cols + c + 1
-                if grid_2d[r][c] != grid_2d[r][c + 1]:
+                if is_diff(u, v):
                     candidates.append((u, v))
         for r in range(rows - 1):
             for c in range(cols):
                 u, v = r * cols + c, (r + 1) * cols + c
-                if grid_2d[r][c] != grid_2d[r + 1][c]:
+                if is_diff(u, v):
                     candidates.append((u, v))
         rng.shuffle(candidates)
         return sorted(candidates[:target])
@@ -1788,6 +1800,7 @@ def _roll_partition_worker(
     warp_count: int | None = None,
     link_mode: str = "none",
     link_count: int | None = None,
+    compute_sig: bool = True,
 ) -> dict:
     rng = random.Random(roll_seed)
     warps = generate_warps(rows, cols, warp_mode, warp_count, rng)
@@ -1936,13 +1949,17 @@ def _roll_partition_worker(
             return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
         if lm == "loop" and len(links) != len(endpoints):
             return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
-    sig = canonical_endpoint_signature(
-        rows, cols, endpoints, as_blob=True, walls=walls, warps=warps, links=links
+    sig = (
+        canonical_endpoint_signature(
+            rows, cols, endpoints, as_blob=True, walls=walls, warps=warps, links=links
+        )
+        if compute_sig
+        else None
     )
     puzzle_sig = canonical_grid_puzzle_sig(
         rows, cols, endpoints, walls=walls, warps=warps, links=links
     )
-    return {
+    result = {
         "roll": roll,
         "ok": True,
         "gen_nodes": gen_nodes,
@@ -1952,9 +1969,11 @@ def _roll_partition_worker(
         "walls": walls,
         "warps": warps,
         "links": links,
-        "sig": sig,
         "puzzle_sig": puzzle_sig,
     }
+    if sig is not None:
+        result["sig"] = sig
+    return result
 
 
 def _solve_worker(

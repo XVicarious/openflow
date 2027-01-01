@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+from functools import lru_cache
 
 Coord = tuple[int, int]
 WallEdge = tuple[int, int]
@@ -853,6 +854,26 @@ def canonical_endpoint_signature(
     return digest[:8] if as_blob else digest[:8].hex()
 
 
+@lru_cache(maxsize=64)
+def _transform_index_tables(
+    rows: int, cols: int, t: int
+) -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...]]:
+    """Return source flat indices per output row and source->output flat map for transform ``t``."""
+    src_rows: list[tuple[int, ...]] = []
+    inv = [0] * (rows * cols)
+    pos = 0
+    for r in range(rows):
+        row: list[int] = []
+        for c in range(cols):
+            sr, sc = _transform_coord(r, c, rows, cols, t)
+            src = sr * cols + sc
+            row.append(src)
+            inv[src] = pos
+            pos += 1
+        src_rows.append(tuple(row))
+    return tuple(src_rows), tuple(inv)
+
+
 def canonical_board_key(
     grid: list[list[int]],
     rows: int,
@@ -868,50 +889,43 @@ def canonical_board_key(
     norm_warps = sorted(warps) if warps else []
     norm_links = sorted(links) if links else []
     need_map = bool(norm_walls or norm_warps or norm_links)
+    flat_grid = [val for row in grid for val in row]
     best_obj: tuple[object, ...] | None = None
-    best_payload: bytes | None = None
     for t in transforms:
+        src_rows, inv = _transform_index_tables(rows, cols, t)
         remap: dict[int, int] = {}
         next_id = 0
         canon_rows = []
-        coord_map: dict[Coord, Coord] = {}
-        for r in range(rows):
+        for src_row in src_rows:
             row_vals = []
-            for c in range(cols):
-                sr, sc = _transform_coord(r, c, rows, cols, t)
-                if need_map:
-                    coord_map[(sr, sc)] = (r, c)
-                val = grid[sr][sc]
+            for src in src_row:
+                val = flat_grid[src]
                 if val == empty:
                     row_vals.append(empty)
                 else:
-                    if val not in remap:
-                        remap[val] = next_id
+                    mapped = remap.get(val)
+                    if mapped is None:
+                        mapped = next_id
+                        remap[val] = mapped
                         next_id += 1
-                    row_vals.append(remap[val])
+                    row_vals.append(mapped)
             canon_rows.append(tuple(row_vals))
         cand_grid = tuple(canon_rows)
         if need_map:
             t_walls: list[WallEdge] = []
             for u, v in norm_walls:
-                a = coord_map[divmod(u, cols)]
-                b = coord_map[divmod(v, cols)]
-                ua = a[0] * cols + a[1]
-                ub = b[0] * cols + b[1]
+                ua = inv[u]
+                ub = inv[v]
                 t_walls.append((ua, ub) if ua < ub else (ub, ua))
             t_warps: list[WallEdge] = []
             for u, v in norm_warps:
-                a = coord_map[divmod(u, cols)]
-                b = coord_map[divmod(v, cols)]
-                ua = a[0] * cols + a[1]
-                ub = b[0] * cols + b[1]
+                ua = inv[u]
+                ub = inv[v]
                 t_warps.append((ua, ub) if ua < ub else (ub, ua))
             t_links: list[WallEdge] = []
             for u, v in norm_links:
-                a = coord_map[divmod(u, cols)]
-                b = coord_map[divmod(v, cols)]
-                ua = a[0] * cols + a[1]
-                ub = b[0] * cols + b[1]
+                ua = inv[u]
+                ub = inv[v]
                 t_links.append((ua, ub) if ua < ub else (ub, ua))
             if norm_links:
                 cand_obj: tuple[object, ...] = (cand_grid, tuple(sorted(t_walls)), tuple(sorted(t_warps)), tuple(sorted(t_links)))
@@ -919,15 +933,12 @@ def canonical_board_key(
                 cand_obj = (cand_grid, tuple(sorted(t_walls)), tuple(sorted(t_warps)))
             else:
                 cand_obj = (cand_grid, tuple(sorted(t_walls)))
-            if best_obj is None or cand_obj < best_obj:
-                best_obj = cand_obj
-                best_payload = json.dumps(cand_obj, separators=(",", ":")).encode("utf-8")
         else:
             cand_obj = cand_grid
-            if best_obj is None or cand_obj < best_obj:
-                best_obj = cand_obj
-                best_payload = json.dumps(cand_grid, separators=(",", ":")).encode("utf-8")
-    assert best_payload is not None
+        if best_obj is None or cand_obj < best_obj:
+            best_obj = cand_obj
+    assert best_obj is not None
+    best_payload = json.dumps(best_obj, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(best_payload).hexdigest()
 
 
@@ -965,8 +976,16 @@ def touches_own_path_illegally(
     rows: int,
     cols: int,
     goal: Coord | None = None,
+    walls: object = None,
+    warps: object = None,
+    blocked: object = None,
 ) -> bool:
-    for ar, ac in neighbors(nr, nc, rows, cols):
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
+    nbrs = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
+    for ni in nbrs[nr * cols + nc]:
+        ar, ac = divmod(ni, cols)
         if (ar, ac) == prev:
             continue
         if goal is not None and (ar, ac) == goal:
@@ -1171,17 +1190,39 @@ def verify_bridge_solution(
     bridges: list[int],
     fill_all: bool = True,
     forbid_self_touch: bool = True,
+    walls: object = None,
+    warps: object = None,
+    links: object = None,
+    blocked: object = None,
 ) -> tuple[bool, str]:
     """Verify a Flow solution with perpendicular bridge crossings."""
     bridge_set = set(bridges)
     if not bridge_set:
         puz = endpoints_to_grid(rows, cols, endpoints)
-        return verify_solution_paths(sol, puz, rows, cols, fill_all, forbid_self_touch)
+        return verify_solution_paths(
+            sol,
+            puz,
+            rows,
+            cols,
+            fill_all,
+            forbid_self_touch,
+            walls=walls,
+            warps=warps,
+            links=links,
+            blocked=blocked,
+        )
+
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
+    link_list = normalize_links(links, rows, cols) if links else []
 
     # Check every bridge cell has valid perpendicular colors (h_color, v_color).
     b_map: dict[int, tuple[int, int]] = {}
     for b in bridge_set:
         br, bc = divmod(b, cols)
+        if b in blocked_set:
+            return False, f"Bridge ({br},{bc}) lies on a blocked cell"
         key = f"{br},{bc}"
         pair = bridge_colors.get(key)
         if not pair or len(pair) != 2:
@@ -1203,6 +1244,10 @@ def verify_bridge_solution(
     for r in range(rows):
         for c in range(cols):
             idx = r * cols + c
+            if idx in blocked_set:
+                if sol[r][c] not in (-1, -2):
+                    return False, f"Blocked cell used at ({r},{c})"
+                continue
             if idx in bridge_set:
                 hc, vc = b_map[idx]
                 hid = nxt_id
@@ -1233,16 +1278,30 @@ def verify_bridge_solution(
     for r in range(rows):
         for c in range(cols):
             u = r * cols + c
+            if u in blocked_set:
+                continue
             if c + 1 < cols:
                 v = u + 1
-                un = h_node.get(u, u)
-                vn = h_node.get(v, v)
-                add_edge(un, vn)
+                if v not in blocked_set and (u, v) not in wall_set:
+                    un = h_node.get(u, u)
+                    vn = h_node.get(v, v)
+                    add_edge(un, vn)
             if r + 1 < rows:
                 v = u + cols
-                un = v_node.get(u, u)
-                vn = v_node.get(v, v)
-                add_edge(un, vn)
+                if v not in blocked_set and (u, v) not in wall_set:
+                    un = v_node.get(u, u)
+                    vn = v_node.get(v, v)
+                    add_edge(un, vn)
+
+    if warp_set:
+        for u, v in sorted(warp_set):
+            if u in blocked_set or v in blocked_set:
+                continue
+            us = (h_node[u], v_node[u]) if u in bridge_set else (u,)
+            vs = (h_node[v], v_node[v]) if v in bridge_set else (v,)
+            for un in us:
+                for vn in vs:
+                    add_edge(un, vn)
 
     # Verify each color forms a single simple path connecting its endpoints.
     color_nodes: dict[int, list[int]] = {}
@@ -1279,5 +1338,17 @@ def verify_bridge_solution(
                 return False, f"Color {c} contains a cycle"
         if len(seen) != len(nodes_c):
             return False, f"Color {c} has disconnected cells"
+
+    if link_list:
+        puz = endpoints_to_grid(rows, cols, endpoints)
+        nbrs_table = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
+        for u, v in link_list:
+            r1, c1 = divmod(u, cols)
+            r2, c2 = divmod(v, cols)
+            pu, pv = puz[r1][c1], puz[r2][c2]
+            if pu == -1 or pv == -1 or pu == pv:
+                return False, f"invalid_link_endpoints@({r1},{c1})-({r2},{c2})"
+            if v not in nbrs_table[u]:
+                return False, f"link_not_adjacent@({r1},{c1})-({r2},{c2})"
 
     return True, "ok"

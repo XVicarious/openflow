@@ -5,11 +5,13 @@ from __future__ import annotations
 import gzip
 import json
 import math
+import os
 import random
 import re
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -600,6 +602,220 @@ def test_canonical_board_key_d4_and_color_invariance() -> None:
     swap = {0: 2, 2: 0, 1: 1}
     rot_swap = [[swap[v] for v in row] for row in rot]
     assert geometry.canonical_board_key(rot_swap, 3, 3) == k0
+
+
+@pytest.mark.parametrize(
+    ("rows", "cols", "grid", "constraints", "expected"),
+    [
+        (
+            3,
+            3,
+            [[-1, 3, 4], [-1, -1, -1], [-1, -1, -1]],
+            {},
+            "6eea63a2a39c4cb880c79ae499bb7d0247e8b6240bfa2135b1d79e7ec4358f89",
+        ),
+        (
+            3,
+            3,
+            [[2, 0, 2], [3, 0, -1], [-1, 3, 3]],
+            {"walls": [(0, 1), (0, 3)]},
+            "00c257f0ffac52e595cfca24412277057cf2b5f984690ae38458ec69e62db3ab",
+        ),
+        (
+            3,
+            3,
+            [[2, 0, 0], [2, -1, 3], [3, 1, 0]],
+            {"warps": [(7, 8)]},
+            "94c725d6191c3754594d8f078e36de33bfd6f95407c7b2b4f6ffe5950d5171be",
+        ),
+        (
+            3,
+            3,
+            [[1, -1, -1], [-1, 1, 4], [-1, -1, -1]],
+            {"links": [(2, 5), (6, 7)]},
+            "ab4d4452db184055236c7db486c64b1f4b58e649eff8f24143b17c6ebb467839",
+        ),
+        (
+            4,
+            6,
+            [
+                [1, -1, -1, 1, 1, 1],
+                [3, -1, 4, -1, 4, 3],
+                [-1, 3, 2, -1, -1, -1],
+                [-1, -1, 0, -1, -1, 0],
+            ],
+            {},
+            "29697781b721f25683d0d45152369c8b5cd50142fc5947cc530923f86c211a07",
+        ),
+        (
+            5,
+            5,
+            [
+                [1, 2, 1, 0, 1],
+                [-1, 3, 3, 2, 2],
+                [3, 2, 3, 2, -1],
+                [2, 1, 1, 0, 1],
+                [-1, 0, 0, 0, 2],
+            ],
+            {"walls": [(0, 1), (0, 5)]},
+            "cfbd16a6b950def3495aa2524c7142174e04981f1cdcabf9f94e8761bfab15e1",
+        ),
+    ],
+)
+def test_canonical_board_key_golden_parity(
+    rows: int,
+    cols: int,
+    grid: list[list[int]],
+    constraints: dict,
+    expected: str,
+) -> None:
+    assert geometry.canonical_board_key(grid, rows, cols, **constraints) == expected
+
+
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [
+        (
+            {
+                "rows": 3,
+                "cols": 3,
+                "fill_all": True,
+                "forbid_self_touch": True,
+                "puzzle": [[2, 0, 2], [3, 0, -1], [-1, 3, 3]],
+                "solutions": [[[2, 2, 2], [3, 0, 0], [-1, 3, 3]]],
+                "walls": [[[0, 0], [0, 1]], [[0, 0], [1, 0]]],
+            },
+            "47797791cb60e3b96cdd699b03d55cb3",
+        ),
+        (
+            {
+                "rows": 4,
+                "cols": 6,
+                "fill_all": True,
+                "forbid_self_touch": True,
+                "puzzle": [
+                    [-1, 0, 2, 2, 0, -1],
+                    [3, -1, 2, 3, 1, 1],
+                    [3, 3, 1, 0, 2, 1],
+                    [2, 1, 1, 1, 0, -1],
+                ],
+                "solutions": [
+                    [
+                        [-1, 0, 0, 0, 0, -1],
+                        [3, -1, 2, 3, 1, 1],
+                        [3, 3, 1, 0, 2, 1],
+                        [2, 1, 1, 1, 0, -1],
+                    ]
+                ],
+                "warps": [[[0, 5], [1, 5]]],
+            },
+            "90657a3ed796c880edf95c117d4d6a46",
+        ),
+        (
+            {
+                "rows": 3,
+                "cols": 3,
+                "fill_all": True,
+                "forbid_self_touch": True,
+                "puzzle": [[1, -1, -1], [-1, 1, 4], [-1, -1, -1]],
+                "solutions": [[[1, -1, -1], [-1, 1, 4], [-1, -1, -1]]],
+                "links": [[[0, 2], [1, 1]], [[2, 0], [2, 1]]],
+            },
+            "b8443b5543ff154f5bd79f90fad5314c",
+        ),
+    ],
+)
+def test_canonical_corpus_key_golden_parity(level: dict, expected: str) -> None:
+    assert cache.canonical_corpus_dedupe_key(level) == expected
+
+
+def test_fixed_seed_pack_golden_parity(tmp_path: Path) -> None:
+    script = tmp_path / "parity_run.py"
+    script.write_text(
+        """
+import gzip
+import hashlib
+import json
+import sys
+
+import flow_generator as fg
+from openflow import cli_registry
+from openflow.cache import canonical_corpus_dedupe_key
+
+
+def main(cache_db: str, out: str) -> None:
+    cfg = {
+        "rows": 5, "cols": 5, "num_colors": "4", "color_sampling": "cycle",
+        "fill_all": True, "forbid_self_touch": True, "uniqueness": "unique",
+        "strict_unique": True, "min_path_len": 3, "max_path_len": None,
+        "num_levels": 6, "max_solutions_to_find": 2,
+        "max_gen_attempts": 2000, "max_total_rolls": None, "max_seconds": None,
+        "max_gen_nodes": 200000, "max_solver_nodes": 300000,
+        "flood_prune": True, "solver": "auto", "max_cache_streak": 20000,
+        "max_seed_rotations": 8, "seed": 4242, "rotate_seed": False,
+        "workers": 1, "use_cache": True, "cache_file": cache_db,
+        "output_file": out,
+        "wall_mode": "none", "wall_count": None,
+        "warp_mode": "none", "warp_count": None, "warp_step": 30,
+        "link_mode": "none", "link_count": None,
+    }
+    lvls = fg.generate_levels(cfg)
+    cli_registry.write_generated_output(
+        lvls, out, title="Regression 5x5",
+        fill_all=True, forbid_self_touch=True, sort_by_difficulty=False,
+    )
+    print(json.dumps({
+        "sigs": [lvl["sig"] for lvl in lvls],
+        "ckeys": [canonical_corpus_dedupe_key(lvl) for lvl in lvls],
+        "levels_json_sha": hashlib.sha256(
+            json.dumps(lvls, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+        "pack_raw_sha": hashlib.sha256(gzip.open(out, "rb").read()).hexdigest(),
+    }))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])
+""",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+    res = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(tmp_path / "fixed_seed.db"),
+            str(tmp_path / "fixed_seed.flp.gz"),
+        ],
+        cwd=ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    result = json.loads(res.stdout)
+    assert result["sigs"] == [
+        "8301124b45b11586",
+        "b909d0ab8ef0a645",
+        "c3b56e6c34cd7bef",
+        "5d2eccb324b82791",
+        "275be1f7425dcff5",
+        "f188c43be3ed1f9a",
+    ]
+    assert result["ckeys"] == [
+        "731e9f4d7234f3b0727f5431dd3f3e81",
+        "7580aaccfb8db28ce418b3a4a979319c",
+        "aa62016208e3ab09376413c9de7de46a",
+        "4cf1fa9d59e9c7e74fe37db72cb10d6e",
+        "9be79f12022babbb975e8f90eb822da2",
+        "d9ac1facb9e99db524e25122ce4fa35c",
+    ]
+    assert result["levels_json_sha"] == (
+        "1ac993bde6aae9675f318749d97bc048f64f4eb625a4d017fb3efa823df1c47d"
+    )
+    assert result["pack_raw_sha"] == (
+        "5d67662cfa7e2e3db9801707c9bc941ebf99c57b38f25c2e69fe5ac037aba5b3"
+    )
 
 
 def test_normalize_helpers_and_color_range() -> None:

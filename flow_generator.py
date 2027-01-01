@@ -662,6 +662,7 @@ def generate_levels(
                 added,
                 pack_id,
             )
+        session.preload_solve_board(board_key)
 
     effective_seed = (int(base_seed) + run_count) if (base_seed is not None and rotate_seed) else base_seed
 
@@ -673,6 +674,9 @@ def generate_levels(
     attempt = 0
     total_rolls = 0
     in_flight_sigs: set[bytes] = set()
+    # For uniqueness='unique', accepted puzzles have a single solution orbit, so
+    # their puzzle signature uniquely identifies their corpus key within this run.
+    accepted_psigs: set[bytes] = set()
     stats = {
         "partition_fail": 0,
         "partition_capped": 0,
@@ -747,9 +751,26 @@ def generate_levels(
             warp_count,
             link_mode,
             link_count,
+            compute_sig=False,
         )
         fut._roll_colors = roll_colors  # type: ignore[attr-defined]
         gen_futures.add(fut)
+
+    def _endpoint_sig(res: dict) -> bytes:
+        sig = res.get("sig")
+        if sig is not None:
+            return sig
+        sig = canonical_endpoint_signature(
+            rows,
+            cols,
+            res["endpoints"],
+            as_blob=True,
+            walls=res.get("walls") or [],
+            warps=res.get("warps") or [],
+            links=res.get("links") or [],
+        )
+        res["sig"] = sig
+        return sig
 
     def _compute_grid_corpus_key(
         puzzle_grid: list[list[int]],
@@ -952,6 +973,7 @@ def generate_levels(
 
                 seen_dedupe_keys.add(ckey)
                 emitted_solve_hits.add(ckey)
+                accepted_psigs.add(psig)
                 if session is not None and ckey:
                     session.record_emitted(ckey)
 
@@ -986,10 +1008,9 @@ def generate_levels(
                 if len(results) >= num_levels:
                     stop_submitting = True
 
-            # 2. Process completed partition futures with batched SQLite IN (...) lookups.
-            gen_candidates: list[tuple[Any, dict, bytes, str, list[list[int]] | None]] = []
+            # 2. Process completed partition futures with batched cache lookups.
+            raw_gen_candidates: list[tuple[Any, dict, bytes]] = []
             batch_psigs: list[bytes] = []
-            batch_ckeys: list[str] = []
             for fut in done_gens:
                 gen_futures.remove(fut)
                 res = fut.result()
@@ -1009,33 +1030,54 @@ def generate_levels(
                         stop_submitting = True
                     continue
 
-                psig = res.get("puzzle_sig") or res["sig"]
+                psig = res.get("puzzle_sig") or _endpoint_sig(res)
                 if psig in in_flight_sigs:
                     stats["inflight_dup"] += 1
                     logger.debug("roll=%d: duplicate already in-flight, skipping", res["roll"])
                     continue
-
-                cand_sol = res.get("sol")
-                cand_puz: list[list[int]] | None = None
-                cand_ckey = ""
-                if cand_sol is not None:
-                    cand_puz = endpoints_to_grid(rows, cols, res["endpoints"])
-                    cand_ckey = _compute_grid_corpus_key(
-                        cand_puz,
-                        cand_sol,
-                        res.get("walls") or [],
-                        res.get("warps") or [],
-                        res.get("links") or [],
-                    )
-                    batch_ckeys.append(cand_ckey)
                 batch_psigs.append(psig)
-                gen_candidates.append((fut, res, psig, cand_ckey, cand_puz))
+                raw_gen_candidates.append((fut, res, psig))
 
             cached_solves = (
                 session.get_solve_batch(board_key, batch_psigs)
                 if (session is not None and batch_psigs)
                 else {}
             )
+
+            # Build puzzle grids/corpus keys only when the cache verdict or an
+            # accepted-unique psig cannot already decide the candidate.
+            gen_candidates: list[tuple[Any, dict, bytes, str, list[list[int]] | None]] = []
+            batch_ckeys: list[str] = []
+            for fut, res, psig in raw_gen_candidates:
+                cand_puz: list[list[int]] | None = None
+                cand_ckey = ""
+                if (
+                    res.get("sol") is not None
+                    and not (uniqueness == "unique" and psig in accepted_psigs)
+                ):
+                    cached_rec = cached_solves.get(psig)
+                    cache_skip = False
+                    if cached_rec is not None:
+                        verdict, _reason = evaluate_cached_solve(
+                            cached_rec,
+                            uniqueness=uniqueness,
+                            forbid_self_touch=forbid_self_touch,
+                            strict_unique=strict_unique,
+                            max_solver_nodes=max_solver_nodes,
+                        )
+                        cache_skip = verdict == "skip"
+                    if not cache_skip:
+                        cand_puz = endpoints_to_grid(rows, cols, res["endpoints"])
+                        cand_ckey = _compute_grid_corpus_key(
+                            cand_puz,
+                            res["sol"],
+                            res.get("walls") or [],
+                            res.get("warps") or [],
+                            res.get("links") or [],
+                        )
+                        batch_ckeys.append(cand_ckey)
+                gen_candidates.append((fut, res, psig, cand_ckey, cand_puz))
+
             emitted_gen_hits = (
                 session.filter_emitted_batch(batch_ckeys)
                 if (session is not None and batch_ckeys)
@@ -1045,6 +1087,10 @@ def generate_levels(
             for fut, res, psig, cand_ckey, cand_puz in gen_candidates:
                 if psig in in_flight_sigs:
                     stats["inflight_dup"] += 1
+                    continue
+
+                if uniqueness == "unique" and psig in accepted_psigs:
+                    _record_cache_hit_streak(res["roll"], "already_emitted")
                     continue
 
                 if cand_ckey and (cand_ckey in seen_dedupe_keys or cand_ckey in emitted_gen_hits):
@@ -1091,6 +1137,7 @@ def generate_levels(
                             cache_streak = 0
                             seen_dedupe_keys.add(cand_ckey)
                             emitted_gen_hits.add(cand_ckey)
+                            accepted_psigs.add(psig)
                             if session is not None:
                                 session.record_emitted(cand_ckey)
                             synth_res = {**res, "sols": [res["sol"]], "solve_nodes": 0}
@@ -1108,7 +1155,7 @@ def generate_levels(
                                 links_json=walls_to_json(res_links, cols) if res_links else [],
                                 attempt=attempt,
                                 effective_seed=effective_seed,
-                                sig=res["sig"],
+                                sig=_endpoint_sig(res),
                             )
                             results.append(lvl_entry)
                             if len(results) >= num_levels:
@@ -1130,7 +1177,7 @@ def generate_levels(
                 sfut = pool.submit(
                     _solve_worker,
                     res["roll"],
-                    res["sig"],
+                    _endpoint_sig(res),
                     res["endpoints"],
                     res["gen_nodes"],
                     rows,
