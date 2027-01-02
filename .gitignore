@@ -16,6 +16,8 @@ dist/
 *.json.gz
 *.flp
 *.flp.gz
+*.zst
+*.zstd
 !packs/*.flp
 !packs/*.flp.gz
 !tests/fixtures/*.flp

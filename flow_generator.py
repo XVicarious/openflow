@@ -769,6 +769,7 @@ def generate_levels(
             warps=res.get("warps") or [],
             links=res.get("links") or [],
         )
+        assert isinstance(sig, bytes)
         res["sig"] = sig
         return sig
 

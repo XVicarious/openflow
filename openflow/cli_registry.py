@@ -21,7 +21,6 @@ from openflow.cache import (
 from openflow.generators import (
     generate_partition_bridges,
     generate_partition_shape,
-    generate_walls_for_solution,
 )
 from openflow.geometry import (
     Coord,
@@ -36,7 +35,6 @@ from openflow.geometry import (
     parse_color_range,
     verify_bridge_solution,
     verify_solution_paths,
-    walls_to_json,
 )
 from openflow.graph_shapes import (
     GRAPH_BOARD_BUILDERS,

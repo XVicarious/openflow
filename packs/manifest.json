@@ -16,9 +16,9 @@
       "has_links": false,
       "has_bridges": true,
       "has_shapes": false,
-      "avg_fun_score": 40.91,
+      "avg_fun_score": 40.88,
       "difficulty": "Medium",
-      "bytes": 3177
+      "bytes": 2813
     },
     {
       "id": "bridges-8x8",
@@ -35,14 +35,14 @@
       "has_links": false,
       "has_bridges": true,
       "has_shapes": false,
-      "avg_fun_score": 51.18,
+      "avg_fun_score": 51.13,
       "difficulty": "Medium",
-      "bytes": 5840
+      "bytes": 5297
     },
     {
-      "id": "celtic-knots-sample",
-      "title": "Celtic & Infinity Knots (Sample)",
-      "file": "celtic-knots-sample.flp.gz",
+      "id": "celtic-knots",
+      "title": "Celtic & Infinity Knots",
+      "file": "celtic-knots.flp.gz",
       "levels": 16,
       "sizes": [
         "celtic-knot",
@@ -55,15 +55,15 @@
       "has_links": false,
       "has_bridges": true,
       "has_shapes": true,
-      "avg_fun_score": 48.71,
+      "avg_fun_score": 49.53,
       "difficulty": "Medium",
-      "bytes": 3063
+      "bytes": 3028
     },
     {
       "id": "combined-walls-warps-6x6",
       "title": "Courtyard + Warps (6x6)",
       "file": "combined-walls-warps-6x6.flp.gz",
-      "levels": 120,
+      "levels": 10,
       "sizes": [
         "6x6"
       ],
@@ -74,9 +74,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 48.05,
+      "avg_fun_score": 45.22,
       "difficulty": "Medium",
-      "bytes": 3806
+      "bytes": 535
     },
     {
       "id": "courtyard-10x10",
@@ -93,9 +93,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 60.95,
-      "difficulty": "Hard",
-      "bytes": 9739
+      "avg_fun_score": 66.11,
+      "difficulty": "Expert",
+      "bytes": 8728
     },
     {
       "id": "courtyard-12x12",
@@ -112,9 +112,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 69.49,
+      "avg_fun_score": 68.43,
       "difficulty": "Expert",
-      "bytes": 12889
+      "bytes": 12083
     },
     {
       "id": "courtyard-15x15",
@@ -131,9 +131,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 83.6,
+      "avg_fun_score": 82.85,
       "difficulty": "Master",
-      "bytes": 17768
+      "bytes": 16908
     },
     {
       "id": "courtyard-16x16",
@@ -150,9 +150,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 90.46,
+      "avg_fun_score": 87.97,
       "difficulty": "Master",
-      "bytes": 19752
+      "bytes": 18577
     },
     {
       "id": "courtyard-5x5",
@@ -169,9 +169,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 44.91,
+      "avg_fun_score": 48.54,
       "difficulty": "Medium",
-      "bytes": 2851
+      "bytes": 2378
     },
     {
       "id": "courtyard-6x6",
@@ -188,9 +188,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 47.37,
+      "avg_fun_score": 48.52,
       "difficulty": "Medium",
-      "bytes": 3961
+      "bytes": 3437
     },
     {
       "id": "courtyard-8x8",
@@ -207,14 +207,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 53.01,
+      "avg_fun_score": 57.08,
       "difficulty": "Hard",
-      "bytes": 6652
+      "bytes": 5884
     },
     {
-      "id": "cube3d-4x4-sample",
-      "title": "3D Cube 4x4 (Sample)",
-      "file": "cube3d-4x4-sample.flp.gz",
+      "id": "cube3d-4x4",
+      "title": "3D Cube 4x4",
+      "file": "cube3d-4x4.flp.gz",
       "levels": 12,
       "sizes": [
         "cube6-4"
@@ -226,9 +226,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 52.95,
+      "avg_fun_score": 52.68,
       "difficulty": "Hard",
-      "bytes": 2483
+      "bytes": 2470
     },
     {
       "id": "cube3d-sample",
@@ -272,9 +272,9 @@
       "bytes": 1713
     },
     {
-      "id": "directed-6x6-sample",
-      "title": "One-Way Arrows (Sample)",
-      "file": "directed-6x6-sample.flp.gz",
+      "id": "directed-6x6",
+      "title": "One-Way Arrows",
+      "file": "directed-6x6.flp.gz",
       "levels": 20,
       "sizes": [
         "6x6"
@@ -286,14 +286,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 47.55,
+      "avg_fun_score": 46.87,
       "difficulty": "Medium",
-      "bytes": 1021
+      "bytes": 922
     },
     {
-      "id": "extreme-14x16-sample",
-      "title": "Extreme 14x14-16x16 (Sample)",
-      "file": "extreme-14x16-sample.flp.gz",
+      "id": "extreme-14x16",
+      "title": "Extreme 14x14-16x16",
+      "file": "extreme-14x16.flp.gz",
       "levels": 15,
       "sizes": [
         "14x14",
@@ -307,15 +307,15 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 79.99,
-      "difficulty": "Expert",
-      "bytes": 1906
+      "avg_fun_score": 83.55,
+      "difficulty": "Master",
+      "bytes": 1916
     },
     {
       "id": "interval-5x8",
       "title": "Interval (5x8)",
       "file": "interval-5x8.flp.gz",
-      "levels": 120,
+      "levels": 10,
       "sizes": [
         "5x8"
       ],
@@ -326,15 +326,15 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 41.63,
+      "avg_fun_score": 39.98,
       "difficulty": "Medium",
-      "bytes": 2498
+      "bytes": 416
     },
     {
       "id": "kids-4x4",
       "title": "Kids Pack (4x4)",
       "file": "kids-4x4.flp.gz",
-      "levels": 120,
+      "levels": 10,
       "sizes": [
         "4x4"
       ],
@@ -345,9 +345,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 21.07,
+      "avg_fun_score": 23.94,
       "difficulty": "Very Easy",
-      "bytes": 1185
+      "bytes": 264
     },
     {
       "id": "links-2loop-6x6",
@@ -364,9 +364,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 42.89,
+      "avg_fun_score": 40.65,
       "difficulty": "Medium",
-      "bytes": 3919
+      "bytes": 3800
     },
     {
       "id": "links-2loop-8x8",
@@ -383,9 +383,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 48.26,
+      "avg_fun_score": 51.76,
       "difficulty": "Medium",
-      "bytes": 6626
+      "bytes": 6461
     },
     {
       "id": "links-chain-10x10",
@@ -402,9 +402,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 50.62,
+      "avg_fun_score": 47.68,
       "difficulty": "Medium",
-      "bytes": 8214
+      "bytes": 6893
     },
     {
       "id": "links-chain-12x12",
@@ -421,9 +421,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 56.72,
+      "avg_fun_score": 52.3,
       "difficulty": "Hard",
-      "bytes": 10223
+      "bytes": 8046
     },
     {
       "id": "links-chain-5x5",
@@ -440,9 +440,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 38.09,
-      "difficulty": "Medium",
-      "bytes": 2987
+      "avg_fun_score": 37.51,
+      "difficulty": "Easy",
+      "bytes": 2386
     },
     {
       "id": "links-chain-6x6",
@@ -459,9 +459,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 40.56,
+      "avg_fun_score": 40.29,
       "difficulty": "Medium",
-      "bytes": 3859
+      "bytes": 3233
     },
     {
       "id": "links-chain-8x8",
@@ -478,9 +478,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 48.42,
+      "avg_fun_score": 44.77,
       "difficulty": "Medium",
-      "bytes": 6413
+      "bytes": 5125
     },
     {
       "id": "links-line-6x6",
@@ -497,9 +497,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 42.85,
+      "avg_fun_score": 41.64,
       "difficulty": "Medium",
-      "bytes": 4606
+      "bytes": 3743
     },
     {
       "id": "links-line-8x8",
@@ -516,9 +516,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 50.89,
+      "avg_fun_score": 46.95,
       "difficulty": "Medium",
-      "bytes": 7535
+      "bytes": 6278
     },
     {
       "id": "links-loop-10x10",
@@ -535,9 +535,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 53.91,
-      "difficulty": "Hard",
-      "bytes": 8647
+      "avg_fun_score": 50.95,
+      "difficulty": "Medium",
+      "bytes": 7503
     },
     {
       "id": "links-loop-12x12",
@@ -554,9 +554,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 59.79,
+      "avg_fun_score": 54.86,
       "difficulty": "Hard",
-      "bytes": 10723
+      "bytes": 8486
     },
     {
       "id": "links-loop-16x16",
@@ -573,9 +573,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 78.01,
+      "avg_fun_score": 74.3,
       "difficulty": "Expert",
-      "bytes": 14414
+      "bytes": 11419
     },
     {
       "id": "links-loop-6x6",
@@ -592,9 +592,9 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 45.29,
+      "avg_fun_score": 45.57,
       "difficulty": "Medium",
-      "bytes": 4238
+      "bytes": 3532
     },
     {
       "id": "links-loop-8x8",
@@ -611,33 +611,14 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 49.31,
+      "avg_fun_score": 46.61,
       "difficulty": "Medium",
-      "bytes": 6598
+      "bytes": 5418
     },
     {
-      "id": "mega-5x5",
-      "title": "Mega 5X5",
-      "file": "mega-5x5.flp.gz",
-      "levels": 21837,
-      "sizes": [
-        "5x5"
-      ],
-      "fill_all": true,
-      "forbid_self_touch": true,
-      "has_walls": false,
-      "has_warps": false,
-      "has_links": false,
-      "has_bridges": false,
-      "has_shapes": false,
-      "avg_fun_score": 32.59,
-      "difficulty": "Easy",
-      "bytes": 255537
-    },
-    {
-      "id": "mirror-6x6-sample",
-      "title": "Mirror Symmetry (Sample)",
-      "file": "mirror-6x6-sample.flp.gz",
+      "id": "mirror-6x6",
+      "title": "Mirror Symmetry",
+      "file": "mirror-6x6.flp.gz",
       "levels": 18,
       "sizes": [
         "6x6"
@@ -649,9 +630,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 51.78,
-      "difficulty": "Medium",
-      "bytes": 505
+      "avg_fun_score": 53.76,
+      "difficulty": "Hard",
+      "bytes": 465
     },
     {
       "id": "mobius3d-sample",
@@ -673,9 +654,9 @@
       "bytes": 2014
     },
     {
-      "id": "numbered-6x6-sample",
-      "title": "Numbered Endpoints (Sample)",
-      "file": "numbered-6x6-sample.flp.gz",
+      "id": "numbered-6x6",
+      "title": "Numbered Endpoints",
+      "file": "numbered-6x6.flp.gz",
       "levels": 20,
       "sizes": [
         "6x6"
@@ -687,14 +668,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 45.73,
+      "avg_fun_score": 48.36,
       "difficulty": "Medium",
-      "bytes": 980
+      "bytes": 911
     },
     {
-      "id": "one-stroke-6x6-sample",
-      "title": "One-Stroke Challenge (Sample)",
-      "file": "one-stroke-6x6-sample.flp.gz",
+      "id": "one-stroke-6x6",
+      "title": "One-Stroke Challenge",
+      "file": "one-stroke-6x6.flp.gz",
       "levels": 15,
       "sizes": [
         "6x6"
@@ -706,14 +687,14 @@
       "has_links": true,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 49.47,
+      "avg_fun_score": 51.3,
       "difficulty": "Medium",
-      "bytes": 651
+      "bytes": 633
     },
     {
-      "id": "partial-6x6-sample",
-      "title": "Partial Fill 6x6 (Sample)",
-      "file": "partial-6x6-sample.flp.gz",
+      "id": "partial-6x6",
+      "title": "Partial Fill 6x6",
+      "file": "partial-6x6.flp.gz",
       "levels": 15,
       "sizes": [
         "6x6"
@@ -725,14 +706,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 43.04,
+      "avg_fun_score": 46.0,
       "difficulty": "Medium",
-      "bytes": 634
+      "bytes": 623
     },
     {
-      "id": "partial-8x8-sample",
-      "title": "Partial Fill 8x8 (Sample)",
-      "file": "partial-8x8-sample.flp.gz",
+      "id": "partial-8x8",
+      "title": "Partial Fill 8x8",
+      "file": "partial-8x8.flp.gz",
       "levels": 15,
       "sizes": [
         "8x8"
@@ -744,14 +725,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 53.19,
+      "avg_fun_score": 55.89,
       "difficulty": "Hard",
-      "bytes": 933
+      "bytes": 911
     },
     {
-      "id": "prism-6x6-sample",
-      "title": "Color Prisms (Sample)",
-      "file": "prism-6x6-sample.flp.gz",
+      "id": "prism-6x6",
+      "title": "Color Prisms",
+      "file": "prism-6x6.flp.gz",
       "levels": 15,
       "sizes": [
         "6x6"
@@ -763,20 +744,21 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 50.5,
-      "difficulty": "Medium",
-      "bytes": 511
+      "avg_fun_score": 52.63,
+      "difficulty": "Hard",
+      "bytes": 475
     },
     {
-      "id": "rainbow-progression-sample",
-      "title": "Rainbow Progression (5x5-9x9) (Sample)",
-      "file": "rainbow-progression-sample.flp.gz",
+      "id": "rainbow-progression",
+      "title": "Rainbow Progression (5x5-9x9)",
+      "file": "rainbow-progression.flp.gz",
       "levels": 10,
       "sizes": [
         "5x5",
         "6x6",
         "7x7",
-        "8x8"
+        "8x8",
+        "9x9"
       ],
       "fill_all": true,
       "forbid_self_touch": true,
@@ -785,14 +767,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 40.58,
+      "avg_fun_score": 42.89,
       "difficulty": "Medium",
-      "bytes": 428
+      "bytes": 554
     },
     {
-      "id": "shapes-amoeba-7x7-sample",
-      "title": "Inkblot Amoeba (7x7) (Sample)",
-      "file": "shapes-amoeba-7x7-sample.flp.gz",
+      "id": "shapes-amoeba-7x7",
+      "title": "Inkblot Amoeba (7x7)",
+      "file": "shapes-amoeba-7x7.flp.gz",
       "levels": 10,
       "sizes": [
         "7x7"
@@ -804,9 +786,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 48.37,
+      "avg_fun_score": 49.42,
       "difficulty": "Medium",
-      "bytes": 427
+      "bytes": 496
     },
     {
       "id": "shapes-corners-6x6-sample",
@@ -823,9 +805,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 49.48,
+      "avg_fun_score": 46.0,
       "difficulty": "Medium",
-      "bytes": 268
+      "bytes": 195
     },
     {
       "id": "shapes-cross-6x6-sample",
@@ -842,9 +824,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 37.0,
-      "difficulty": "Easy",
-      "bytes": 240
+      "avg_fun_score": 40.83,
+      "difficulty": "Medium",
+      "bytes": 194
     },
     {
       "id": "shapes-diamond-6x6-sample",
@@ -861,9 +843,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 52.93,
+      "avg_fun_score": 55.66,
       "difficulty": "Hard",
-      "bytes": 251
+      "bytes": 212
     },
     {
       "id": "shapes-donut-6x6-sample",
@@ -880,9 +862,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 31.76,
+      "avg_fun_score": 31.88,
       "difficulty": "Easy",
-      "bytes": 258
+      "bytes": 190
     },
     {
       "id": "shapes-extra-sample",
@@ -928,9 +910,9 @@
       "bytes": 4005
     },
     {
-      "id": "shapes-hex-r3-sample",
-      "title": "Hexes (Radius 3) (Sample)",
-      "file": "shapes-hex-r3-sample.flp.gz",
+      "id": "shapes-hex-r3",
+      "title": "Hexes (Radius 3)",
+      "file": "shapes-hex-r3.flp.gz",
       "levels": 10,
       "sizes": [
         "hex-r3"
@@ -942,14 +924,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 52.54,
+      "avg_fun_score": 52.94,
       "difficulty": "Hard",
-      "bytes": 1166
+      "bytes": 1175
     },
     {
-      "id": "shapes-hex-r4-sample",
-      "title": "Hexes (Radius 4) (Sample)",
-      "file": "shapes-hex-r4-sample.flp.gz",
+      "id": "shapes-hex-r4",
+      "title": "Hexes (Radius 4)",
+      "file": "shapes-hex-r4.flp.gz",
       "levels": 5,
       "sizes": [
         "hex-r4"
@@ -961,14 +943,14 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 54.39,
+      "avg_fun_score": 58.19,
       "difficulty": "Hard",
-      "bytes": 1653
+      "bytes": 1643
     },
     {
-      "id": "shapes-hex-r5-sample",
-      "title": "Hexes r=5 (Sample)",
-      "file": "shapes-hex-r5-sample.flp.gz",
+      "id": "shapes-hex-r5",
+      "title": "Hexes r=5",
+      "file": "shapes-hex-r5.flp.gz",
       "levels": 12,
       "sizes": [
         "hex-r5"
@@ -980,9 +962,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 70.31,
+      "avg_fun_score": 70.77,
       "difficulty": "Expert",
-      "bytes": 2738
+      "bytes": 2733
     },
     {
       "id": "shapes-lshape-6x6-sample",
@@ -999,9 +981,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 34.71,
-      "difficulty": "Easy",
-      "bytes": 254
+      "avg_fun_score": 40.76,
+      "difficulty": "Medium",
+      "bytes": 199
     },
     {
       "id": "shapes-new-sample",
@@ -1025,9 +1007,9 @@
       "bytes": 2082
     },
     {
-      "id": "shapes-party-animals-sample",
-      "title": "Party & Animal Shapes (Sample)",
-      "file": "shapes-party-animals-sample.flp.gz",
+      "id": "shapes-party-animals",
+      "title": "Party & Animal Shapes",
+      "file": "shapes-party-animals.flp.gz",
       "levels": 21,
       "sizes": [
         "7x7",
@@ -1040,9 +1022,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": true,
-      "avg_fun_score": 53.98,
-      "difficulty": "Hard",
-      "bytes": 1159
+      "avg_fun_score": 51.5,
+      "difficulty": "Medium",
+      "bytes": 1064
     },
     {
       "id": "solids3d-sample",
@@ -1081,28 +1063,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 55.36,
+      "avg_fun_score": 55.06,
       "difficulty": "Hard",
-      "bytes": 7806
-    },
-    {
-      "id": "standard-11x11",
-      "title": "Standard 11X11",
-      "file": "standard-11x11.flp.gz",
-      "levels": 150,
-      "sizes": [
-        "11x11"
-      ],
-      "fill_all": true,
-      "forbid_self_touch": true,
-      "has_walls": false,
-      "has_warps": false,
-      "has_links": false,
-      "has_bridges": false,
-      "has_shapes": false,
-      "avg_fun_score": 58.76,
-      "difficulty": "Hard",
-      "bytes": 9137
+      "bytes": 7395
     },
     {
       "id": "standard-12x12",
@@ -1119,9 +1082,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 62.89,
+      "avg_fun_score": 62.37,
       "difficulty": "Hard",
-      "bytes": 10631
+      "bytes": 10185
     },
     {
       "id": "standard-15x15",
@@ -1138,9 +1101,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 76.36,
+      "avg_fun_score": 75.11,
       "difficulty": "Expert",
-      "bytes": 15213
+      "bytes": 14584
     },
     {
       "id": "standard-16x16",
@@ -1157,9 +1120,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 81.23,
+      "avg_fun_score": 80.43,
       "difficulty": "Master",
-      "bytes": 17097
+      "bytes": 15906
     },
     {
       "id": "standard-5x5",
@@ -1176,9 +1139,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 34.64,
+      "avg_fun_score": 36.03,
       "difficulty": "Easy",
-      "bytes": 2157
+      "bytes": 1786
     },
     {
       "id": "standard-6x6",
@@ -1195,9 +1158,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 40.24,
+      "avg_fun_score": 42.0,
       "difficulty": "Medium",
-      "bytes": 3018
+      "bytes": 2642
     },
     {
       "id": "standard-8x8",
@@ -1214,9 +1177,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 49.32,
-      "difficulty": "Medium",
-      "bytes": 5268
+      "avg_fun_score": 52.36,
+      "difficulty": "Hard",
+      "bytes": 4691
     },
     {
       "id": "torus3d-sample",
@@ -1241,7 +1204,7 @@
       "id": "tower-9x4",
       "title": "Tower (9x4)",
       "file": "tower-9x4.flp.gz",
-      "levels": 120,
+      "levels": 10,
       "sizes": [
         "9x4"
       ],
@@ -1252,9 +1215,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 35.21,
+      "avg_fun_score": 32.36,
       "difficulty": "Easy",
-      "bytes": 2416
+      "bytes": 419
     },
     {
       "id": "voxel3d-sample",
@@ -1278,7 +1241,7 @@
     },
     {
       "id": "warps-h-10x10",
-      "title": "Warps 10x10",
+      "title": "Warps H 10x10",
       "file": "warps-h-10x10.flp.gz",
       "levels": 150,
       "sizes": [
@@ -1291,13 +1254,13 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 61.5,
+      "avg_fun_score": 65.42,
       "difficulty": "Hard",
-      "bytes": 9037
+      "bytes": 7690
     },
     {
       "id": "warps-h-12x12",
-      "title": "Warps 12x12",
+      "title": "Warps H 12x12",
       "file": "warps-h-12x12.flp.gz",
       "levels": 150,
       "sizes": [
@@ -1310,13 +1273,13 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 72.75,
+      "avg_fun_score": 68.53,
       "difficulty": "Expert",
-      "bytes": 12005
+      "bytes": 11223
     },
     {
       "id": "warps-h-15x15",
-      "title": "Warps 15x15",
+      "title": "Warps H 15x15",
       "file": "warps-h-15x15.flp.gz",
       "levels": 150,
       "sizes": [
@@ -1329,13 +1292,13 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 87.25,
+      "avg_fun_score": 83.81,
       "difficulty": "Master",
-      "bytes": 16873
+      "bytes": 16181
     },
     {
       "id": "warps-h-16x16",
-      "title": "Warps 16x16",
+      "title": "Warps H 16x16",
       "file": "warps-h-16x16.flp.gz",
       "levels": 150,
       "sizes": [
@@ -1348,13 +1311,13 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 94.63,
+      "avg_fun_score": 89.28,
       "difficulty": "Master",
-      "bytes": 18641
+      "bytes": 18010
     },
     {
       "id": "warps-h-5x5",
-      "title": "Warps 5x5",
+      "title": "Warps H 5x5",
       "file": "warps-h-5x5.flp.gz",
       "levels": 150,
       "sizes": [
@@ -1367,13 +1330,13 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 36.75,
+      "avg_fun_score": 37.15,
       "difficulty": "Easy",
-      "bytes": 2854
+      "bytes": 2038
     },
     {
       "id": "warps-h-6x6",
-      "title": "Warps 6x6",
+      "title": "Warps H 6x6",
       "file": "warps-h-6x6.flp.gz",
       "levels": 150,
       "sizes": [
@@ -1386,13 +1349,13 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 42.55,
+      "avg_fun_score": 44.19,
       "difficulty": "Medium",
-      "bytes": 3783
+      "bytes": 2901
     },
     {
       "id": "warps-h-8x8",
-      "title": "Warps 8x8",
+      "title": "Warps H 8x8",
       "file": "warps-h-8x8.flp.gz",
       "levels": 150,
       "sizes": [
@@ -1405,9 +1368,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 49.84,
-      "difficulty": "Medium",
-      "bytes": 6144
+      "avg_fun_score": 54.91,
+      "difficulty": "Hard",
+      "bytes": 5063
     },
     {
       "id": "warps-klein-6x6-sample",
@@ -1424,9 +1387,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 56.13,
-      "difficulty": "Hard",
-      "bytes": 311
+      "avg_fun_score": 44.4,
+      "difficulty": "Medium",
+      "bytes": 218
     },
     {
       "id": "warps-mobius-6x6-sample",
@@ -1443,9 +1406,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 50.51,
+      "avg_fun_score": 39.91,
       "difficulty": "Medium",
-      "bytes": 287
+      "bytes": 206
     },
     {
       "id": "warps-torus-10x10",
@@ -1462,9 +1425,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 75.17,
+      "avg_fun_score": 70.86,
       "difficulty": "Expert",
-      "bytes": 8794
+      "bytes": 8274
     },
     {
       "id": "warps-torus-12x12",
@@ -1481,15 +1444,15 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 94.38,
+      "avg_fun_score": 84.12,
       "difficulty": "Master",
-      "bytes": 12064
+      "bytes": 11642
     },
     {
       "id": "warps-torus-16x16",
       "title": "Warps Torus 16x16",
       "file": "warps-torus-16x16.flp.gz",
-      "levels": 120,
+      "levels": 40,
       "sizes": [
         "16x16"
       ],
@@ -1500,9 +1463,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 129.71,
+      "avg_fun_score": 131.89,
       "difficulty": "Master",
-      "bytes": 16153
+      "bytes": 5224
     },
     {
       "id": "warps-torus-5x5",
@@ -1519,9 +1482,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 36.62,
+      "avg_fun_score": 37.83,
       "difficulty": "Easy",
-      "bytes": 2487
+      "bytes": 2174
     },
     {
       "id": "warps-torus-6x6",
@@ -1538,9 +1501,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 42.58,
+      "avg_fun_score": 45.2,
       "difficulty": "Medium",
-      "bytes": 3413
+      "bytes": 3078
     },
     {
       "id": "warps-torus-8x8",
@@ -1557,9 +1520,9 @@
       "has_links": false,
       "has_bridges": false,
       "has_shapes": false,
-      "avg_fun_score": 56.66,
+      "avg_fun_score": 59.25,
       "difficulty": "Hard",
-      "bytes": 5878
+      "bytes": 5362
     },
     {
       "id": "weave-overpass-sample",

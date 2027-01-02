@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,7 +14,7 @@ from scripts import build_minimal_pysat
 if sys.version_info >= (3, 11):
     import tomllib
 else:  # pragma: no cover
-    tomllib = None  # type: ignore[assignment]
+    tomllib: Any = None
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
