@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -1130,6 +1131,7 @@ def verify_graph_solution(
     endpoints: dict[int, tuple[int, int]],
     fill_all: bool = True,
     forbid_self_touch: bool = True,
+    edge_walls: Sequence[int] | set[int] | None = None,
 ) -> tuple[bool, str]:
     n = board.num_cells
     if len(sol) != n:
@@ -1139,6 +1141,13 @@ def verify_graph_solution(
     for c, (s, e) in endpoints.items():
         if sol[s] != c or sol[e] != c:
             return False, f"endpoint_mismatch_c{c}"
+    walled_pairs: set[tuple[int, int]] = set()
+    if edge_walls:
+        for ei in edge_walls:
+            if 0 <= ei < len(board.edges):
+                u, v = board.edges[ei]
+                walled_pairs.add((u, v))
+                walled_pairs.add((v, u))
     colors = {v for v in sol if v >= 0}
     for c in colors:
         cells = [i for i, v in enumerate(sol) if v == c]
@@ -1148,7 +1157,10 @@ def verify_graph_solution(
         s, e = endpoints[c]
         if s not in cell_set or e not in cell_set:
             return False, f"missing_endpoint_c{c}"
-        adj = {u: [v for v in board.adj[u] if v in cell_set] for u in cells}
+        adj = {
+            u: [v for v in board.adj[u] if v in cell_set and (u, v) not in walled_pairs]
+            for u in cells
+        }
         if forbid_self_touch:
             if any(len(ns) > 2 for ns in adj.values()):
                 return False, f"branch_color_{c}"

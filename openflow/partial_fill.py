@@ -28,6 +28,7 @@ from openflow.geometry import (
     WallEdge,
     blocked_to_json,
     canonical_board_key,
+    count_playable_grid_turns,
     endpoints_to_grid,
     verify_solution_paths,
     walls_to_json,
@@ -36,20 +37,18 @@ from openflow.pack import compute_fun_score, encode_pack_v2
 from openflow.solvers import solve_puzzle_sat
 
 
-def _count_grid_turns(sol: list[list[int]]) -> int:
+def _count_grid_turns(
+    sol: list[list[int]],
+    *,
+    walls: object = None,
+    warps: object = None,
+    blocked: object = None,
+) -> int:
     rows = len(sol)
     cols = len(sol[0]) if rows else 0
-    turns = 0
-    for r in range(rows):
-        for c in range(cols):
-            v = sol[r][c]
-            if v < 0:
-                continue
-            has_h = (c > 0 and sol[r][c - 1] == v) or (c + 1 < cols and sol[r][c + 1] == v)
-            has_v = (r > 0 and sol[r - 1][c] == v) or (r + 1 < rows and sol[r + 1][c] == v)
-            if has_h and has_v:
-                turns += 1
-    return turns
+    return count_playable_grid_turns(
+        sol, rows, cols, walls=walls, warps=warps, blocked=blocked
+    )
 
 
 def _generate_base_full_partition(
@@ -387,7 +386,7 @@ def generate_partition_partial_unique(
         }
         fun = compute_fun_score(lvl)
         lvl["metrics"] = {
-            "total_turns": _count_grid_turns(sol),
+            "total_turns": _count_grid_turns(sol, walls=walls, blocked=blocked_set),
             "solver_nodes": solve_nodes,
             "fun_score": fun,
         }

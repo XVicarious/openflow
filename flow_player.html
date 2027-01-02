@@ -1081,8 +1081,10 @@
     let packDifficulty = 'all';
     let packScope = 'all';
     let popColors = {};     // colorId -> timestamp ms for connect-pop ring
+    let popTimers = {};     // colorId -> timeout id for connect-pop expiry
     let blockedColor = -1;  // briefly flash protected pipe when Cut rule blocks
     let blockedTimer = null;
+    let timeTrialAdvanceTimer = null;
     let lastBlockSound = 0;
     let lastTapCell = -1;
     let lastTapTime = 0;
@@ -1090,6 +1092,17 @@
     let warpDragState = null;  // { anchorCell, anchorX, anchorY, emittedFrom, emittedTo, emittedDir }
     let voxelSelected = null;  // { color, cell }
     let voxelDragState = null; // { anchorCell, anchorX, anchorY, holdLayerFrom, holdLayerTo }
+
+    function clearTransientBoardAnimations() {
+      for (const tid of Object.values(popTimers)) clearTimeout(tid);
+      popTimers = {};
+      popColors = {};
+      clearTimeout(blockedTimer);
+      blockedTimer = null;
+      blockedColor = -1;
+      clearTimeout(timeTrialAdvanceTimer);
+      timeTrialAdvanceTimer = null;
+    }
 
     function triggerBlockFeedback(colorId = -1) {
       const now = performance.now();
@@ -1102,6 +1115,7 @@
         renderBoard();
         clearTimeout(blockedTimer);
         blockedTimer = setTimeout(() => {
+          blockedTimer = null;
           blockedColor = -1;
           renderBoard();
         }, 280);
@@ -1110,7 +1124,9 @@
 
     function triggerPop(colorId) {
       popColors[colorId] = performance.now();
-      setTimeout(() => {
+      clearTimeout(popTimers[colorId]);
+      popTimers[colorId] = setTimeout(() => {
+        delete popTimers[colorId];
         if (popColors[colorId] && performance.now() - popColors[colorId] >= 360) {
           delete popColors[colorId];
         }
@@ -1492,6 +1508,7 @@
         }
         pos += nCells;
         const walls = new Set(), wallPairs = [];
+        const edgeWalls = new Set();
         const warps = new Set(), warpPairs = [];
         const linkPairs = [], linkPartner = {};
         const bridges = new Set(), bridgeColors = {};
@@ -1538,6 +1555,21 @@
                     wallPairs.push([u, u + cols]);
                   }
                 }
+              }
+            } else if (tag === 0x81 && boardKind === 1) {
+              hasWalls = true;
+              if (len < 2) throw new Error(`Truncated FLPK v2 level ${i + 1} edge walls`);
+              const cnt = view.getUint16(p0, true);
+              if (2 + cnt * 2 > len) throw new Error(`Truncated FLPK v2 level ${i + 1} edge walls`);
+              for (let ei = 0; ei < cnt; ei++) {
+                const edgeIdx = view.getUint16(p0 + 2 + ei * 2, true);
+                if (!graph || edgeIdx >= graph.edges.length) {
+                  throw new Error(`Invalid FLPK v2 level ${i + 1} edge wall index`);
+                }
+                edgeWalls.add(edgeIdx);
+                const [u, v] = graph.edges[edgeIdx];
+                walls.add(wallKey(u, v));
+                wallPairs.push([u, v]);
               }
             } else if (tag === 0x82) {
               hasWarps = true;
@@ -1649,7 +1681,7 @@
             pos = p0 + len;
           }
         }
-        const lvl = { rows, cols, numColors, fillAll: lvlFillAll, forbidSelfTouch: lvlNoTouch, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, graphBridges, blocked, directedPairs, directedSet, lengthHints, prismNodes, mirrorAxis, layerCount, modeId, mode };
+        const lvl = { rows, cols, numColors, fillAll: lvlFillAll, forbidSelfTouch: lvlNoTouch, sol, endpoints, walls, wallPairs, edgeWalls, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, graphBridges, blocked, directedPairs, directedSet, lengthHints, prismNodes, mirrorAxis, layerCount, modeId, mode };
         if (graph) lvl.graph = graph;
         levels.push(lvl);
       }
@@ -2356,6 +2388,7 @@
     }
 
     function loadLevel(idx) {
+      clearTransientBoardAnimations();
       levelIdx = (idx + pack.levels.length) % pack.levels.length;
       paths = {};
       history = [];
@@ -5322,7 +5355,7 @@
         }
         const mBlocker = findCutBlockerColor(lvl, twin, mIdx, mAxis);
         if (mBlocker >= 0) {
-          triggerBlockFeedback(mBlocker);
+          triggerBlockFeedback(flowCutMode === 'off' ? -1 : mBlocker);
           return false;
         }
       }
@@ -5330,7 +5363,7 @@
       // Flow Cutting rule (On / Off / Auto)
       const blocker = findCutBlockerColor(lvl, draggingColor, idx, track);
       if (blocker >= 0) {
-        triggerBlockFeedback(blocker);
+        triggerBlockFeedback(flowCutMode === 'off' ? -1 : blocker);
         return false;
       }
 
@@ -5735,7 +5768,9 @@
         timeTrialScore++;
         recordTimeTrialBest(timeTrialDuration, timeTrialScore);
         syncTimeTrialModeUi();
-        setTimeout(() => {
+        clearTimeout(timeTrialAdvanceTimer);
+        timeTrialAdvanceTimer = setTimeout(() => {
+          timeTrialAdvanceTimer = null;
           if (timeTrialActive) advanceTimeTrialLevel();
         }, 180);
         return;
@@ -5758,7 +5793,7 @@
       };
       if (prev?.minLine || minLineNow) rec.minLine = true;
       if (prev?.giant || (noHintSolved && isGiantBoardLevel(lvl))) rec.giant = true;
-      if (prev?.hasWalls || Boolean(lvl.wallPairs?.length || lvl.graph?.edgeWalls?.size)) rec.hasWalls = true;
+      if (prev?.hasWalls || Boolean(lvl.wallPairs?.length || lvl.edgeWalls?.size || lvl.graph?.edgeWalls?.size)) rec.hasWalls = true;
       if (prev?.hasWarps || Boolean(lvl.warpPairs?.length)) rec.hasWarps = true;
       if (prev?.hasLinks || hasLinks) rec.hasLinks = true;
       if (prev?.hasBridges || Boolean(lvl.bridges?.size || lvl.graph?.bridges?.length)) rec.hasBridges = true;
@@ -7155,7 +7190,6 @@
       { id: 'mastery', label: 'Mastery' },
       { id: 'packs', label: 'Packs' },
       { id: 'mechanics', label: 'Mechanics & Giants' },
-      { id: 'timetrial', label: 'Time Trial' },
     ];
 
     const V1_ACHIEVEMENTS = [
@@ -7190,10 +7224,6 @@
       { code: 'bridges_25', title: 'Bridge Builder', desc: 'Solve 25 levels in Bridges or Knots packs.', cat: 'mechanics', stat: 'bridgesSolved', target: 25 },
       { code: 'giant_1', title: 'Giant Slayer', desc: 'Solve a 15×15+ board without hints.', cat: 'mechanics', stat: 'giantSolved', target: 1 },
       { code: 'giant_25', title: 'Colossus', desc: 'Solve 25 boards of size 15×15+ without hints.', cat: 'mechanics', stat: 'giantSolved', target: 25 },
-      // Time Trial (3)
-      { code: 'sprinter_5', title: 'Sprinter', desc: 'Score 5+ in a 90s Time Trial.', cat: 'timetrial', stat: 'trialBest', target: 5 },
-      { code: 'sprinter_10', title: 'Speed Demon', desc: 'Score 10+ in a 90s Time Trial.', cat: 'timetrial', stat: 'trialBest', target: 10 },
-      { code: 'sprinter_15', title: 'Lightning Reflexes', desc: 'Score 15+ in a 90s Time Trial.', cat: 'timetrial', stat: 'trialBest', target: 15 },
     ];
     const V1_ACHIEVEMENT_BY_CODE = new Map(V1_ACHIEVEMENTS.map((a) => [a.code, a]));
 
@@ -7366,6 +7396,8 @@
 
     function stopTimeTrial(finished = false, { restore = !finished } = {}) {
       if (timeTrialTimer) { clearInterval(timeTrialTimer); timeTrialTimer = null; }
+      clearTimeout(timeTrialAdvanceTimer);
+      timeTrialAdvanceTimer = null;
       const wasActive = timeTrialActive;
       const finalScore = timeTrialScore;
       const durS = timeTrialDuration;
@@ -7393,6 +7425,8 @@
         storeSet(ZEN_MODE_KEY, '0');
       }
       if (timeTrialTimer) { clearInterval(timeTrialTimer); timeTrialTimer = null; }
+      clearTimeout(timeTrialAdvanceTimer);
+      timeTrialAdvanceTimer = null;
       if (!timeTrialSavedSession && pack) {
         timeTrialSavedSession = { pack, packId: currentPackId, levelIdx };
       }
@@ -8186,6 +8220,12 @@
     $('btnCutMode').addEventListener('click', () => {
       flowCutMode = flowCutMode === 'auto' ? 'on' : (flowCutMode === 'on' ? 'off' : 'auto');
       storeSet(CUT_KEY, flowCutMode);
+      if (flowCutMode === 'off' && blockedColor >= 0) {
+        clearTimeout(blockedTimer);
+        blockedTimer = null;
+        blockedColor = -1;
+        renderBoard();
+      }
       const lvl = pack ? currentLevel() : null;
       updateModeButtons(Boolean(lvl && lvl.linkPairs && lvl.linkPairs.length > 0));
     });

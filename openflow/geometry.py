@@ -1073,6 +1073,76 @@ def verify_solution_paths(
     return True, "ok"
 
 
+def _playable_step_dir(
+    u: int,
+    v: int,
+    rows: int,
+    cols: int,
+    warp_set: set[WallEdge],
+) -> tuple[int, int]:
+    """Return canonical unit step direction ``(dr, dc)`` across playable edge ``u -> v``."""
+    r1, c1 = divmod(u, cols)
+    r2, c2 = divmod(v, cols)
+    if abs(r2 - r1) + abs(c2 - c1) == 1:
+        return (r2 - r1, c2 - c1)
+    edge = (u, v) if u < v else (v, u)
+    if edge in warp_set:
+        if c1 == 0 and c2 == cols - 1:
+            return (0, -1)
+        if c1 == cols - 1 and c2 == 0:
+            return (0, 1)
+        if r1 == 0 and r2 == rows - 1:
+            return (-1, 0)
+        if r1 == rows - 1 and r2 == 0:
+            return (1, 0)
+    return (r2 - r1, c2 - c1)
+
+
+def count_playable_grid_turns(
+    sol: list[list[int]],
+    rows: int,
+    cols: int,
+    *,
+    walls: object = None,
+    warps: object = None,
+    blocked: object = None,
+) -> int:
+    """Count orthogonal corners along solution paths strictly over playable graph edges."""
+    if rows <= 0 or cols <= 0 or not sol:
+        return 0
+    wall_set = set(normalize_walls(walls, rows, cols)) if walls else set()
+    warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
+    blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
+    nbrs = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
+    turns = 0
+    for r in range(rows):
+        sol_r = sol[r]
+        for c in range(cols):
+            v = sol_r[c]
+            if v < 0:
+                continue
+            u = r * cols + c
+            if u in blocked_set:
+                continue
+            has_h = False
+            has_v = False
+            for nb in nbrs[u]:
+                nr, nc = divmod(nb, cols)
+                if sol[nr][nc] != v:
+                    continue
+                dr, dc = _playable_step_dir(u, nb, rows, cols, warp_set)
+                if dr == 0 and dc != 0:
+                    has_h = True
+                elif dc == 0 and dr != 0:
+                    has_v = True
+                else:
+                    has_h = True
+                    has_v = True
+            if has_h and has_v:
+                turns += 1
+    return turns
+
+
 def compute_level_metrics(level: dict) -> dict:
     rows = int(level["rows"])
     cols = int(level["cols"])
@@ -1099,36 +1169,33 @@ def compute_level_metrics(level: dict) -> dict:
     interior_ratio = round(interior_eps / total_eps, 4)
 
     wall_set = set(normalize_walls(level.get("walls"), rows, cols)) if level.get("walls") else set()
+    warp_set = set(normalize_warps(level.get("warps"), rows, cols)) if level.get("warps") else set()
+    blocked_set = (
+        set(normalize_blocked(level.get("blocked"), rows, cols)) if level.get("blocked") else set()
+    )
+    nbrs = build_grid_neighbors(rows, cols, wall_set, warp_set, blocked_set)
     turns = 0
-    colors = {v for row in sol for v in row if v != -1}
+    colors = {v for row in sol for v in row if v >= 0}
     for col in colors:
-        cells = [(r, c) for r in range(rows) for c in range(cols) if sol[r][c] == col]
+        cells = [
+            r * cols + c
+            for r in range(rows)
+            for c in range(cols)
+            if sol[r][c] == col and (r * cols + c) not in blocked_set
+        ]
         cell_set = set(cells)
-        deg: dict[Coord, list[Coord]] = {}
-        for r, c in cells:
-            u = r * cols + c
-            ns_list: list[Coord] = []
-            for dr, dc in DIRS:
-                nr, nc = r + dr, c + dc
-                if (nr, nc) in cell_set:
-                    if wall_set:
-                        v = nr * cols + nc
-                        edge = (u, v) if u < v else (v, u)
-                        if edge in wall_set:
-                            continue
-                    ns_list.append((nr, nc))
-            deg[(r, c)] = ns_list
-        ends = [p for p, nbrs in deg.items() if len(nbrs) == 1]
+        deg = {u: [nb for nb in nbrs[u] if nb in cell_set] for u in cells}
+        ends = [u for u, ns_list in deg.items() if len(ns_list) == 1]
         if len(ends) != 2:
             continue
-        prev = None
+        prev = -1
         curr = ends[0]
         prev_dir = None
         while True:
-            nxt = next((n for n in deg[curr] if n != prev), None)
-            if nxt is None:
+            nxt = next((n for n in deg[curr] if n != prev), -1)
+            if nxt < 0:
                 break
-            step_dir = (nxt[0] - curr[0], nxt[1] - curr[1])
+            step_dir = _playable_step_dir(curr, nxt, rows, cols, warp_set)
             if prev_dir is not None and step_dir != prev_dir:
                 turns += 1
             prev_dir = step_dir

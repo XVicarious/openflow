@@ -52,9 +52,8 @@ def test_evaluate_achievements() -> None:
         "streak_3",
         "streak_7",
         "weekly_1",
-        "sprinter_5",
-        "sprinter_10",
     }.issubset(unlocked)
+    assert "sprinter_5" not in unlocked
     assert "solved_100" not in unlocked
     assert "streak_30" not in unlocked
 

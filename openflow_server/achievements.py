@@ -47,10 +47,6 @@ CATALOG: tuple[AchievementDef, ...] = (
     AchievementDef("bridges_25", "Bridge Builder", "Solve 25 levels in Bridges or Knots packs.", "mechanics", 25),
     AchievementDef("giant_1", "Giant Slayer", "Solve a 15x15+ board without hints.", "mechanics", 1),
     AchievementDef("giant_25", "Colossus", "Solve 25 boards of size 15x15+ without hints.", "mechanics", 25),
-    # Time Trial
-    AchievementDef("sprinter_5", "Sprinter", "Score 5+ in a Time Trial.", "timetrial", 5),
-    AchievementDef("sprinter_10", "Speed Demon", "Score 10+ in a Time Trial.", "timetrial", 10),
-    AchievementDef("sprinter_15", "Lightning Reflexes", "Score 15+ in a Time Trial.", "timetrial", 15),
     # Dormant in v1.0.0 UI until Post-1.0 Challenge Tracks (1.1+ Week 2)
     AchievementDef("streak_3", "Warming Up", "Reach a 3-day Daily streak.", "challenges", 3, dormant=True),
     AchievementDef("streak_7", "Dedicated", "Reach a 7-day Daily streak.", "challenges", 7, dormant=True),
@@ -110,9 +106,6 @@ def evaluate_achievements(
         ("bridges_25", bridges_solved >= 25),
         ("giant_1", giant_solved >= 1),
         ("giant_25", giant_solved >= 25),
-        ("sprinter_5", best_trial_score >= 5),
-        ("sprinter_10", best_trial_score >= 10),
-        ("sprinter_15", best_trial_score >= 15),
         ("streak_3", best_streak >= 3),
         ("streak_7", best_streak >= 7),
         ("streak_30", best_streak >= 30),

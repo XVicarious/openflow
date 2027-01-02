@@ -1381,12 +1381,22 @@ def check_levels_file(path: str, forbid_self_touch_override: bool | None = None)
                 walls=item.get("walls"),
                 warps=item.get("warps"),
                 links=item.get("links"),
+                blocked=item.get("blocked"),
             )
             if not ok:
                 logger.warning("Level %s: invalid solution (%s)", lvl_id, reason)
                 issues += 1
 
-        exact_key = json.dumps(puzzle, separators=(",", ":"))
+        exact_key = json.dumps(
+            (
+                puzzle,
+                item.get("walls") or [],
+                item.get("warps") or [],
+                item.get("links") or [],
+                item.get("blocked") or [],
+            ),
+            separators=(",", ":"),
+        )
         if exact_key in seen_exact:
             logger.warning("Level %s: exact puzzle duplicate of level %s", lvl_id, seen_exact[exact_key])
             issues += 1

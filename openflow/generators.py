@@ -829,6 +829,7 @@ def generate_partition_rem0_scramble(
     rng: random.Random,
     steps: int | None = None,
     warps: set[WallEdge] | frozenset[WallEdge] | None = None,
+    walls: set[WallEdge] | frozenset[WallEdge] | None = None,
 ) -> tuple[tuple[list[list[int]], dict[int, tuple[Coord, Coord]]] | None, int, bool]:
     """Generate a guaranteed rem=0 full-board partition by scrambling valid strips.
 
@@ -850,7 +851,12 @@ def generate_partition_rem0_scramble(
     grid, paths = init
     plens = [len(p) for p in paths]
 
-    nbrs = build_grid_neighbors(rows, cols, None, warps)
+    nbrs = build_grid_neighbors(rows, cols, walls, warps)
+    if walls:
+        for p in paths:
+            for i in range(len(p) - 1):
+                if p[i + 1] not in nbrs[p[i]]:
+                    return None, 0, False
     _rand = rng.random
     total_steps = steps if steps is not None else total_cells * 40
 

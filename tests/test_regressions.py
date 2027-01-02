@@ -1155,10 +1155,11 @@ def test_server_password_tokens_and_achievements() -> None:
     raw, hsh = db.new_session_token()
     assert raw != hsh and db.hash_session_token(raw) == hsh
 
-    # Exact threshold boundaries for all 35 achievements (30 active v1.0 + 5 dormant challenge badges)
+    # Exact threshold boundaries for all 32 achievements (27 active v1.0 + 5 dormant challenge badges)
     expected_codes = {a.code for a in achievements.CATALOG}
-    assert len(expected_codes) == 35
-    assert len(achievements.V1_CATALOG) == 30
+    assert len(expected_codes) == 32
+    assert len(achievements.V1_CATALOG) == 27
+    assert all(not a.code.startswith("sprinter_") for a in achievements.CATALOG)
     zero = achievements.evaluate_achievements(
         total_solved=0, packs_touched=0, perfect_count=0, best_streak=0, weekly_count=0, best_trial_score=0
     )
@@ -2076,3 +2077,325 @@ console.log('ALL_5_PLAYER_FIXES_OK');
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr + res.stdout
     assert "ALL_5_PLAYER_FIXES_OK" in res.stdout
+
+
+def test_stage1_wall_aware_forbid_self_touch_courtyard_5x5_wrap() -> None:
+    """#18: Wrapping (1,1)->(1,0)->(2,0)->(2,1) around horizontal wall (1,1)|(2,1) is valid."""
+    rows, cols = 5, 5
+    # Horizontal walls across row 1|2 and 2|3 isolate each path cleanly while color 0 wraps
+    # (1,1) -> (1,0) -> (2,0) -> (2,1) around the wall separating (1,1) and (2,1).
+    walls = [
+        [[1, 1], [2, 1]],
+        [[0, 1], [1, 1]],
+        [[0, 2], [1, 2]],
+        [[0, 3], [1, 3]],
+        [[2, 1], [3, 1]],
+    ]
+    sol = [
+        [1, 1, 1, 1, 1],
+        [0, 0, 2, 2, 1],
+        [0, 0, 3, 2, 1],
+        [4, 4, 3, 2, 1],
+        [4, 3, 3, 2, 1],
+    ]
+    endpoints = {
+        0: ((1, 1), (2, 1)),
+        1: ((0, 0), (4, 4)),
+        2: ((1, 2), (4, 3)),
+        3: ((2, 2), (4, 1)),
+        4: ((3, 0), (4, 0)),
+    }
+    # Give color 4 length >= 3 so every path has >= 3 cells:
+    sol[3][1] = 4
+    endpoints[4] = ((3, 1), (4, 0))
+    puzzle = geometry.endpoints_to_grid(rows, cols, endpoints)
+
+    # 1. Playable-edge validator accepts with walls, rejects color 0 without wall (1,1)|(2,1).
+    ok, reason = geometry.verify_solution_paths(
+        sol, puzzle, rows, cols, fill_all=True, forbid_self_touch=True, walls=walls
+    )
+    assert ok, reason
+    walls_without_wrap_barrier = [w for w in walls if w != [[1, 1], [2, 1]]]
+    ok_no_wall, reason_no_wall = geometry.verify_solution_paths(
+        sol,
+        puzzle,
+        rows,
+        cols,
+        fill_all=True,
+        forbid_self_touch=True,
+        walls=walls_without_wrap_barrier,
+    )
+    assert not ok_no_wall and reason_no_wall == "branch_or_cycle_color_0"
+
+    # 2. Step-level touches_own_path_illegally respects wall (1,1)|(2,1).
+    partial = [[-1] * cols for _ in range(rows)]
+    partial[1][1] = 0
+    partial[1][0] = 0
+    partial[2][0] = 0
+    assert not geometry.touches_own_path_illegally(
+        partial, 0, 2, 1, (2, 0), rows, cols, goal=(2, 2), walls=walls
+    )
+    assert geometry.touches_own_path_illegally(
+        partial, 0, 2, 1, (2, 0), rows, cols, goal=(2, 2), walls=walls_without_wrap_barrier
+    )
+
+    # 3. Pure-stdlib DFS solver and SAT solver both find the unique wall-wrapped solution.
+    dfs_sols, _, dfs_capped = solvers.solve_puzzle(
+        rows, cols, endpoints, fill_all=True, forbid_self_touch=True, max_solutions=2, walls=walls
+    )
+    assert not dfs_capped and dfs_sols == [sol]
+    if solvers.sat_available():
+        sat_sols, _, sat_capped = solvers.solve_puzzle_sat(
+            rows, cols, endpoints, fill_all=True, forbid_self_touch=True, max_solutions=2, walls=walls
+        )
+        assert not sat_capped and sat_sols == [sol]
+
+    # 4. Playable-edge turn metrics count exactly 2 turns for color 0 ((1,0) and (2,0)), not (1,1)/(2,1).
+    lvl = {
+        "rows": rows,
+        "cols": cols,
+        "puzzle": puzzle,
+        "solutions": [sol],
+        "endpoints": endpoints,
+        "walls": walls,
+    }
+    metrics = geometry.compute_level_metrics(lvl)
+    playable_turns = geometry.count_playable_grid_turns(sol, rows, cols, walls=walls)
+    assert metrics["turn_count"] == playable_turns
+    # Without the (1,1)|(2,1) wall, raw corner counting would falsely count (1,1) and (2,1) as turns too.
+    assert geometry.count_playable_grid_turns(sol, rows, cols, walls=walls_without_wrap_barrier) == playable_turns + 2
+
+    # 5. Graph/topology edge_walls self-touch parity (3-cell triangle wrap u0 -> u1 -> u2 around walled edge u0|u2).
+    hex_b = graph_shapes.build_hex_board(1)
+    walled_ei = -1
+    wrap_seq: tuple[int, int, int] | None = None
+    for ei, (u0, u2) in enumerate(hex_b.edges):
+        for u1 in hex_b.adj[u0]:
+            if u1 != u2 and u2 in hex_b.adj[u1]:
+                walled_ei = ei
+                wrap_seq = (u0, u1, u2)
+                break
+        if wrap_seq:
+            break
+    assert wrap_seq is not None and walled_ei >= 0
+    g_sol = [-1] * hex_b.num_cells
+    for cell in wrap_seq:
+        g_sol[cell] = 0
+    g_eps = {0: (wrap_seq[0], wrap_seq[-1])}
+    assert not graph_shapes.verify_graph_solution(
+        hex_b, g_sol, g_eps, fill_all=False, forbid_self_touch=True
+    )[0]
+    assert graph_shapes.verify_graph_solution(
+        hex_b, g_sol, g_eps, fill_all=False, forbid_self_touch=True, edge_walls=[walled_ei]
+    )[0]
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_stage1_js_cut_off_styling_timetrial_anim_and_wall_wrap() -> None:
+    """#16 Cut:Off crack suppression, #17 Time Trial pop cleanup, and #18 JS wall-wrap self-touch."""
+    script = r"""
+const fs = require('fs'), vm = require('vm'), zlib = require('zlib');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).pop();
+
+let fakeNow = 1000;
+let nextTimerId = 1;
+const timers = new Map();
+const elements = new Map();
+function makeEl(id = '') {
+  const listeners = {};
+  const classes = new Set();
+  return {
+    id, textContent: '', innerHTML: '', value: '', title: '', disabled: false,
+    dataset: {}, style: {}, className: '',
+    classList: {
+      add(...cs) { cs.forEach((c) => classes.add(c)); },
+      remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+      toggle(c, force) { const on = force === undefined ? !classes.has(c) : Boolean(force); if (on) classes.add(c); else classes.delete(c); return on; },
+      contains(c) { return classes.has(c); },
+    },
+    addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+    click() { (listeners.click || []).forEach((fn) => fn({ preventDefault(){} })); },
+    setAttribute() {}, appendChild() {}, setPointerCapture() {},
+    querySelector(sel) {
+      if (sel.startsWith('#') && this.innerHTML.includes(`id="${sel.slice(1)}"`)) return getEl(sel.slice(1));
+      return null;
+    },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 600, height: 600 }; },
+  };
+}
+const getEl = (id) => { if (!elements.has(id)) elements.set(id, makeEl(id)); return elements.get(id); };
+
+const ctx = {
+  console, Math, Date, JSON, Array, Object, Set, Map, Number, String, Boolean, Error,
+  Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite,
+  performance: { now: () => fakeNow },
+  localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+  location: { protocol: 'http:', search: '', href: 'http://localhost/' },
+  document: {
+    getElementById: getEl, querySelector: () => makeEl(), querySelectorAll: () => [],
+    addEventListener() {}, createElement: () => makeEl(), createDocumentFragment: () => makeEl(), body: makeEl('body'),
+  },
+  window: { addEventListener() {}, devicePixelRatio: 1, matchMedia: () => ({ matches: false, addEventListener() {} }) },
+  navigator: {}, URLSearchParams, fetch: async () => ({ ok: false }),
+  requestAnimationFrame() {},
+  setTimeout(fn, ms) { const id = nextTimerId++; timers.set(id, { fn, due: fakeNow + (ms || 0) }); return id; },
+  clearTimeout(id) { timers.delete(id); },
+  setInterval: () => 999999,
+  clearInterval() {},
+};
+ctx.window.document = ctx.document;
+ctx.window.location = ctx.location;
+vm.createContext(ctx);
+vm.runInContext(src.replace(/\n\s*boot\(\);?\s*\n/, '\n'), ctx);
+
+function loadPackGz(rel) {
+  const raw = zlib.gunzipSync(fs.readFileSync(rel));
+  const dec = ctx.decodeFlpk(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+  ctx.setPack(dec, rel);
+  return dec;
+}
+function cellEvent(lvl, cellIdx) {
+  const pad = ctx.gridBoardPad(lvl);
+  const vbW = lvl.cols * 100 + pad * 2, vbH = lvl.rows * 100 + pad * 2;
+  const scale = Math.min(600 / vbW, 600 / vbH);
+  const offX = (600 - vbW * scale) * 0.5, offY = (600 - vbH * scale) * 0.5;
+  const r = Math.floor(cellIdx / lvl.cols), c = cellIdx % lvl.cols;
+  return { clientX: offX + (pad + c * 100 + 50) * scale, clientY: offY + (pad + r * 100 + 50) * scale, pointerId: 1, button: 0 };
+}
+function dragCells(lvl, cells) {
+  fakeNow += 500;
+  ctx.onPointerDown(cellEvent(lvl, cells[0]));
+  for (let i = 1; i < cells.length; i++) ctx.onPointerMove(cellEvent(lvl, cells[i]));
+  ctx.onPointerUp();
+}
+
+// #16: Cut: Off blocks crossing without displaying flow-blocked-pattern cracks; toggling to Off clears active cracks
+loadPackGz('packs/kids-4x4.flp.gz');
+ctx.loadLevel(0);
+let lvl = ctx.currentLevel();
+const colors = Object.keys(lvl.endpoints).map(Number);
+const p0 = ctx.reconstructSolutionPath(lvl, colors[0]);
+const p1 = ctx.reconstructSolutionPath(lvl, colors[1]);
+// Find an adjacent pair (u in p1, v in p0) so dragging colors[1] from u -> v collides with completed colors[0]
+let crossFrom = -1, crossInto = -1;
+for (const u of p1) {
+  for (const v of p0) {
+    if (ctx.isAdjacent(lvl, u, v) && !ctx.isWallBetween(lvl, u, v) && ctx.isEndpoint(lvl, v) < 0) {
+      crossFrom = u; crossInto = v; break;
+    }
+  }
+  if (crossFrom >= 0) break;
+}
+if (crossFrom < 0) {
+  // Fallback: collide into non-foreign or partial segment
+  crossFrom = p1[0];
+  for (const v of p0) {
+    if (ctx.isAdjacent(lvl, crossFrom, v)) { crossInto = v; break; }
+  }
+}
+dragCells(lvl, p0);
+const prefixIdx = p1.indexOf(crossFrom);
+const partialP1 = p1.slice(0, prefixIdx + 1);
+vm.runInContext(`flowCutMode = 'off';`, ctx);
+dragCells(lvl, [...partialP1, crossInto]);
+if (vm.runInContext('blockedColor', ctx) !== -1) {
+  throw new Error('#16 regression: Cut: Off set blockedColor=' + vm.runInContext('blockedColor', ctx));
+}
+if (getEl('layerDyn').innerHTML.includes('flow-blocked-pattern')) {
+  throw new Error('#16 regression: Cut: Off rendered flow-blocked-pattern cracks');
+}
+// Toggling Cut: Auto -> On -> Off mid-board clears any active crack flash immediately
+vm.runInContext(`flowCutMode = 'on'; blockedColor = ${colors[0]}; renderBoard();`, ctx);
+if (!getEl('layerDyn').innerHTML.includes('flow-blocked-pattern')) {
+  throw new Error('Expected crack overlay setup before Cut: Off toggle');
+}
+getEl('btnCutMode').click(); // on -> off
+if (vm.runInContext('flowCutMode', ctx) !== 'off' || vm.runInContext('blockedColor', ctx) !== -1) {
+  throw new Error('#16 regression: toggling to Cut: Off did not clear blockedColor');
+}
+if (getEl('layerDyn').innerHTML.includes('flow-blocked-pattern')) {
+  throw new Error('#16 regression: crack overlay remained after toggling to Cut: Off');
+}
+
+// #17: Time Trial stage transition clears popColors so flow-pop ring never leaks onto next stage
+vm.runInContext(`
+  timeTrialActive = true;
+  timeTrialDuration = 90;
+  timeTrialEndsAt = Date.now() + 90000;
+  timeTrialScore = 0;
+  timeTrialQueue = [0, 1];
+  timeTrialQueuePos = 0;
+`, ctx);
+ctx.loadLevel(0);
+lvl = ctx.currentLevel();
+for (const ck of Object.keys(lvl.endpoints)) {
+  dragCells(lvl, ctx.reconstructSolutionPath(lvl, Number(ck)));
+}
+if (vm.runInContext('timeTrialScore', ctx) !== 1) {
+  throw new Error('Expected Time Trial solve to increment score');
+}
+if (Object.keys(vm.runInContext('popColors', ctx)).length === 0) {
+  throw new Error('Expected popColors on stage 1 immediately at solve');
+}
+// Advance 185ms (< 380ms pop duration) to trigger advanceTimeTrialLevel()
+fakeNow += 185;
+for (const [id, t] of [...timers.entries()]) {
+  if (t.due <= fakeNow) { timers.delete(id); t.fn(); }
+}
+if (vm.runInContext('levelIdx', ctx) !== 1) {
+  throw new Error('Expected Time Trial to advance to levelIdx 1');
+}
+if (Object.keys(vm.runInContext('popColors', ctx)).length !== 0) {
+  throw new Error('#17 regression: popColors leaked onto next Time Trial stage');
+}
+if (getEl('layerDyn').innerHTML.includes('flow-pop')) {
+  throw new Error('#17 regression: flow-pop animation markup leaked onto next Time Trial stage');
+}
+ctx.stopTimeTrial(false, { restore: false });
+
+// #18: Courtyard 5x5 wall-wrap (1,1)->(1,0)->(2,0)->(2,1) around wall (1,1)|(2,1) is valid in JS checkSolved
+const jsonWallWrap = JSON.stringify([{
+  rows: 5, cols: 5, num_colors: 5, fill_all: true, forbid_self_touch: true,
+  walls: [[[1,1],[2,1]], [[0,1],[1,1]], [[0,2],[1,2]], [[0,3],[1,3]], [[2,1],[3,1]]],
+  puzzle: [
+    [ 1, -1, -1, -1, -1],
+    [-1,  0,  2, -1, -1],
+    [-1,  0,  3, -1, -1],
+    [-1,  4, -1, -1, -1],
+    [ 4,  3, -1,  2,  1],
+  ],
+  solutions: [[
+    [1, 1, 1, 1, 1],
+    [0, 0, 2, 2, 1],
+    [0, 0, 3, 2, 1],
+    [4, 4, 3, 2, 1],
+    [4, 3, 3, 2, 1],
+  ]],
+}]);
+ctx.setPack(ctx.decodeJsonLevels(new TextEncoder().encode(jsonWallWrap).buffer, 'wall-wrap'), 'wall-wrap');
+ctx.loadLevel(0);
+lvl = ctx.currentLevel();
+vm.runInContext(`
+  paths = {
+    0: [6, 5, 10, 11],
+    1: [0, 1, 2, 3, 4, 9, 14, 19, 24],
+    2: [7, 8, 13, 18, 23],
+    3: [12, 17, 22, 21],
+    4: [16, 15, 20],
+  };
+`, ctx);
+if (ctx.hasSelfTouch(lvl) || !ctx.checkSolved()) {
+  throw new Error('#18 regression: JS rejected valid wall-wrapped path around (1,1)|(2,1)');
+}
+// Removing wall 6-11 ((1,1)|(2,1)) makes (1,1) and (2,1) adjacent -> illegal self-touch
+lvl.walls.delete('6-11');
+if (!ctx.hasSelfTouch(lvl) || ctx.checkSolved()) {
+  throw new Error('#18 regression: JS failed to detect self-touch once wall (1,1)|(2,1) was removed');
+}
+console.log('STAGE1_JS_OK');
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr + res.stdout
+    assert "STAGE1_JS_OK" in res.stdout

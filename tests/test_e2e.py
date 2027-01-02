@@ -1102,7 +1102,7 @@ def test_e2e_achievements_modal_toast_and_6tier_filter(browser: Any, static_serv
         # Open #achievementsModal and test Unlocked / Locked filter tabs
         page.click("#btnAchievements")
         assert page.locator("#achievementsModal").is_visible()
-        assert page.locator('#achievementsBody [data-ach-code]').count() == 30
+        assert page.locator('#achievementsBody [data-ach-code]').count() == 27
 
         page.click('#achievementsFilterTabs button[data-ach-filter="unlocked"]')
         assert page.locator('#achievementsBody [data-ach-code]').count() == 2
@@ -1116,7 +1116,7 @@ def test_e2e_achievements_modal_toast_and_6tier_filter(browser: Any, static_serv
         assert "first_flow" not in in_prog_codes
         assert "sprinter_5" not in in_prog_codes
         page.click('#achievementsFilterTabs button[data-ach-filter="locked"]')
-        assert page.locator('#achievementsBody [data-ach-code]').count() == 28
+        assert page.locator('#achievementsBody [data-ach-code]').count() == 25
         page.click("#btnCloseAchievements")
         assert not page.locator("#achievementsModal").is_visible()
         assert errors == []
