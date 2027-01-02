@@ -546,6 +546,7 @@ def generate_unique_graph_puzzle_scramble(
     rng: random.Random,
     *,
     forbid_self_touch: bool = True,
+    strict_unique: bool = False,
     min_path_len: int = 3,
     steps: int | None = None,
     max_attempts: int = 40,
@@ -582,7 +583,8 @@ def generate_unique_graph_puzzle_scramble(
                 psig,
                 uniqueness="unique",
                 forbid_self_touch=forbid_self_touch,
-                strict_unique=False,
+                strict_unique=strict_unique,
+                max_solver_nodes=250000,
             )
             if verdict == "skip":
                 continue
@@ -596,17 +598,36 @@ def generate_unique_graph_puzzle_scramble(
             max_solutions=2,
             solver_name=solver_name,
         )
+        s_strict = len(sols) if forbid_self_touch else -1
+        c_strict = bool(capped) if forbid_self_touch else False
+        s_loose = -1 if forbid_self_touch else len(sols)
+        c_loose = False if forbid_self_touch else bool(capped)
+        if not capped and len(sols) == 1 and strict_unique and forbid_self_touch:
+            l_sols, l_capped = solve_graph_puzzle_sat(
+                board,
+                eps,
+                fill_all=True,
+                forbid_self_touch=False,
+                max_solutions=2,
+                solver_name=solver_name,
+            )
+            s_loose = len(l_sols)
+            c_loose = bool(l_capped)
         if cache is not None:
             cache.record_solve(
                 bkey,
                 psig,
-                solutions_strict=len(sols) if forbid_self_touch else -1,
-                solutions_loose=-1 if forbid_self_touch else len(sols),
-                strict_capped=bool(capped) if forbid_self_touch else False,
-                loose_capped=False if forbid_self_touch else bool(capped),
+                solutions_strict=s_strict,
+                solutions_loose=s_loose,
+                strict_capped=c_strict,
+                loose_capped=c_loose,
+                max_nodes=250000,
             )
-        if len(sols) == 1 and sols[0] == sol:
-            return sol, eps
+        if capped or len(sols) != 1 or sols[0] != sol:
+            continue
+        if strict_unique and forbid_self_touch and (c_loose or s_loose != 1):
+            continue
+        return sol, eps
     return None
 
 

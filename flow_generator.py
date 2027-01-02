@@ -25,6 +25,7 @@ from openflow.cache import (
     _is_gzip_path,
     _is_jsonl_path,
     blake2b_16,
+    canonical_corpus_dedupe_key,
     check_levels_file,
     evaluate_cached_solve,
     grid_board_key,
@@ -156,6 +157,7 @@ __all__ = [
     "normalize_warps",
     "parse_color_range",
     "progressive_warp_count",
+    "resolve_grid_strict_unique",
     "sat_available",
     "save_levels_file",
     "should_skip_cached",
@@ -273,6 +275,23 @@ def _format_progress_bar(
     )
 
 
+_UNSET = object()
+
+
+def resolve_grid_strict_unique(
+    rows: int,
+    cols: int,
+    warp_mode: str = "none",
+    strict_unique: object = None,
+) -> bool:
+    """Default strict_unique to False on 15x15+ (area >= 225) and torus grids unless explicitly set."""
+    if strict_unique is not None and strict_unique is not _UNSET:
+        return bool(strict_unique)
+    if int(rows) * int(cols) >= 225 or str(warp_mode).lower() == "torus":
+        return False
+    return True
+
+
 def _parse_generation_config(cfg: dict) -> dict:
     """Normalize and validate generator config options into a flat runtime dict."""
     rows = int(cfg["rows"])
@@ -347,7 +366,9 @@ def _parse_generation_config(cfg: dict) -> dict:
         "max_solver_nodes": max_solver_nodes,
         "flood_prune": bool(cfg.get("flood_prune", True)),
         "solver_backend": solver_backend,
-        "strict_unique": bool(cfg.get("strict_unique", True)),
+        "strict_unique": resolve_grid_strict_unique(
+            rows, cols, warp_mode, cfg.get("strict_unique")
+        ),
         "max_cache_streak": int(cfg.get("max_cache_streak", 200)),
         "max_seed_rotations": int(cfg.get("max_seed_rotations", 0)),
         "base_seed": cfg.get("seed"),
@@ -356,6 +377,7 @@ def _parse_generation_config(cfg: dict) -> dict:
         "use_cache": bool(cfg.get("use_cache", True)),
         "cache_file": cfg.get("cache_file", "auto"),
         "output_file": cfg.get("output_file"),
+        "stats_json": cfg.get("stats_json"),
         "wall_mode": wall_mode,
         "wall_count": wall_count,
         "warp_mode": warp_mode,
@@ -380,10 +402,10 @@ def _parse_generation_config(cfg: dict) -> dict:
     }
 
 
-def _classify_solve_status(sols: list, uniqueness: str) -> str:
+def _classify_solve_status(sols: list, uniqueness: str, solve_capped: bool = False) -> str:
     if not sols:
         return "unsolvable"
-    if uniqueness == "unique" and len(sols) != 1:
+    if uniqueness == "unique" and (len(sols) != 1 or solve_capped):
         return "rejected_not_unique"
     if uniqueness == "multi" and len(sols) < 2:
         return "rejected_not_multi"
@@ -535,12 +557,51 @@ def _normalize_corpus_key(key: str) -> str:
     return blake2b_16(key).hex()
 
 
+def _new_warp_bucket(wc: int) -> dict[str, Any]:
+    return {
+        "warp_count": int(wc),
+        "rolls": 0,
+        "accepted": 0,
+        "solves": 0,
+        "part_wall_s": 0.0,
+        "strict_wall_s": 0.0,
+        "loose_wall_s": 0.0,
+        "cegar_rounds": 0,
+        "partition_fail": 0,
+        "unused_warp": 0,
+        "search_fail": 0,
+        "unsolvable": 0,
+        "rej_strict": 0,
+        "rej_loose": 0,
+        "solver_capped": 0,
+        "strict_capped": 0,
+        "loose_capped": 0,
+        "orbit_dup": 0,
+    }
+
+
+def _round_warp_bucket(bucket: dict[str, Any]) -> dict[str, Any]:
+    out = dict(bucket)
+    for fk in ("part_wall_s", "strict_wall_s", "loose_wall_s"):
+        out[fk] = round(float(out.get(fk, 0.0)), 6)
+    return out
+
+
+def _write_stats_json_file(path_raw: str | Path, payload: dict[str, Any]) -> None:
+    target = Path(path_raw)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+
+
 def generate_levels(
     cfg: dict,
     existing_keys: set[str] | None = None,
     ignore_cache_accepted: bool = False,
     *,
     cache_session: CacheSession | None = None,
+    stats_out: dict[str, Any] | None = None,
+    _emitted_keys_out: set[str] | None = None,
+    _write_stats_file: bool = True,
 ) -> list[dict]:
     pc = _parse_generation_config(cfg)
     rows = pc["rows"]
@@ -571,6 +632,7 @@ def generate_levels(
     use_cache = pc["use_cache"]
     cache_file = pc["cache_file"]
     output_file = pc["output_file"]
+    stats_json = pc["stats_json"]
     wall_mode = pc["wall_mode"]
     wall_count = pc["wall_count"]
     warp_mode = pc["warp_mode"]
@@ -602,11 +664,39 @@ def generate_levels(
             owns_prog_session = True
         try:
             all_results: list[dict] = []
-            running_keys: set[str] = set(existing_keys or ())
+            running_keys: set[str] = {_normalize_corpus_key(k) for k in (existing_keys or ())}
             t0_prog = time.perf_counter()
             rem_levels = num_levels
+            agg_by_wc: dict[int, dict[str, Any]] = {}
+            agg_counts: dict[str, int] = {
+                "total_rolls": 0,
+                "attempts": 0,
+                "cegar_rounds": 0,
+                "partition_fail": 0,
+                "unused_warp": 0,
+                "search_fail": 0,
+                "partition_capped": 0,
+                "cache_hit": 0,
+                "cache_retry": 0,
+                "inflight_dup": 0,
+                "orbit_dup": 0,
+                "unsolvable": 0,
+                "uniqueness_reject": 0,
+                "rej_strict": 0,
+                "rej_loose": 0,
+                "solver_capped": 0,
+                "strict_capped": 0,
+                "loose_capped": 0,
+            }
+            agg_floats: dict[str, float] = {
+                "part_wall_s": 0.0,
+                "strict_wall_s": 0.0,
+                "loose_wall_s": 0.0,
+            }
+            last_reason = "target_reached"
             for band_idx, (wc, band_n) in enumerate(bands):
                 band_cfg = dict(cfg)
+                band_cfg.pop("stats_json", None)
                 band_cfg["warp_mode"] = "progressive"
                 band_cfg["warp_count"] = wc
                 band_cfg["num_levels"] = band_n
@@ -616,23 +706,69 @@ def generate_levels(
                     elapsed = time.perf_counter() - t0_prog
                     rem_sec = max(0.0, float(max_seconds) - elapsed)
                     if rem_sec <= 0.0:
+                        last_reason = "max_seconds"
                         break
                     band_cfg["max_seconds"] = rem_sec * (band_n / rem_levels)
+                band_stats: dict[str, Any] = {}
+                band_emitted: set[str] = set()
                 band_lvls = generate_levels(
                     band_cfg,
                     existing_keys=running_keys,
                     ignore_cache_accepted=ignore_cache_accepted,
                     cache_session=prog_session,
+                    stats_out=band_stats,
+                    _emitted_keys_out=band_emitted,
+                    _write_stats_file=False,
                 )
+                running_keys |= band_emitted
                 for item in band_lvls:
                     item["level"] = len(all_results) + 1
                     all_results.append(item)
                     dk = item.get("dedupe_key")
-                    if isinstance(dk, str):
-                        running_keys.add(dk)
+                    if isinstance(dk, str) and dk:
+                        running_keys.add(_normalize_corpus_key(dk))
+                    elif not band_emitted:
+                        running_keys.add(canonical_corpus_dedupe_key(item))
+                for ck in agg_counts:
+                    agg_counts[ck] += int(band_stats.get(ck, 0))
+                for fk in agg_floats:
+                    agg_floats[fk] += float(band_stats.get(fk, 0.0))
+                for wc_str, b_dict in (band_stats.get("by_warp_count") or {}).items():
+                    wc_i = int(b_dict.get("warp_count", wc_str))
+                    dst = agg_by_wc.setdefault(wc_i, _new_warp_bucket(wc_i))
+                    for k_num, v_num in b_dict.items():
+                        if k_num == "warp_count":
+                            continue
+                        dst[k_num] += v_num
+                last_reason = str(band_stats.get("stop_reason", last_reason))
                 rem_levels -= band_n
                 if len(band_lvls) < band_n:
                     break
+            if _emitted_keys_out is not None:
+                _emitted_keys_out.update(running_keys)
+            prog_elapsed = time.perf_counter() - t0_prog
+            prog_telemetry: dict[str, Any] = {
+                "rows": rows,
+                "cols": cols,
+                "warp_mode": warp_mode,
+                "strict_unique": strict_unique,
+                "target": num_levels,
+                "accepted": len(all_results),
+                "wall_s": round(prog_elapsed, 6),
+                "stop_reason": "target_reached" if len(all_results) >= num_levels else last_reason,
+                **agg_counts,
+                "part_wall_s": round(agg_floats["part_wall_s"], 6),
+                "strict_wall_s": round(agg_floats["strict_wall_s"], 6),
+                "loose_wall_s": round(agg_floats["loose_wall_s"], 6),
+                "by_warp_count": {
+                    str(k): _round_warp_bucket(agg_by_wc[k]) for k in sorted(agg_by_wc)
+                },
+            }
+            if stats_out is not None:
+                stats_out.clear()
+                stats_out.update(prog_telemetry)
+            if _write_stats_file and stats_json:
+                _write_stats_json_file(stats_json, prog_telemetry)
             return all_results
         finally:
             if owns_prog_session and prog_session is not None:
@@ -679,6 +815,8 @@ def generate_levels(
     accepted_psigs: set[bytes] = set()
     stats = {
         "partition_fail": 0,
+        "unused_warp": 0,
+        "search_fail": 0,
         "partition_capped": 0,
         "cache_hit": 0,
         "cache_retry": 0,
@@ -686,8 +824,26 @@ def generate_levels(
         "orbit_dup": 0,
         "unsolvable": 0,
         "uniqueness_reject": 0,
+        "rej_strict": 0,
+        "rej_loose": 0,
         "solver_capped": 0,
+        "strict_capped": 0,
+        "loose_capped": 0,
+        "cegar_rounds": 0,
     }
+    timing_totals = {
+        "part_wall_s": 0.0,
+        "strict_wall_s": 0.0,
+        "loose_wall_s": 0.0,
+    }
+    by_warp_count: dict[int, dict[str, Any]] = {}
+
+    def _get_wc_bucket(wc_val: int) -> dict[str, Any]:
+        b = by_warp_count.get(wc_val)
+        if b is None:
+            b = _new_warp_bucket(wc_val)
+            by_warp_count[wc_val] = b
+        return b
 
     t_start = time.perf_counter()
     logger.debug(
@@ -911,11 +1067,29 @@ def generate_levels(
                 psig: bytes = getattr(fut, "_puzzle_sig", res["sig"])
                 in_flight_sigs.discard(psig)
                 sols = res["sols"]
+                res_warps = res.get("warps") or []
+                wc_b = _get_wc_bucket(int(res.get("warp_count", len(res_warps))))
+                wc_b["solves"] += 1
+                sw_s = float(res.get("strict_wall_s", 0.0))
+                lw_s = float(res.get("loose_wall_s", 0.0))
+                cr_n = int(res.get("cegar_rounds", 0))
+                timing_totals["strict_wall_s"] += sw_s
+                timing_totals["loose_wall_s"] += lw_s
+                stats["cegar_rounds"] += cr_n
+                wc_b["strict_wall_s"] += sw_s
+                wc_b["loose_wall_s"] += lw_s
+                wc_b["cegar_rounds"] += cr_n
                 if res["solve_capped"]:
                     stats["solver_capped"] += 1
+                    wc_b["solver_capped"] += 1
+                if res.get("strict_capped"):
+                    stats["strict_capped"] += 1
+                    wc_b["strict_capped"] += 1
+                if res.get("loose_capped"):
+                    stats["loose_capped"] += 1
+                    wc_b["loose_capped"] += 1
                 puzzle_grid = endpoints_to_grid(rows, cols, res["endpoints"])
                 res_walls = res.get("walls") or []
-                res_warps = res.get("warps") or []
                 res_links = res.get("links") or []
                 ckey = (
                     _compute_grid_corpus_key(puzzle_grid, sols[0], res_walls, res_warps, res_links)
@@ -936,21 +1110,22 @@ def generate_levels(
                 sols = res["sols"]
                 solve_nodes = res["solve_nodes"]
                 solve_capped = res["solve_capped"]
-                status = _classify_solve_status(sols, uniqueness)
+                status = _classify_solve_status(sols, uniqueness, bool(solve_capped))
+                wc_b = _get_wc_bucket(int(res.get("warp_count", len(res_warps))))
 
+                s_strict = int(
+                    res.get("solutions_strict", len(sols) if forbid_self_touch else -1)
+                )
+                s_loose = int(
+                    res.get("solutions_loose", -1 if forbid_self_touch else len(sols))
+                )
+                c_strict = bool(
+                    res.get("strict_capped", solve_capped if forbid_self_touch else False)
+                )
+                c_loose = bool(
+                    res.get("loose_capped", False if forbid_self_touch else solve_capped)
+                )
                 if session is not None:
-                    s_strict = int(
-                        res.get("solutions_strict", len(sols) if forbid_self_touch else -1)
-                    )
-                    s_loose = int(
-                        res.get("solutions_loose", -1 if forbid_self_touch else len(sols))
-                    )
-                    c_strict = bool(
-                        res.get("strict_capped", solve_capped if forbid_self_touch else False)
-                    )
-                    c_loose = bool(
-                        res.get("loose_capped", False if forbid_self_touch else solve_capped)
-                    )
                     session.record_solve(
                         board_key,
                         psig,
@@ -964,17 +1139,33 @@ def generate_levels(
                 is_dup = bool(ckey and (ckey in seen_dedupe_keys or ckey in emitted_solve_hits))
                 if is_dup:
                     stats["orbit_dup"] += 1
+                    wc_b["orbit_dup"] += 1
 
                 accepted_now = status == "accepted" and not is_dup and len(results) < num_levels
                 if not accepted_now:
+                    if status == "unsolvable":
+                        wc_b["unsolvable"] += 1
+                    elif status in ("rejected_not_unique", "rejected_not_multi"):
+                        if forbid_self_touch and status == "rejected_not_unique" and s_strict == 1 and not c_strict:
+                            stats["rej_loose"] += 1
+                            wc_b["rej_loose"] += 1
+                        elif not forbid_self_touch:
+                            stats["rej_loose"] += 1
+                            wc_b["rej_loose"] += 1
+                        else:
+                            stats["rej_strict"] += 1
+                            wc_b["rej_strict"] += 1
                     _log_solver_outcome(
                         status, res["roll"], solve_nodes, solve_capped, len(sols), is_dup, stats
                     )
                     continue
 
+                wc_b["accepted"] += 1
                 seen_dedupe_keys.add(ckey)
                 emitted_solve_hits.add(ckey)
                 accepted_psigs.add(psig)
+                if _emitted_keys_out is not None and ckey:
+                    _emitted_keys_out.add(ckey)
                 if session is not None and ckey:
                     session.record_emitted(ckey)
 
@@ -1015,11 +1206,23 @@ def generate_levels(
             for fut in done_gens:
                 gen_futures.remove(fut)
                 res = fut.result()
+                pw_s = float(res.get("part_wall_s", 0.0))
+                timing_totals["part_wall_s"] += pw_s
+                wc_b = _get_wc_bucket(int(res.get("warp_count", len(res.get("warps") or ()))))
+                wc_b["rolls"] += 1
+                wc_b["part_wall_s"] += pw_s
                 if res["gen_capped"]:
                     stats["partition_capped"] += 1
                 if not res["ok"]:
                     attempt += 1
                     stats["partition_fail"] += 1
+                    wc_b["partition_fail"] += 1
+                    if res.get("fail_reason") == "unused_warp":
+                        stats["unused_warp"] += 1
+                        wc_b["unused_warp"] += 1
+                    else:
+                        stats["search_fail"] += 1
+                        wc_b["search_fail"] += 1
                     logger.debug(
                         "attempt=%d (roll=%d): partition failed (nodes=%d, capped=%s)",
                         attempt,
@@ -1136,9 +1339,13 @@ def generate_levels(
                         if ok:
                             attempt += 1
                             cache_streak = 0
+                            wc_b = _get_wc_bucket(int(res.get("warp_count", len(res_warps))))
+                            wc_b["accepted"] += 1
                             seen_dedupe_keys.add(cand_ckey)
                             emitted_gen_hits.add(cand_ckey)
                             accepted_psigs.add(psig)
+                            if _emitted_keys_out is not None and cand_ckey:
+                                _emitted_keys_out.add(cand_ckey)
                             if session is not None:
                                 session.record_emitted(cand_ckey)
                             synth_res = {**res, "sols": [res["sol"]], "solve_nodes": 0}
@@ -1238,6 +1445,30 @@ def generate_levels(
     elapsed = time.perf_counter() - t_start
     if len(results) >= num_levels:
         stop_reason = "target_reached"
+    telemetry: dict[str, Any] = {
+        "rows": rows,
+        "cols": cols,
+        "warp_mode": warp_mode,
+        "strict_unique": strict_unique,
+        "target": num_levels,
+        "accepted": len(results),
+        "wall_s": round(elapsed, 6),
+        "stop_reason": stop_reason,
+        "total_rolls": total_rolls,
+        "attempts": attempt,
+        **stats,
+        "part_wall_s": round(timing_totals["part_wall_s"], 6),
+        "strict_wall_s": round(timing_totals["strict_wall_s"], 6),
+        "loose_wall_s": round(timing_totals["loose_wall_s"], 6),
+        "by_warp_count": {
+            str(k): _round_warp_bucket(by_warp_count[k]) for k in sorted(by_warp_count)
+        },
+    }
+    if stats_out is not None:
+        stats_out.clear()
+        stats_out.update(telemetry)
+    if _write_stats_file and stats_json:
+        _write_stats_json_file(stats_json, telemetry)
     logger.info(
         "Finished in %.2fs (reason=%s, stopped=%s): accepted=%d/%d attempts=%d rolls=%d seed_rotations=%d stats=%s",
         elapsed,
@@ -1251,9 +1482,6 @@ def generate_levels(
         stats,
     )
     return results
-
-
-_UNSET = object()
 
 
 def _parse_optional_int(raw: str) -> int | None:
@@ -1325,7 +1553,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict-unique",
         action=argparse.BooleanOptionalAction,
         default=_UNSET,
-        help="Reject puzzles that have extra rule-breaking (self-touching) solutions. Default: enabled.",
+        help="Reject puzzles that have extra rule-breaking (self-touching) solutions. Default: auto (enabled below 15x15 on non-torus grids).",
     )
 
     board_group = parser.add_argument_group("Board & Rules")
@@ -1525,6 +1753,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH|none",
         help="Override output file path, or 'none' to skip writing (output_file).",
     )
+    cache_group.add_argument(
+        "--stats-json",
+        type=_parse_optional_str,
+        default=_UNSET,
+        metavar="PATH|none",
+        help="Write worker timing and per-warp_count rejection telemetry JSON to PATH.",
+    )
 
     exec_group = parser.add_argument_group("Execution & Logging")
     exec_group.add_argument(
@@ -1598,6 +1833,7 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
         "cache_file",
         "max_cache_streak",
         "output_file",
+        "stats_json",
         "workers",
         "seed",
         "rotate_seed",
@@ -1608,7 +1844,7 @@ def apply_cli_overrides(cfg: dict, args: argparse.Namespace) -> dict:
         val = getattr(args, key)
         if val is not _UNSET and val is not None:
             merged[key] = val
-        elif key in ("max_path_len", "wall_count", "warp_count", "link_count", "max_total_rolls", "max_seconds", "workers", "seed", "cache_file", "output_file") and val is None:
+        elif key in ("max_path_len", "wall_count", "warp_count", "link_count", "max_total_rolls", "max_seconds", "workers", "seed", "cache_file", "output_file", "stats_json") and val is None:
             merged[key] = None
 
     rows = int(merged["rows"])

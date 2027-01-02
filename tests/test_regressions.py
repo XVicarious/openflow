@@ -2399,3 +2399,141 @@ console.log('STAGE1_JS_OK');
     res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
     assert res.returncode == 0, res.stderr + res.stdout
     assert "STAGE1_JS_OK" in res.stdout
+
+
+def test_stage2_perf_and_solver_regressions(tmp_path: Path) -> None:
+    # 1. strict_unique auto-scoping (True below 15x15 non-torus; False on >=225 cells or torus unless explicit)
+    assert flow_generator.resolve_grid_strict_unique(12, 12, "none", None) is True
+    assert flow_generator.resolve_grid_strict_unique(12, 12, "progressive", None) is True
+    assert flow_generator.resolve_grid_strict_unique(15, 15, "none", None) is False
+    assert flow_generator.resolve_grid_strict_unique(16, 16, "progressive", None) is False
+    assert flow_generator.resolve_grid_strict_unique(8, 8, "torus", None) is False
+    assert flow_generator.resolve_grid_strict_unique(16, 16, "torus", True) is True
+    assert flow_generator.resolve_grid_strict_unique(6, 6, "none", False) is False
+    assert flow_generator._parse_generation_config({"rows": 15, "cols": 15})["strict_unique"] is False
+    assert flow_generator._parse_generation_config({"rows": 8, "cols": 8, "warp_mode": "torus"})["strict_unique"] is False
+    assert flow_generator._parse_generation_config({"rows": 12, "cols": 12})["strict_unique"] is True
+
+    # 2. _init_valid_strips partial-warp & Klein guard (no broken torus staircases on < 2N or twisted warps)
+    rng = random.Random(2027)
+    partial_both_axes = {(0, 11), (12, 23), (1, 133), (2, 134)}
+    assert generators._init_valid_strips(12, 12, 12, 3, None, rng, warps=partial_both_axes) is None
+    klein_5 = set(geometry.generate_warps(5, 5, "klein", None, rng))
+    assert len(klein_5) == 10
+    assert generators._init_valid_strips(5, 5, 5, 3, None, rng, warps=klein_5) is None
+    torus_6 = set(geometry.generate_warps(6, 6, "torus", None, rng))
+    assert generators._init_valid_strips(6, 6, 6, 3, None, rng, warps=torus_6) is not None
+
+    for roll_i in range(1, 10):
+        w_res = generators._roll_partition_worker(
+            roll_i, 9000 + roll_i, 12, 12, 12, True, True, 3, None,
+            warp_mode="progressive", warp_count=2, compute_sig=False,
+        )
+        if w_res["ok"]:
+            puz = geometry.endpoints_to_grid(12, 12, w_res["endpoints"])
+            ok, msg = geometry.verify_solution_paths(
+                w_res["sol"], puz, 12, 12, True, True, warps=w_res["warps"],
+            )
+            assert ok, f"Broken partial-warp witness on roll {roll_i}: {msg}"
+
+    # 3. Constructive partition cleanups: links-loop, links-chain, bridges, and shape pruning
+    loop_part, loop_links, _, _ = generators.generate_partition_links_loop(6, 6, 5, True, True, 3, None, random.Random(11))
+    assert loop_part is not None and len(loop_links) == 5
+    assert geometry.verify_solution_paths(
+        loop_part[0], geometry.endpoints_to_grid(6, 6, loop_part[1]), 6, 6, True, True, links=loop_links,
+    )[0]
+
+    chain_part, chain_links, _, _ = generators.generate_partition_links_chain(6, 6, 5, True, True, 3, None, random.Random(12))
+    assert chain_part is not None and len(chain_links) == 4
+    assert geometry.verify_solution_paths(
+        chain_part[0], geometry.endpoints_to_grid(6, 6, chain_part[1]), 6, 6, True, True, links=chain_links,
+    )[0]
+
+    b_eps, b_cells, b_sol = generators.generate_partition_bridges(8, 8, 7, 2, True, True, random.Random(13))
+    assert b_eps is not None and b_sol is not None and len(b_cells) == 2
+    assert geometry.verify_bridge_solution(b_sol[0], b_sol[1], b_eps, 8, 8, b_cells, True, True)[0]
+
+    amoeba_mask = geometry.generate_amoeba_mask(7, 7, rng=random.Random(14))
+    sh_part, sh_nodes, _ = generators.generate_partition_shape(7, 7, 6, amoeba_mask, True, True, random.Random(15))
+    assert sh_part is not None and sh_nodes < 25000
+    assert geometry.verify_solution_paths(
+        sh_part[0], geometry.endpoints_to_grid(7, 7, sh_part[1]), 7, 7, True, True, blocked=amoeba_mask,
+    )[0]
+    # Narrow-neck mask with an unfillable 2-cell dead-end spur prunes immediately instead of spinning max_nodes
+    spur_blocked = [u for u in range(25) if u not in {0, 1, 5, 6, 7, 8, 13, 18}]
+    spur_part, spur_nodes, spur_capped = generators.generate_partition_shape(
+        5, 5, 3, spur_blocked, True, True, random.Random(16), min_path_len=3,
+    )
+    assert spur_part is None and not spur_capped and spur_nodes < 50
+
+    # 4. Progressive cross-band dedupe (without SQLite cache) & --stats-json per-warp_count telemetry
+    stats_path = tmp_path / "prog_stats.json"
+    prog_lvls = flow_generator.generate_levels(
+        {
+            "rows": 5,
+            "cols": 5,
+            "num_colors": "4-5",
+            "fill_all": True,
+            "forbid_self_touch": True,
+            "uniqueness": "unique",
+            "warp_mode": "progressive",
+            "warp_step": 1,
+            "num_levels": 2,
+            "workers": 1,
+            "seed": 77,
+            "rotate_seed": False,
+            "use_cache": False,
+            "cache_file": None,
+            "stats_json": str(stats_path),
+        }
+    )
+    assert len(prog_lvls) == 2
+    ckeys = [cache.canonical_corpus_dedupe_key(lvl) for lvl in prog_lvls]
+    assert len(set(ckeys)) == 2
+    telemetry = json.loads(stats_path.read_text(encoding="utf-8"))
+    assert telemetry["accepted"] == 2
+    assert set(telemetry["by_warp_count"]) == {"1", "2"}
+    for b_wc in telemetry["by_warp_count"].values():
+        for req_k in (
+            "part_wall_s",
+            "strict_wall_s",
+            "loose_wall_s",
+            "cegar_rounds",
+            "rej_strict",
+            "rej_loose",
+            "solver_capped",
+        ):
+            assert req_k in b_wc
+
+    # 5. SAT CEGAR round bounds & >=50-cell graph scramble cutoff (when python-sat is installed)
+    if solvers.sat_available():
+        from openflow import cli_registry
+
+        # 6x6 loose board with a single perimeter color leaves interior 4x4 free to form disconnected cycles
+        cyc_eps = {0: ((0, 0), (0, 1))}
+        sat_st: dict[str, int] = {}
+        _sols, _conf, hit = solvers.solve_puzzle_sat(
+            6, 6, cyc_eps, fill_all=True, forbid_self_touch=False,
+            max_solutions=2, max_cegar_rounds=1, stats_out=sat_st,
+        )
+        assert hit is True and sat_st["cegar_rounds"] == 1
+
+        b_st: dict[str, int] = {}
+        _bsols, _bconf, b_hit = solvers.solve_bridge_puzzle_sat(
+            6, 6, cyc_eps, [14], fill_all=True, forbid_self_touch=False,
+            max_solutions=2, max_cegar_rounds=1, stats_out=b_st,
+        )
+        assert b_hit is True and b_st["cegar_rounds"] == 1
+
+        hex3 = graph_shapes.build_hex_board(3)
+        _gsols, g_hit = graph_shapes.solve_graph_puzzle_sat(
+            hex3, {0: (0, 1)}, fill_all=True, forbid_self_touch=False,
+            max_solutions=2, max_cegar_rounds=1,
+        )
+        assert g_hit is True
+
+        # 61-cell hex-r4 uses the >=50-cell MCMC scramble fast path
+        hex4_lvls = cli_registry.run_graph(
+            {"board": "hex-r4", "count": 1, "num_colors": "6-7", "seed": 31, "use_cache": False, "cache_file": None}
+        )
+        assert len(hex4_lvls) == 1 and len(hex4_lvls[0]["sol"]) == 61

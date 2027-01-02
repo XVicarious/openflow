@@ -232,6 +232,8 @@ def solve_puzzle_sat(
     walls: object = None,
     warps: object = None,
     blocked: object = None,
+    max_cegar_rounds: int = 256,
+    stats_out: dict[str, int] | None = None,
 ) -> tuple[list[list[list[int]]], int, bool]:
     """Solve an OpenFlow puzzle using python-sat with lazy cycle elimination."""
     from pysat.solvers import Solver
@@ -244,6 +246,8 @@ def solve_puzzle_sat(
     num_colors = len(orig_colors)
 
     if num_colors == 0:
+        if stats_out is not None:
+            stats_out["cegar_rounds"] = 0
         return ([[[-1] * cols for _ in range(rows)]] if not fill_all else []), 0, False
 
     # Variable allocator (1-indexed positive integers for DIMACS CNF).
@@ -374,6 +378,7 @@ def solve_puzzle_sat(
     solutions: list[list[list[int]]] = []
     seen_grids: set[tuple[int, ...]] = set()
     conflicts = 0
+    cegar_rounds = 0
     hit_limit = False
 
     try:
@@ -432,6 +437,10 @@ def solve_puzzle_sat(
                     cycle_clauses.append([-ev for ev in comp_edges])
 
             if cycle_clauses:
+                if max_cegar_rounds > 0 and cegar_rounds >= max_cegar_rounds:
+                    hit_limit = True
+                    break
+                cegar_rounds += 1
                 for cl in cycle_clauses:
                     sat.add_clause(cl)
                 continue
@@ -464,6 +473,8 @@ def solve_puzzle_sat(
             sat.add_clause(block_clause)
     finally:
         sat.delete()
+        if stats_out is not None:
+            stats_out["cegar_rounds"] = cegar_rounds
 
     return solutions, conflicts, hit_limit
 
@@ -480,6 +491,8 @@ def solve_bridge_puzzle_sat(
     walls: object = None,
     warps: object = None,
     blocked: object = None,
+    max_cegar_rounds: int = 256,
+    stats_out: dict[str, int] | None = None,
 ) -> tuple[list[tuple[list[list[int]], dict[str, list[int]]]], int, bool]:
     """Solve a Flow puzzle with perpendicular bridge crossings using python-sat CEGAR.
 
@@ -501,6 +514,8 @@ def solve_bridge_puzzle_sat(
             walls=walls,
             warps=warps,
             blocked=blocked,
+            max_cegar_rounds=max_cegar_rounds,
+            stats_out=stats_out,
         )
         return [(s, {}) for s in sols], nodes, capped
 
@@ -508,6 +523,8 @@ def solve_bridge_puzzle_sat(
     warp_set = set(normalize_warps(warps, rows, cols)) if warps else set()
     blocked_set = set(normalize_blocked(blocked, rows, cols)) if blocked else set()
     if bridge_set & blocked_set:
+        if stats_out is not None:
+            stats_out["cegar_rounds"] = 0
         return [], 0, False
 
     from pysat.solvers import Solver
@@ -515,6 +532,8 @@ def solve_bridge_puzzle_sat(
     orig_colors = sorted(endpoints.keys())
     num_colors = len(orig_colors)
     if num_colors == 0:
+        if stats_out is not None:
+            stats_out["cegar_rounds"] = 0
         return [], 0, False
     total = rows * cols
 
@@ -548,6 +567,8 @@ def solve_bridge_puzzle_sat(
         (r1, c1), (r2, c2) = endpoints[orig_c]
         i1, i2 = r1 * cols + c1, r2 * cols + c2
         if i1 in blocked_set or i2 in blocked_set or i1 in bridge_set or i2 in bridge_set:
+            if stats_out is not None:
+                stats_out["cegar_rounds"] = 0
             return [], 0, False
         ep_node_color[cell_to_node[i1]] = ci
         ep_node_color[cell_to_node[i2]] = ci
@@ -664,14 +685,18 @@ def solve_bridge_puzzle_sat(
     solutions: list[tuple[list[list[int]], dict[str, list[int]]]] = []
     seen_sigs: set[tuple[int, ...]] = set()
     conflicts = 0
+    cegar_rounds = 0
     hit_limit = False
 
-    sat = Solver(name="cadical195", bootstrap_with=clauses)
+    try:
+        sat = Solver(name="cadical195", bootstrap_with=clauses)
+    except Exception:
+        sat = Solver(name="g4", bootstrap_with=clauses)
     try:
         while len(solutions) < max_solutions:
             if max_nodes > 0:
                 sat.conf_budget(max(1000, max_nodes - conflicts))
-                res = sat.solve_limited()
+                res = sat.solve_limited(expect_interrupt=True)
             else:
                 res = sat.solve()
             stats = sat.accum_stats()
@@ -698,7 +723,7 @@ def solve_bridge_puzzle_sat(
                     adj[v].append((u, ev))
 
             visited = [False] * n_nodes
-            found_cycle = False
+            cycle_clauses: list[list[int]] = []
             for start in range(n_nodes):
                 if visited[start] or not adj[start] or start in ep_node_color:
                     continue
@@ -716,9 +741,14 @@ def solve_bridge_puzzle_sat(
                             visited[nxt] = True
                             stack.append(nxt)
                 if not comp_has_ep and comp_edges:
-                    sat.add_clause([-ev for ev in set(comp_edges)])
-                    found_cycle = True
-            if found_cycle:
+                    cycle_clauses.append([-ev for ev in set(comp_edges)])
+            if cycle_clauses:
+                if max_cegar_rounds > 0 and cegar_rounds >= max_cegar_rounds:
+                    hit_limit = True
+                    break
+                cegar_rounds += 1
+                for cl in cycle_clauses:
+                    sat.add_clause(cl)
                 continue
 
             # Extract 2D grid + bridge_colors dict + blocking clause.
@@ -762,6 +792,8 @@ def solve_bridge_puzzle_sat(
             sat.add_clause(block_clause)
     finally:
         sat.delete()
+        if stats_out is not None:
+            stats_out["cegar_rounds"] = cegar_rounds
 
     return solutions, conflicts, hit_limit
 

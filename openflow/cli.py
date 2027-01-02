@@ -157,6 +157,13 @@ def _add_shared_generation_flags(
         help="Override static SQLite cache path (default: <repo>/.cache/openflow_cache.db).",
     )
     parser.add_argument(
+        "--stats-json",
+        type=fg._parse_optional_str,
+        default=None,
+        metavar="PATH|none",
+        help="Write worker timing and per-warp_count rejection telemetry JSON to PATH.",
+    )
+    parser.add_argument(
         "--ignore-cache-accepted",
         action="store_true",
         help="Ignore emitted_corpus skips while retaining solve_cache math.",
@@ -581,6 +588,7 @@ def _collect_opts(args: argparse.Namespace) -> dict[str, Any]:
             "seed",
             "cache_file",
             "output",
+            "stats_json",
         ):
             # Only set explicit None if user actually passed a nullable flag (not default None).
             if v is not None:

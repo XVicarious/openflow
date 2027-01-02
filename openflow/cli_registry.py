@@ -489,7 +489,9 @@ def _run_bridges_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
     bridge_count = max(1, int(opts.get("bridges") or 1))
     fill_all = bool(opts.get("fill_all", True))
     forbid_self_touch = bool(opts.get("forbid_self_touch", True))
-    strict_unique = bool(opts.get("strict_unique", True))
+    strict_unique = fg.resolve_grid_strict_unique(
+        rows, cols, str(opts.get("warp_mode", "none")), opts.get("strict_unique")
+    )
     solver_backend = str(opts.get("solver", "auto")).lower()
     min_pl = int(opts.get("min_path_len", 3))
     cmin, cmax = parse_color_range(opts.get("num_colors", "auto"), rows, cols, fill_all, min_pl)
@@ -640,7 +642,7 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
         "fill_all": ("fill_all", True),
         "forbid_self_touch": ("forbid_self_touch", True),
         "uniqueness": ("uniqueness", "unique"),
-        "strict_unique": ("strict_unique", True),
+        "strict_unique": ("strict_unique", None),
         "min_path_len": ("min_path_len", 3),
         "max_path_len": ("max_path_len", None),
         "wall_mode": ("wall_mode", "none"),
@@ -661,6 +663,7 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
         "solver": ("solver", "auto"),
         "use_cache": ("use_cache", True),
         "cache_file": ("cache_file", "auto"),
+        "stats_json": ("stats_json", None),
         "max_cache_streak": ("max_cache_streak", 20000),
         "workers": ("workers", None),
         "seed": ("seed", None),
@@ -671,7 +674,7 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
     for opt_k, (cfg_k, fallback) in key_map.items():
         if opt_k in opts and opts[opt_k] is not None:
             cfg[cfg_k] = opts[opt_k]
-        elif opt_k in ("max_path_len", "wall_count", "warp_count", "link_count", "max_total_rolls", "max_seconds", "workers", "seed", "cache_file") and opt_k in opts:
+        elif opt_k in ("max_path_len", "wall_count", "warp_count", "link_count", "max_total_rolls", "max_seconds", "workers", "seed", "cache_file", "strict_unique", "stats_json") and opt_k in opts:
             cfg[cfg_k] = None
         else:
             cfg.setdefault(cfg_k, fallback)
@@ -688,11 +691,14 @@ def run_grid(opts: Mapping[str, Any]) -> list[dict[str, Any]]:
 
     session, owns = _open_runner_session(opts, f"grid-{cfg['rows']}x{cfg['cols']}")
     try:
+        raw_stats_out = opts.get("stats_out")
+        stats_out_arg = raw_stats_out if isinstance(raw_stats_out, dict) else None
         lvls = fg.generate_levels(
             cfg,
             existing_keys=opts.get("existing_keys"),
             ignore_cache_accepted=bool(opts.get("ignore_cache_accepted", False)),
             cache_session=session,
+            stats_out=stats_out_arg,
         )
         if owns and session.replace_pack and session.db is not None:
             session.flush()
@@ -967,7 +973,13 @@ def _run_graph_boards(
                     prefer_sat=prefer_sat,
                     cache=session,
                 )
-            elif board.num_cells >= 80 and sat_available() and prefer_sat:
+            elif (
+                board.num_cells >= 50
+                and fill_all
+                and not board.required_edges
+                and sat_available()
+                and prefer_sat
+            ):
                 from openflow.large_boards import generate_unique_graph_puzzle_scramble
 
                 res = generate_unique_graph_puzzle_scramble(
@@ -975,6 +987,7 @@ def _run_graph_boards(
                     nc,
                     rng,
                     forbid_self_touch=forbid_self_touch,
+                    strict_unique=strict_unique,
                     min_path_len=min_pl,
                     steps=board.num_cells * 45,
                     cache=session,
@@ -1563,7 +1576,7 @@ GENERATORS: dict[str, GeneratorSpec] = {
             OptionSpec("cols", ("--cols",), "int", 5, help="Grid column count."),
             OptionSpec("num_colors", ("--colors", "--num-colors"), "str", "auto", help="Color count or MIN-MAX."),
             OptionSpec("wall_mode", ("--wall-mode",), "str", "none", ("none", "random", "courtyard"), "Interior wall style."),
-            OptionSpec("warp_mode", ("--warp-mode",), "str", "none", ("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges"), "Border warp topology."),
+            OptionSpec("warp_mode", ("--warp-mode",), "str", "none", ("none", "horizontal", "vertical", "torus", "mobius", "klein", "edges", "progressive"), "Border warp topology."),
             OptionSpec("link_mode", ("--link-mode",), "str", "none", ("none", "pairs", "chain", "loop", "multi_loop", "single_line"), "Color-handoff link topology."),
             OptionSpec("bridges", ("--bridges",), "int", 0, help="Perpendicular crossing bridge count."),
         ),

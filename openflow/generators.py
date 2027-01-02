@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import time
 from collections import deque
 
 from openflow.cache import canonical_grid_puzzle_sig
@@ -604,11 +605,18 @@ def _init_valid_strips(
                 for u in p:
                     grid[u] = c
             return grid, paths
-    # On even square torus grids (rows == cols >= 6), straight strips wrap into cycles
-    # and require >= 2*rows colors; fall back to 2-diagonal staircase rings which need >= rows colors.
-    if warp_set and rows == cols and rows >= 6 and rows % 2 == 0 and num_colors >= rows:
+    # On full square torus grids (all 2*rows untwisted border wrap portals present),
+    # straight strips wrap into cycles and require >= 2*rows colors; fall back to
+    # 2-diagonal staircase rings which need >= rows colors.
+    is_full_torus = (
+        rows == cols
+        and len(warp_set) == rows + cols
+        and all((r * cols, r * cols + (cols - 1)) in warp_set for r in range(rows))
+        and all((c, (rows - 1) * cols + c) in warp_set for c in range(cols))
+    )
+    if is_full_torus and rows >= 6 and rows % 2 == 0 and num_colors >= rows:
         return _init_torus_staircases(rows, num_colors, min_path_len, max_path_len, rng)
-    if warp_set and rows == cols and rows >= 5 and rows % 2 == 1 and num_colors >= rows:
+    if is_full_torus and rows >= 5 and rows % 2 == 1 and num_colors >= rows:
         return _init_odd_torus_staircases(rows, num_colors, min_path_len, max_path_len, rng)
     return None
 
@@ -1155,16 +1163,15 @@ def generate_partition_links_loop(
     nbrs = build_grid_neighbors(rows, cols, None, None)
     _rand = rng.random
     n_rounds = rounds if rounds is not None else min(100, max(40, total_cells))
-    best_segs: list[list[int]] | None = None
     work_steps = 0
 
-    for _ in range(n_rounds):
+    def _backbite_close_step(base_cyc: list[int]) -> list[int] | None:
+        nonlocal work_steps
         rot = int(_rand() * total_cells)
-        p = cyc[rot:] + cyc[:rot]
+        p = base_cyc[rot:] + base_cyc[:rot]
         pos = [0] * total_cells
         for idx, u in enumerate(p):
             pos[u] = idx
-        closed: list[int] | None = None
         for step in range(40):
             work_steps += 1
             if _rand() < 0.5:
@@ -1194,19 +1201,32 @@ def generate_partition_links_loop(
                         lo += 1
                         hi -= 1
             if step >= 1 and p[0] in nbrs[p[-1]]:
-                closed = p
-                break
-        if closed is not None:
-            segs = _cut_cycle_into_segments(
-                closed, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
-            )
-            if segs is not None:
-                cyc = closed
-                best_segs = segs
+                return p
+        return None
 
+    init_cyc = cyc
+    for _ in range(n_rounds):
+        closed = _backbite_close_step(cyc)
+        if closed is not None:
+            cyc = closed
+
+    best_segs = _cut_cycle_into_segments(
+        cyc, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+    )
     if best_segs is None:
+        base_retry = init_cyc if num_colors < min(rows, cols) else cyc
+        for idx_r in range(max(40, n_rounds)):
+            closed = _backbite_close_step(base_retry if idx_r % 3 == 0 else cyc)
+            if closed is not None:
+                cyc = closed
+                best_segs = _cut_cycle_into_segments(
+                    cyc, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+                )
+                if best_segs is not None:
+                    break
+    if best_segs is None and cyc is not init_cyc:
         best_segs = _cut_cycle_into_segments(
-            cyc, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+            init_cyc, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
         )
     if best_segs is None:
         return None, [], work_steps, False
@@ -1388,55 +1408,66 @@ def generate_partition_links_chain(
     p = _canonical_hamiltonian_path(rows, cols)
     if p is None:
         return None, [], 0, False
+    init_p = p[:]
     nbrs = build_grid_neighbors(rows, cols, None, None)
     _rand = rng.random
     n_rounds = rounds if rounds is not None else min(100, max(40, total_cells))
-    best_segs: list[list[int]] | None = None
+    burst_steps = max(4, min(16, total_cells // 4))
     work_steps = 0
+    pos = [0] * total_cells
+    for idx, u in enumerate(p):
+        pos[u] = idx
 
-    for _ in range(n_rounds):
-        cand = p[:]
-        pos = [0] * total_cells
-        for idx, u in enumerate(cand):
-            pos[u] = idx
-        for _ in range(max(4, min(16, total_cells // 4))):
+    def _backbite_burst(n_steps: int) -> None:
+        nonlocal work_steps
+        for _ in range(n_steps):
             work_steps += 1
             if _rand() < 0.5:
-                u = cand[-1]
+                u = p[-1]
                 ns = nbrs[u]
                 v = ns[int(_rand() * len(ns))]
                 iv = pos[v]
                 if iv < total_cells - 2:
                     lo, hi = iv + 1, total_cells - 1
                     while lo < hi:
-                        a, b = cand[lo], cand[hi]
-                        cand[lo], cand[hi] = b, a
+                        a, b = p[lo], p[hi]
+                        p[lo], p[hi] = b, a
                         pos[a], pos[b] = hi, lo
                         lo += 1
                         hi -= 1
             else:
-                u = cand[0]
+                u = p[0]
                 ns = nbrs[u]
                 v = ns[int(_rand() * len(ns))]
                 iv = pos[v]
                 if iv > 1:
                     lo, hi = 0, iv - 1
                     while lo < hi:
-                        a, b = cand[lo], cand[hi]
-                        cand[lo], cand[hi] = b, a
+                        a, b = p[lo], p[hi]
+                        p[lo], p[hi] = b, a
                         pos[a], pos[b] = hi, lo
                         lo += 1
                         hi -= 1
-        segs = _cut_path_into_segments(
-            cand, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
-        )
-        if segs is not None:
-            p = cand
-            best_segs = segs
 
+    _backbite_burst(n_rounds * burst_steps)
+    best_segs = _cut_path_into_segments(
+        p, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+    )
+    if best_segs is None:
+        for idx_r in range(max(40, n_rounds)):
+            if idx_r % 2 == 0:
+                p[:] = init_p
+                for idx, u in enumerate(p):
+                    pos[u] = idx
+            _backbite_burst(burst_steps)
+            best_segs = _cut_path_into_segments(
+                p, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+            )
+            if best_segs is not None:
+                break
     if best_segs is None:
         best_segs = _cut_path_into_segments(
-            p, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
+            init_p, rows, cols, num_colors, forbid_self_touch, min_path_len, max_path_len, rng
         )
     if best_segs is None:
         return None, [], work_steps, False
@@ -1699,70 +1730,118 @@ def generate_partition_bridges(
             paths.append(deque([s]))
             grid[s] = ci
         un_set = {i for i in rem_nodes if grid[i] == -1}
+        plens = [len(p) for p in paths]
+        short_deficit = sum(max(0, 3 - ln) for ln in plens)
+        best_deficit = len(un_set) + short_deficit
+        no_improve = 0
+        no_move = 0
+        stagnation_limit = max(400, n_nodes * 20)
 
         for _ in range(max_iters):
-            if not un_set:
+            if not un_set and short_deficit == 0:
                 break
-            ci = int(_rand() * num_colors)
+            if no_improve >= stagnation_limit:
+                break
+            no_improve += 1
+
+            if short_deficit > 0 and (not un_set or _rand() < 0.6):
+                shorts = [i for i, ln in enumerate(plens) if ln < 3]
+                ci = shorts[0] if len(shorts) == 1 else shorts[int(_rand() * len(shorts))]
+            else:
+                ci = int(_rand() * num_colors)
             p = paths[ci]
             at_head = _rand() < 0.5
             e = p[-1] if at_head else p[0]
             if e in bridge_nodes:
+                no_move += 1
                 continue
             ns = nbrs[e]
-            absorbed = False
+            moved = False
             start_i = int(_rand() * len(ns))
-            for off in range(len(ns)):
-                ni = ns[(start_i + off) % len(ns)]
-                if ni in un_set and ni not in bridge_nodes:
+            if un_set:
+                for off in range(len(ns)):
+                    ni = ns[(start_i + off) % len(ns)]
+                    if ni in un_set and ni not in bridge_nodes:
+                        if forbid_self_touch:
+                            if ni in node_partner and grid[node_partner[ni]] == ci:
+                                continue
+                            if any(grid[nn] == ci and nn != e for nn in nbrs[ni]):
+                                continue
+                        grid[ni] = ci
+                        if at_head:
+                            p.append(ni)
+                        else:
+                            p.appendleft(ni)
+                        if plens[ci] < 3:
+                            short_deficit -= 1
+                        plens[ci] += 1
+                        un_set.remove(ni)
+                        moved = True
+                        break
+            if not moved:
+                for off in range(len(ns)):
+                    ni = ns[(start_i + off) % len(ns)]
+                    if ni in bridge_nodes:
+                        continue
+                    o = grid[ni]
+                    if o < 0 or o == ci or plens[o] <= 3:
+                        continue
+                    op = paths[o]
+                    if ni == op[-1]:
+                        oh = True
+                    elif ni == op[0]:
+                        oh = False
+                    else:
+                        continue
+                    if (op[-2] if oh else op[1]) in bridge_nodes:
+                        continue
                     if forbid_self_touch:
                         if ni in node_partner and grid[node_partner[ni]] == ci:
                             continue
                         if any(grid[nn] == ci and nn != e for nn in nbrs[ni]):
                             continue
+                    if oh:
+                        op.pop()
+                    else:
+                        op.popleft()
+                    plens[o] -= 1
                     grid[ni] = ci
                     if at_head:
                         p.append(ni)
                     else:
                         p.appendleft(ni)
-                    un_set.remove(ni)
-                    absorbed = True
+                    if plens[ci] < 3:
+                        short_deficit -= 1
+                    plens[ci] += 1
+                    moved = True
                     break
-            if absorbed:
-                continue
-            for off in range(len(ns)):
-                ni = ns[(start_i + off) % len(ns)]
-                if ni in bridge_nodes:
-                    continue
-                o = grid[ni]
-                if o < 0 or o == ci or len(paths[o]) <= 3:
-                    continue
-                op = paths[o]
-                if ni == op[-1]:
-                    oh = True
-                elif ni == op[0]:
-                    oh = False
-                else:
-                    continue
-                if (op[-2] if oh else op[1]) in bridge_nodes:
-                    continue
-                if forbid_self_touch:
-                    if ni in node_partner and grid[node_partner[ni]] == ci:
-                        continue
-                    if any(grid[nn] == ci and nn != e for nn in nbrs[ni]):
-                        continue
-                if oh:
-                    op.pop()
-                else:
-                    op.popleft()
-                grid[ni] = ci
-                if at_head:
-                    p.append(ni)
-                else:
-                    p.appendleft(ni)
-                break
 
-        if un_set or any(len(p) < 3 for p in paths):
+            if moved:
+                no_move = 0
+                cur_deficit = len(un_set) + short_deficit
+                if cur_deficit < best_deficit:
+                    best_deficit = cur_deficit
+                    no_improve = 0
+            else:
+                no_move += 1
+                if no_move > 30 and un_set:
+                    rc = int(_rand() * num_colors)
+                    rp = paths[rc]
+                    if plens[rc] > 3:
+                        r_head = _rand() < 0.5
+                        end_u = rp[-1] if r_head else rp[0]
+                        adj_u = rp[-2] if r_head else rp[1]
+                        if end_u not in bridge_nodes and adj_u not in bridge_nodes:
+                            if r_head:
+                                rp.pop()
+                            else:
+                                rp.popleft()
+                            plens[rc] -= 1
+                            grid[end_u] = -1
+                            un_set.add(end_u)
+                            no_move = 0
+
+        if un_set or short_deficit > 0:
             continue
 
         node_to_cell: dict[int, int] = {nid: ci for ci, nid in cell_node.items()}
@@ -1808,8 +1887,10 @@ def _roll_partition_worker(
     link_count: int | None = None,
     compute_sig: bool = True,
 ) -> dict:
+    t0_part = time.perf_counter()
     rng = random.Random(roll_seed)
     warps = generate_warps(rows, cols, warp_mode, warp_count, rng)
+    eff_wc = len(warps)
     warp_set = set(warps) if warps else None
     part = None
     walls: list[WallEdge] = []
@@ -1818,10 +1899,21 @@ def _roll_partition_worker(
     gen_nodes = 0
     gen_capped = False
 
+    def _fail(reason: str = "search_fail", *, capped: bool = False) -> dict:
+        return {
+            "roll": roll,
+            "ok": False,
+            "gen_nodes": gen_nodes,
+            "gen_capped": capped,
+            "part_wall_s": time.perf_counter() - t0_part,
+            "warp_count": eff_wc,
+            "fail_reason": reason,
+        }
+
     lm = str(link_mode).lower()
     if lm == "loop" and fill_all and link_count is None and wall_mode == "none" and warp_mode == "none":
         if (rows * cols) % 2 == 1:
-            return {"roll": roll, "ok": False, "gen_nodes": 0, "gen_capped": False}
+            return _fail()
         part, links_loop, gen_nodes, gen_capped = generate_partition_links_loop(
             rows=rows,
             cols=cols,
@@ -1933,7 +2025,7 @@ def _roll_partition_worker(
         else:
             gen_capped = fb_capped
     if part is None:
-        return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": gen_capped}
+        return _fail(capped=gen_capped)
     sol_grid, endpoints = part
     if warps and str(warp_mode).lower() == "progressive":
         uses_warp = any(
@@ -1942,7 +2034,7 @@ def _roll_partition_worker(
             for u, v in warps
         )
         if not uses_warp:
-            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
+            return _fail("unused_warp")
     links: list[WallEdge] = []
     if links_preset is not None:
         links = links_preset
@@ -1950,11 +2042,11 @@ def _roll_partition_worker(
         nbrs_eff = build_grid_neighbors(rows, cols, wall_set, warp_set)
         links = extract_links(rows, cols, endpoints, link_mode, link_count, nbrs_eff, rng)
         if not links:
-            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
+            return _fail()
         if lm == "chain" and link_count is None and len(links) < len(endpoints) - 1:
-            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
+            return _fail()
         if lm == "loop" and len(links) != len(endpoints):
-            return {"roll": roll, "ok": False, "gen_nodes": gen_nodes, "gen_capped": False}
+            return _fail()
     sig = (
         canonical_endpoint_signature(
             rows, cols, endpoints, as_blob=True, walls=walls, warps=warps, links=links
@@ -1970,6 +2062,8 @@ def _roll_partition_worker(
         "ok": True,
         "gen_nodes": gen_nodes,
         "gen_capped": gen_capped,
+        "part_wall_s": time.perf_counter() - t0_part,
+        "warp_count": eff_wc,
         "sol": sol_grid,
         "endpoints": endpoints,
         "walls": walls,
@@ -2006,6 +2100,8 @@ def _solve_worker(
         and sat_available()
         and (rows * cols >= 49 or (not fill_all and rows * cols >= 36))
     )
+    sat_stats: dict[str, int] = {}
+    t0_strict = time.perf_counter()
     if use_cpsat:
         sols, solve_nodes, solve_capped = solve_puzzle_cpsat(
             rows=rows,
@@ -2029,6 +2125,7 @@ def _solve_worker(
             max_nodes=max_solver_nodes,
             walls=walls,
             warps=warps,
+            stats_out=sat_stats,
         )
     else:
         sols, solve_nodes, solve_capped = solve_puzzle(
@@ -2043,6 +2140,9 @@ def _solve_worker(
             walls=walls,
             warps=warps,
         )
+    strict_wall_s = time.perf_counter() - t0_strict
+    cegar_rounds = int(sat_stats.get("cegar_rounds", 0))
+    loose_wall_s = 0.0
     puzzle_grid = endpoints_to_grid(rows, cols, endpoints)
     verified_sols = []
     for sol in sols:
@@ -2059,6 +2159,8 @@ def _solve_worker(
 
     if strict_unique and forbid_self_touch and len(verified_sols) == 1 and not solve_capped:
         loose_max = max(2, max_solutions)
+        loose_sat_stats: dict[str, int] = {}
+        t0_loose = time.perf_counter()
         if use_cpsat:
             loose_sols, loose_nodes, loose_capped = solve_puzzle_cpsat(
                 rows=rows,
@@ -2082,6 +2184,7 @@ def _solve_worker(
                 max_nodes=max_solver_nodes,
                 walls=walls,
                 warps=warps,
+                stats_out=loose_sat_stats,
             )
         else:
             loose_sols, loose_nodes, loose_capped = solve_puzzle(
@@ -2096,6 +2199,8 @@ def _solve_worker(
                 walls=walls,
                 warps=warps,
             )
+        loose_wall_s = time.perf_counter() - t0_loose
+        cegar_rounds += int(loose_sat_stats.get("cegar_rounds", 0))
         solve_nodes += loose_nodes
         loose_capped_flag = bool(loose_capped)
         verified_loose = [
@@ -2120,6 +2225,7 @@ def _solve_worker(
         "walls": walls or [],
         "warps": warps or [],
         "links": links or [],
+        "warp_count": len(warps or ()),
         "gen_nodes": gen_nodes,
         "sols": verified_sols,
         "solve_nodes": solve_nodes,
@@ -2128,6 +2234,9 @@ def _solve_worker(
         "solutions_loose": loose_count,
         "strict_capped": strict_capped_flag,
         "loose_capped": loose_capped_flag,
+        "strict_wall_s": strict_wall_s,
+        "loose_wall_s": loose_wall_s,
+        "cegar_rounds": cegar_rounds,
     }
 
 
@@ -2160,9 +2269,13 @@ def generate_partition_shape(
     grid = [-1] * (rows * cols)
     for bi in blocked_set:
         grid[bi] = -2
+    visit_buf = [0] * (rows * cols)
+    visit_stamp = 0
     paths: list[list[int]] = []
     nodes = 0
     capped = False
+    _rand = rng.random
+    _shuffle = rng.shuffle
 
     def touches_same_color(u: int, c: int, prev: int) -> bool:
         if not forbid_self_touch:
@@ -2172,24 +2285,177 @@ def generate_partition_shape(
                 return True
         return False
 
-    def pick_start() -> int:
+    def _viable_between_colors(remaining: int, next_colors: int) -> bool:
+        nonlocal visit_stamp
+        if not fill_all:
+            return True
+        if remaining < next_colors * min_path_len:
+            return False
+        if max_path_len is not None and remaining > next_colors * max_path_len:
+            return False
+        if remaining == 0:
+            return next_colors == 0
+        if next_colors <= 0:
+            return False
+        visit_stamp += 1
+        mark = visit_stamp
+        num_comps = 0
+        max_colors_fit = 0
+        min_colors_req = 0
+        for start in active_cells:
+            if grid[start] != -1 or visit_buf[start] == mark:
+                continue
+            num_comps += 1
+            if num_comps > next_colors:
+                return False
+            comp_size = 0
+            comp_deg1 = 0
+            stack = [start]
+            visit_buf[start] = mark
+            while stack:
+                cur = stack.pop()
+                comp_size += 1
+                deg_e = 0
+                for nb in nbrs[cur]:
+                    if grid[nb] == -1:
+                        deg_e += 1
+                        if visit_buf[nb] != mark:
+                            visit_buf[nb] = mark
+                            stack.append(nb)
+                if deg_e == 0:
+                    return False
+                if deg_e == 1:
+                    comp_deg1 += 1
+            if comp_size < min_path_len:
+                return False
+            fit_i = comp_size // min_path_len
+            req_i = max(1, (comp_deg1 + 1) // 2)
+            if max_path_len is not None:
+                req_i = max(req_i, (comp_size + max_path_len - 1) // max_path_len)
+            if req_i > fit_i:
+                return False
+            max_colors_fit += fit_i
+            min_colors_req += req_i
+        return min_colors_req <= next_colors <= max_colors_fit
+
+    def _viable_during_color(head: int, cur_len: int, remaining: int, colors_left: int) -> bool:
+        nonlocal visit_stamp
+        if not fill_all:
+            return True
+        if remaining < colors_left * min_path_len:
+            return False
+        if remaining == 0:
+            return colors_left == 0 and cur_len >= min_path_len
+        visit_stamp += 1
+        mark = visit_stamp
+        num_comps = 0
+        adj_comps = 0
+        small_adj = 0
+        small_adj_size = 0
+        max_colors_fit = 0
+        non_adj_min_req = 0
+        total_deg1 = 0
+        max_total_deg1 = 1 + 2 * colors_left
+        for start in active_cells:
+            if grid[start] != -1 or visit_buf[start] == mark:
+                continue
+            num_comps += 1
+            comp_size = 0
+            comp_deg1 = 0
+            touches_head = False
+            stack = [start]
+            visit_buf[start] = mark
+            while stack:
+                cur = stack.pop()
+                comp_size += 1
+                deg_avail = 0
+                for nb in nbrs[cur]:
+                    if nb == head:
+                        touches_head = True
+                        deg_avail += 1
+                    elif grid[nb] == -1:
+                        deg_avail += 1
+                        if visit_buf[nb] != mark:
+                            visit_buf[nb] = mark
+                            stack.append(nb)
+                if deg_avail == 0:
+                    return False
+                if deg_avail == 1:
+                    comp_deg1 += 1
+                    total_deg1 += 1
+                    if total_deg1 > max_total_deg1:
+                        return False
+            if colors_left == 0:
+                if not touches_head or num_comps > 1:
+                    return False
+                continue
+            fit_i = comp_size // min_path_len
+            if touches_head:
+                adj_comps += 1
+                max_k_if_entered = min(colors_left, max(0, (comp_size - 1) // min_path_len))
+                max_leaves_adj = max(2 * min(colors_left, fit_i), 1 + 2 * max_k_if_entered)
+                if comp_deg1 > max_leaves_adj:
+                    return False
+                if comp_size < min_path_len:
+                    small_adj += 1
+                    if small_adj > 1:
+                        return False
+                    small_adj_size = comp_size
+            else:
+                if comp_size < min_path_len:
+                    return False
+                req_i = max(1, (comp_deg1 + 1) // 2)
+                if max_path_len is not None:
+                    req_i = max(req_i, (comp_size + max_path_len - 1) // max_path_len)
+                if req_i > fit_i:
+                    return False
+                non_adj_min_req += req_i
+                if non_adj_min_req > colors_left:
+                    return False
+            max_colors_fit += fit_i
+
+        if colors_left == 0:
+            return num_comps == 1
+        if max_colors_fit < colors_left:
+            return False
+        if small_adj == 1:
+            if max_path_len is not None and cur_len >= max_path_len:
+                return False
+            if cur_len + small_adj_size < min_path_len:
+                return False
+            if non_adj_min_req + (adj_comps - 1) > colors_left:
+                return False
+        else:
+            if non_adj_min_req + max(0, adj_comps - 1) > colors_left:
+                return False
+        return True
+
+    def pick_start_candidates(c_idx: int, colors_rem: int) -> list[int]:
         # Prefer constrained (lowest empty-neighbor degree) active cell to avoid orphans.
-        best_u = -1
         best_deg = 9
         cands: list[int] = []
         for u in active_cells:
             if grid[u] != -1:
                 continue
-            deg = sum(1 for v in nbrs[u] if grid[v] == -1)
+            deg = 0
+            for v in nbrs[u]:
+                if grid[v] == -1:
+                    deg += 1
+            if fill_all and deg == 0:
+                return []
             if deg < best_deg:
                 best_deg = deg
                 cands = [u]
-                best_u = u
             elif deg == best_deg:
                 cands.append(u)
-        if best_u < 0:
-            return -1
-        return cands[int(rng.random() * len(cands))]
+        if not cands:
+            return []
+        if fill_all and best_deg == 1 and len(cands) > 2 * colors_rem:
+            return []
+        if c_idx > 0 or len(cands) == 1 or (fill_all and best_deg == 1):
+            return [cands[int(_rand() * len(cands))]]
+        _shuffle(cands)
+        return cands[:3]
 
     def extend_path(c: int, path: list[int], remaining: int) -> bool:
         nonlocal nodes, capped
@@ -2213,10 +2479,14 @@ def generate_partition_shape(
             if cur_len >= min_path_len and remaining >= min_rem_needed:
                 # Allow stopping this path early if remaining cells can hold remaining colors.
                 avg_left = remaining / colors_left
-                if avg_left <= (max_path_len or n_active) and (
-                    cur_len >= max(min_path_len, (n_active // num_colors) - 1)
-                    or (max_path_len is not None and cur_len >= max_path_len)
-                    or rng.random() < 0.35
+                if (
+                    avg_left <= (max_path_len or n_active)
+                    and (
+                        cur_len >= max(min_path_len, (n_active // num_colors) - 1)
+                        or (max_path_len is not None and cur_len >= max_path_len)
+                        or _rand() < 0.35
+                    )
+                    and _viable_between_colors(remaining, colors_left)
                 ):
                     paths.append(path[:])
                     if build_color(c + 1, remaining):
@@ -2234,27 +2504,40 @@ def generate_partition_shape(
         ]
         if not choices:
             return False
-        rng.shuffle(choices)
+        if len(choices) > 1:
+            _shuffle(choices)
+        next_rem = remaining - 1
+        next_len = cur_len + 1
         for v in choices:
             grid[v] = c
+            if not _viable_during_color(v, next_len, next_rem, colors_left):
+                grid[v] = -1
+                continue
             path.append(v)
-            if extend_path(c, path, remaining - 1):
+            if extend_path(c, path, next_rem):
                 return True
             path.pop()
             grid[v] = -1
+            if capped:
+                return False
         return False
 
     def build_color(c: int, remaining: int) -> bool:
         if c == num_colors:
             return (not fill_all) or (remaining == 0)
-        start = pick_start()
-        if start < 0:
-            return False
-        grid[start] = c
-        ok = extend_path(c, [start], remaining - 1)
-        if not ok:
+        colors_rem = num_colors - c
+        colors_left = colors_rem - 1
+        for start in pick_start_candidates(c, colors_rem):
+            grid[start] = c
+            if not _viable_during_color(start, 1, remaining - 1, colors_left):
+                grid[start] = -1
+                continue
+            if extend_path(c, [start], remaining - 1):
+                return True
             grid[start] = -1
-        return ok
+            if capped:
+                return False
+        return False
 
     if not build_color(0, n_active):
         return None, nodes, capped

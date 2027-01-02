@@ -1471,6 +1471,8 @@ def solve_graph_puzzle_sat(
     forbid_self_touch: bool = True,
     max_solutions: int = 2,
     solver_name: str = "cadical195",
+    max_nodes: int = 250000,
+    max_cegar_rounds: int = 256,
 ) -> tuple[list[list[int]], bool]:
     """Solve any GraphBoard puzzle using python-sat with lazy cycle elimination."""
     from pysat.solvers import Solver
@@ -1544,12 +1546,27 @@ def solve_graph_puzzle_sat(
         sat = Solver(name="g4", bootstrap_with=clauses)
 
     solutions: list[list[int]] = []
+    conflicts = 0
+    cegar_rounds = 0
+    hit_limit = False
     try:
         while len(solutions) < max_solutions:
-            if not sat.solve():
+            if max_nodes > 0:
+                sat.conf_budget(max(1000, max_nodes - conflicts))
+                res = sat.solve_limited(expect_interrupt=True)
+            else:
+                res = sat.solve()
+            stats = sat.accum_stats()
+            if stats:
+                conflicts = int(stats.get("conflicts", conflicts))
+            if res is None:
+                hit_limit = True
+                break
+            if not res:
                 break
             model = sat.get_model()
-            assert model is not None
+            if model is None:
+                break
             pos = {v for v in model if v > 0}
             active_edges = [(u, v) for (u, v), ev in edge_var.items() if ev in pos]
             # Check for disconnected cycles.
@@ -1577,6 +1594,10 @@ def solve_graph_puzzle_sat(
                     cyc_edges = [(u, v) for u, v in active_edges if u in comp_set and v in comp_set]
                     cycles.append(cyc_edges)
             if cycles:
+                if max_cegar_rounds > 0 and cegar_rounds >= max_cegar_rounds:
+                    hit_limit = True
+                    break
+                cegar_rounds += 1
                 for cyc in cycles:
                     sat.add_clause([-edge_var[e] for e in cyc])
                 continue
@@ -1595,7 +1616,7 @@ def solve_graph_puzzle_sat(
             sat.add_clause(block)
     finally:
         sat.delete()
-    return solutions, False
+    return solutions, hit_limit
 
 
 def export_graph_pack(
