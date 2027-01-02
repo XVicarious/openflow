@@ -2537,3 +2537,314 @@ def test_stage2_perf_and_solver_regressions(tmp_path: Path) -> None:
             {"board": "hex-r4", "count": 1, "num_colors": "6-7", "seed": 31, "use_cache": False, "cache_file": None}
         )
         assert len(hex4_lvls) == 1 and len(hex4_lvls[0]["sol"]) == 61
+
+
+def test_stage3_level_hash_invariance_and_roundtrip() -> None:
+    base_lvl = {
+        "level": 1,
+        "rows": 6,
+        "cols": 6,
+        "num_colors": 3,
+        "fill_all": True,
+        "forbid_self_touch": True,
+        "puzzle": [
+            [0, -1, -1, -1, -1, 1],
+            [-1, -2, -1, -1, -1, -1],
+            [-1, -1,  2, -1, -1, -1],
+            [-1, -1, -1,  2, -1, -1],
+            [-1, -1, -1, -1, -1, -1],
+            [0, -1, -1, -1, -1, 1],
+        ],
+        "solutions": [[
+            [0,  0,  0,  1,  1, 1],
+            [0, -2,  0,  1,  2, 1],
+            [0,  0,  2,  2,  2, 1],
+            [0,  0,  1,  2,  1, 1],
+            [0,  1,  1,  1,  1, 1],
+            [0,  1,  1,  1,  1, 1],
+        ]],
+        "blocked": [[1, 1]],
+        "walls": [[[0, 2], [0, 3]]],
+        "warps": [[[0, 0], [0, 5]]],
+        "links": [[[0, 0], [5, 0]]],
+        "bridges": [[3, 2]],
+        "bridge_colors": {"3,2": [0, 1]},
+        "mode": "one_stroke",
+        "directed_edges": [[[2, 2], [2, 3]]],
+        "length_hints": {0: 8, 1: 12},
+        "prism_nodes": [[[4, 4], 2, 5]],
+        "mirror_axis": 1,
+        "layer_count": 2,
+    }
+    h_base = geometry.compute_level_hash(base_lvl)
+    assert len(h_base) == 32 and h_base == h_base.lower()
+
+    # Non-geometry / solution / provenance metadata must NOT affect level_hash
+    alt_sol = [
+        [0,  2,  2,  2,  1, 1],
+        [0, -2,  2,  0,  0, 1],
+        [0,  0,  2,  1,  0, 1],
+        [0,  1,  1,  2,  0, 1],
+        [0,  1,  2,  2,  0, 1],
+        [0,  0,  0,  0,  0, 1],
+    ]
+    noisy = {
+        **base_lvl,
+        "level": 99,
+        "roll": 12345,
+        "attempt": 7,
+        "name": "Renamed Board",
+        "par_moves": 4,
+        "target_time_s": 30,
+        "metrics": {"total_turns": 18, "solver_nodes": 999, "fun_score": 74.5},
+        "bridge_colors": {"3,2": [2, 0]},
+        "solutions": [alt_sol],
+    }
+    assert geometry.compute_level_hash(noisy) == h_base
+
+    # Color ID permutation (swapping color 0 <-> color 1 across puzzle, length_hints, and prism secondary ID)
+    swapped_puz = [
+        [1 if v == 0 else (0 if v == 1 else v) for v in row]
+        for row in base_lvl["puzzle"]
+    ]
+    color_permuted = {
+        **base_lvl,
+        "puzzle": swapped_puz,
+        "length_hints": {1: 8, 0: 12},
+        "prism_nodes": [[[4, 4], 2, 9]],
+    }
+    assert geometry.compute_level_hash(color_permuted) == h_base
+
+    # FLPK v2 binary encode/decode round-trip (with different pack title) preserves exact level_hash
+    v2_raw = pack.encode_pack_v2([noisy], title="Different Pack Title", fill_all=True, forbid_self_touch=True)
+    assert pack.pack_level_hashes(v2_raw) == [h_base]
+    v2_dicts = pack._decode_pack_to_dicts(pack.decode_pack(v2_raw))
+    assert geometry.compute_level_hash(v2_dicts[0]) == h_base
+
+    # Mutating any rule or geometric feature MUST change level_hash
+    mutations = [
+        {**base_lvl, "fill_all": False},
+        {**base_lvl, "forbid_self_touch": False},
+        {**base_lvl, "blocked": [[1, 1], [4, 1]]},
+        {**base_lvl, "walls": [[[0, 2], [0, 3]], [[1, 2], [1, 3]]]},
+        {**base_lvl, "warps": [[[1, 0], [1, 5]]]},
+        {**base_lvl, "links": []},
+        {**base_lvl, "bridges": [[2, 4]]},
+        {**base_lvl, "mode": "standard"},
+        {**base_lvl, "directed_edges": [[[2, 3], [2, 2]]]},
+        {**base_lvl, "length_hints": {0: 9, 1: 12}},
+        {**base_lvl, "prism_nodes": [[[4, 3], 2, 5]]},
+        {**base_lvl, "mirror_axis": 2},
+        {**base_lvl, "layer_count": 3},
+    ]
+    seen_hashes = {h_base}
+    for mut in mutations:
+        mh = geometry.compute_level_hash(mut)
+        assert mh not in seen_hashes, f"Unexpected hash collision for mutation: {mut}"
+        seen_hashes.add(mh)
+
+
+@pytest.mark.skipif(not HAS_NODE, reason="node not available")
+def test_stage3_js_blake2b_parity_and_client_orphan_reconciliation() -> None:
+    import hashlib
+
+    vectors = {
+        str(n): hashlib.blake2b(b"x" * n, digest_size=16).hexdigest()
+        for n in (0, 1, 3, 63, 64, 127, 128, 129, 255, 256, 257, 1024)
+    }
+    utf8_vec = hashlib.blake2b("OpenFlow ★ 5×5 → ∞".encode(), digest_size=16).hexdigest()
+
+    sample_packs = [
+        pf.name
+        for pf in sorted((ROOT / "packs").glob("*.flp.gz"))
+        if any(
+            pf.name.startswith(prefix)
+            for prefix in (
+                "kids-4x4",
+                "courtyard-5x5",
+                "warps-h-5x5",
+                "links-chain-5x5",
+                "bridges-6x6",
+                "shapes-hex-r3",
+                "celtic-knots",
+                "cube3d",
+                "directed",
+                "numbered",
+                "prism",
+                "mirror",
+                "partial",
+                "one-stroke",
+                "voxel",
+            )
+        )
+    ]
+    assert len(sample_packs) >= 8
+    expected_pack_hashes = {
+        fname: pack.pack_level_hashes(gzip.decompress((ROOT / "packs" / fname).read_bytes()))
+        for fname in sample_packs
+    }
+
+    script = f"""
+const fs = require('fs'), vm = require('vm'), zlib = require('zlib'), path = require('path');
+const html = fs.readFileSync('flow_player.html', 'utf8');
+const src = [...html.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)].map(m => m[1]).pop();
+const store = new Map();
+const els = new Map();
+function makeEl(id = '') {{
+  const cl = new Set();
+  const children = [];
+  return {{
+    id, textContent: '', innerHTML: '', value: '', title: '', href: '',
+    childNodes: children, children,
+    dataset: {{}}, style: {{ setProperty() {{}} }},
+    classList: {{
+      add(...xs) {{ xs.forEach(x => cl.add(x)); }},
+      remove(...xs) {{ xs.forEach(x => cl.delete(x)); }},
+      toggle(x, f) {{ const on = f === undefined ? !cl.has(x) : Boolean(f); if (on) cl.add(x); else cl.delete(x); return on; }},
+      contains(x) {{ return cl.has(x); }},
+    }},
+    addEventListener() {{}}, setAttribute() {{}}, removeAttribute() {{}},
+    appendChild(c) {{ children.push(c); return c; }}, remove() {{}}, click() {{}},
+    querySelector: (sel) => (sel && sel.startsWith('#')) ? getEl(sel.slice(1)) : makeEl(), querySelectorAll: () => [],
+    getBoundingClientRect() {{ return {{ left: 0, top: 0, width: 600, height: 600 }}; }},
+  }};
+}}
+function getEl(id) {{ if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); }}
+let fakeNow = 1767360000000;
+const FakeDate = Object.assign(function(...a) {{ return new Date(...a); }}, {{
+  now: () => fakeNow,
+  parse: (s) => Date.parse(s),
+}});
+const ctx = {{
+  console, Math, Date: FakeDate, JSON, Array, Object, Set, Map, Number, String, Boolean, Error,
+  Uint8Array, DataView, ArrayBuffer, TextDecoder, TextEncoder, RegExp, parseInt, parseFloat, isNaN, isFinite,
+  performance: {{ now: () => fakeNow }},
+  localStorage: {{
+    getItem: (k) => store.has(k) ? store.get(k) : null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    get length() {{ return store.size; }},
+  }},
+  sessionStorage: {{ getItem: () => null, setItem() {{}} }},
+  location: {{ search: '', href: 'http://localhost/', protocol: 'http:', pathname: '/' }},
+  document: {{
+    getElementById: getEl, querySelector: () => makeEl(), querySelectorAll: () => [],
+    addEventListener() {{}}, createElement: () => makeEl(), createTextNode: () => makeEl(), createDocumentFragment: () => makeEl(), body: makeEl('body'),
+  }},
+  window: {{ addEventListener() {{}}, devicePixelRatio: 1, matchMedia: () => ({{ matches: false, addEventListener() {{}} }}) }},
+  navigator: {{}}, URLSearchParams, fetch: async () => ({{ ok: false }}),
+  requestAnimationFrame() {{}}, setTimeout: () => 1, clearTimeout() {{}}, setInterval: () => 1, clearInterval() {{}},
+}};
+ctx.window.document = ctx.document;
+ctx.window.location = ctx.location;
+vm.createContext(ctx);
+vm.runInContext(src.replace(/\\n\\s*boot\\(\\);?\\s*\\n/, '\\n'), ctx);
+
+// 1. Verify blake2b128Hex byte-for-byte parity against Python hashlib.blake2b
+const vectors = {json.dumps(vectors)};
+for (const [lenStr, expected] of Object.entries(vectors)) {{
+  const got = ctx.blake2b128Hex('x'.repeat(Number(lenStr)));
+  if (got !== expected) throw new Error(`blake2b128Hex mismatch len=${{lenStr}}: ${{got}} !== ${{expected}}`);
+}}
+if (ctx.blake2b128Hex('OpenFlow ★ 5×5 → ∞') !== {json.dumps(utf8_vec)}) {{
+  throw new Error('blake2b128Hex UTF-8 mismatch');
+}}
+
+// 2. Verify Python vs JS pack level_hash parity across multi-mode packs
+const expectedPacks = {json.dumps(expected_pack_hashes)};
+for (const [fname, pyHashes] of Object.entries(expectedPacks)) {{
+  const raw = zlib.gunzipSync(fs.readFileSync(path.join('packs', fname)));
+  const dec = ctx.decodeFlpk(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+  if (dec.levels.length !== pyHashes.length) throw new Error('Length mismatch: ' + fname);
+  for (let i = 0; i < pyHashes.length; i++) {{
+    if (dec.levels[i].levelHash !== pyHashes[i]) {{
+      throw new Error(`Level hash mismatch ${{fname}}[${{i}}]: ${{dec.levels[i].levelHash}} !== ${{pyHashes[i]}}`);
+    }}
+  }}
+}}
+
+// 3. Verify client Option A reconciliation: keep, re-point + conflict rule, orphan archive + Golden Pack preservation, & legacy null-hash backfill
+const rawKids = zlib.gunzipSync(fs.readFileSync('packs/kids-4x4.flp.gz'));
+const fullKids = ctx.decodeFlpk(rawKids.buffer.slice(rawKids.byteOffset, rawKids.byteOffset + rawKids.byteLength));
+const L0 = fullKids.levels[0], L1 = fullKids.levels[1], L2 = fullKids.levels[2], L3 = fullKids.levels[3];
+const packV1 = {{ ...fullKids, title: 'Mini Pack', levels: [L0, L1, L2] }};
+vm.runInContext(`manifestPacks = [{{ id: 'mini-pack', title: 'Mini Pack', file: 'mini-pack.flp.gz', levels: 3 }}];`, ctx);
+
+// Seed a perfected 3-level pack save (unlocking Golden Pack: pack_perfected_1)
+store.set('flow_player_progress_v1::id:mini-pack', JSON.stringify({{
+  0: {{ solved: true, hash: L0.levelHash, moves: 4, strokes: 4, perfect: true, solvedAt: 1000 }},
+  1: {{ solved: true, hash: L1.levelHash, moves: 5, strokes: 6, perfect: true, solvedAt: 2000 }},
+  2: {{ solved: true, hash: L2.levelHash, moves: 4, strokes: 4, perfect: true, solvedAt: 3000 }},
+}}));
+ctx.setPack(packV1, 'mini-pack');
+let achRes = ctx.checkAchievements({{ toast: false }});
+if (achRes.stats.totalSolved !== 3 || achRes.stats.packsCleared !== 1 || achRes.stats.packsPerfected !== 1) {{
+  throw new Error('Expected perfected mini-pack stats before regeneration: ' + JSON.stringify(achRes.stats));
+}}
+if (!achRes.unlocked.pack_perfected_1) {{
+  throw new Error('Expected pack_perfected_1 (Golden Pack) unlocked before regeneration');
+}}
+
+// Simulate pack regeneration:
+// - idx 0 stays L0
+// - L1 moves from idx 1 -> idx 2, AND inject a conflicting duplicate L1 record at idx 2 with better moves (4 < 5) to verify keep-best conflict resolution
+// - L2 is removed (orphaned -> openflow:archived_solves) and replaced by fresh unsolved L3 at idx 1
+store.set('flow_player_progress_v1::id:mini-pack', JSON.stringify({{
+  0: {{ solved: true, hash: L0.levelHash, moves: 4, strokes: 4, perfect: true, solvedAt: 1000 }},
+  1: {{ solved: true, hash: L1.levelHash, moves: 5, strokes: 6, perfect: false, solvedAt: 2000 }},
+  2: {{ solved: true, hash: L2.levelHash, moves: 4, strokes: 4, perfect: true, solvedAt: 3000 }},
+  99: {{ solved: true, hash: L1.levelHash, moves: 4, strokes: 5, perfect: true, solvedAt: 2500 }},
+}}));
+const packV2 = {{ ...fullKids, title: 'Mini Pack', levels: [L0, L3, L1] }};
+ctx.setPack(packV2, 'mini-pack');
+const progV2 = vm.runInContext('progress', ctx);
+if (!progV2[0]?.solved || progV2[0].hash !== L0.levelHash) throw new Error('Expected L0 kept at idx 0');
+if (progV2[1]?.solved) throw new Error('Expected replaced board L3 at idx 1 to display unsolved');
+if (!progV2[2]?.solved || progV2[2].hash !== L1.levelHash || progV2[2].moves !== 4 || progV2[2].strokes !== 5 || !progV2[2].perfect || progV2[2].solvedAt !== 2000) {{
+  throw new Error('Expected L1 re-pointed to idx 2 with keep-best conflict merge: ' + JSON.stringify(progV2[2]));
+}}
+const archived = JSON.parse(store.get('openflow:archived_solves') || '{{}}');
+if (!archived['mini-pack'] || !archived['mini-pack'][L2.levelHash]?.perfect) {{
+  throw new Error('Expected orphaned L2 archived in openflow:archived_solves');
+}}
+achRes = ctx.checkAchievements({{ toast: false }});
+if (achRes.stats.totalSolved !== 3 || achRes.stats.perfectCount !== 3) {{
+  throw new Error('Expected totalSolved=3 and perfectCount=3 preserved via archived_solves: ' + JSON.stringify(achRes.stats));
+}}
+if (achRes.stats.packsCleared !== 0 || achRes.stats.packsPerfected !== 0) {{
+  throw new Error('Expected current packsCleared/packsPerfected to require all current pack hashes solved: ' + JSON.stringify(achRes.stats));
+}}
+if (!achRes.unlocked.pack_perfected_1) {{
+  throw new Error('Expected already-unlocked Golden Pack (pack_perfected_1) never to be revoked');
+}}
+
+// 4. Tie-breaker check (same moves -> timeMs / strokes -> earliest solvedAt) & legacy null-hash backfill vs unverifiable archive
+const mergedTie = ctx.mergeSolveRecords(
+  {{ solved: true, hash: L0.levelHash, moves: 5, strokes: 7, solvedAt: 5000 }},
+  {{ solved: true, hash: L0.levelHash, moves: 5, strokes: 5, solvedAt: 8000 }},
+);
+if (mergedTie.strokes !== 5 || mergedTie.solvedAt !== 5000) {{
+  throw new Error('Expected strokes tie-break + earliest solvedAt: ' + JSON.stringify(mergedTie));
+}}
+store.set('flow_player_progress_v1::id:legacy-pack', JSON.stringify({{
+  0: {{ solved: true, moves: 6, strokes: 6, perfect: false }},
+  1: {{ solved: true, moves: 1, strokes: 1, perfect: true }}, // impossible 1-move solve on non-linked multi-color L1
+}}));
+ctx.setPack({{ ...fullKids, title: 'Legacy Pack', levels: [L0, L1] }}, 'legacy-pack');
+const legProg = vm.runInContext('progress', ctx);
+if (!legProg[0]?.solved || legProg[0].hash !== L0.levelHash) {{
+  throw new Error('Expected verifiable legacy null-hash entry at idx 0 to backfill hash');
+}}
+if (legProg[1]?.solved) {{
+  throw new Error('Expected unverifiable legacy null-hash entry at idx 1 not to mark L1 solved');
+}}
+const archAfterLeg = JSON.parse(store.get('openflow:archived_solves') || '{{}}');
+if (!archAfterLeg['legacy-pack']?.['legacy:legacy-pack:1']) {{
+  throw new Error('Expected unverifiable legacy entry preserved in archived_solves');
+}}
+console.log('STAGE3_JS_OK');
+"""
+    res = subprocess.run(["node", "-e", script], cwd=ROOT, text=True, capture_output=True)
+    assert res.returncode == 0, res.stderr + res.stdout
+    assert "STAGE3_JS_OK" in res.stdout

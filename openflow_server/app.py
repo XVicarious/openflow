@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -63,6 +64,8 @@ class ProgressReq(BaseModel):
     moves: int = Field(ge=1, le=100000)
     strokes: int | None = Field(default=None, ge=0, le=100000)
     is_perfect: bool = False
+    level_hash: str | None = Field(default=None, min_length=1, max_length=128)
+    solved_at: int | float | str | None = None
 
 
 class DailyReq(BaseModel):
@@ -299,6 +302,55 @@ def create_app(
     jobs_lock = threading.Lock()
     metrics_rpm = max(1, int(os.environ.get("METRICS_RATE_LIMIT", "60")))
     metrics_limiter = _SlidingWindowRateLimiter(max_requests=metrics_rpm, window_s=60.0)
+    meta_hashes_lock = threading.Lock()
+    meta_hashes_cache: dict[str, tuple[int, list[str]]] = {}
+
+    def _load_pack_level_hashes() -> dict[str, list[str]]:
+        packs_folder = static_root / "packs"
+        if not packs_folder.is_dir():
+            return {}
+        out: dict[str, list[str]] = {}
+        seen_files: set[str] = set()
+        with meta_hashes_lock:
+            for mf in sorted(packs_folder.glob("*.meta.json"), key=lambda p: p.name.lower()):
+                if not mf.is_file():
+                    continue
+                pack_id = mf.name[: -len(".meta.json")]
+                if not pack_id:
+                    continue
+                seen_files.add(pack_id)
+                try:
+                    st_ns = mf.stat().st_mtime_ns
+                except OSError:
+                    continue
+                cached = meta_hashes_cache.get(pack_id)
+                if cached is not None and cached[0] == st_ns:
+                    if cached[1]:
+                        out[pack_id] = cached[1]
+                    continue
+                hashes: list[str] = []
+                try:
+                    raw_meta = json.loads(mf.read_text(encoding="utf-8"))
+                    raw_list = raw_meta.get("level_hashes") if isinstance(raw_meta, dict) else None
+                    if isinstance(raw_list, list) and raw_list and all(
+                        isinstance(h, str) and bool(h.strip()) for h in raw_list
+                    ):
+                        hashes = [h.strip() for h in raw_list]
+                except Exception:
+                    hashes = []
+                meta_hashes_cache[pack_id] = (st_ns, hashes)
+                if hashes:
+                    out[pack_id] = hashes
+            for stale_id in [pid for pid in meta_hashes_cache if pid not in seen_files]:
+                del meta_hashes_cache[stale_id]
+        return out
+
+    def _supports_kwarg(fn: Any, name: str) -> bool:
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
 
     def _scan_pack_dir(folder: Path, channel: str) -> list[dict[str, Any]]:
         if not folder.is_dir():
@@ -609,6 +661,8 @@ def create_app(
 
     @app.get("/api/sync")
     def get_sync(player: dict[str, Any] = Depends(require_player), db: Any = Depends(get_store)) -> dict[str, Any]:
+        if _supports_kwarg(db.get_sync_snapshot, "pack_level_hashes"):
+            return db.get_sync_snapshot(player["id"], pack_level_hashes=_load_pack_level_hashes())
         return db.get_sync_snapshot(player["id"])
 
     @app.post("/api/sync/import")
@@ -617,6 +671,8 @@ def create_app(
         player: dict[str, Any] = Depends(require_player),
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
+        if _supports_kwarg(db.merge_sync_import, "pack_level_hashes"):
+            return db.merge_sync_import(player["id"], payload, pack_level_hashes=_load_pack_level_hashes())
         return db.merge_sync_import(player["id"], payload)
 
     @app.post("/api/metrics/event")
@@ -642,8 +698,15 @@ def create_app(
         player: dict[str, Any] = Depends(require_player),
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
+        extra_kw: dict[str, Any] = {}
+        if _supports_kwarg(db.upsert_progress, "level_hash"):
+            extra_kw["level_hash"] = req.level_hash
+        if _supports_kwarg(db.upsert_progress, "solved_at"):
+            extra_kw["solved_at"] = req.solved_at
+        if _supports_kwarg(db.upsert_progress, "pack_level_hashes"):
+            extra_kw["pack_level_hashes"] = _load_pack_level_hashes()
         achs = db.upsert_progress(
-            player["id"], req.pack_id, req.level_idx, req.moves, req.strokes, req.is_perfect
+            player["id"], req.pack_id, req.level_idx, req.moves, req.strokes, req.is_perfect, **extra_kw
         )
         if hasattr(db, "bump_metric"):
             db.bump_metric("solve", is_guest=False)

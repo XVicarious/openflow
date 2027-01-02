@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import struct
 from functools import lru_cache
 
 Coord = tuple[int, int]
@@ -956,6 +957,382 @@ def level_dedupe_key(item: dict) -> str:
         s_key = canonical_board_key(sols[0], rows, cols, walls=walls, warps=warps, links=links)
         return f"f{fill_all}n{nst}:{p_key}:{s_key}"
     return f"f{fill_all}n{nst}:{p_key}"
+
+
+_LEVEL_HASH_MODE_NAMES: tuple[str, ...] = (
+    "standard",
+    "chain",
+    "loop",
+    "single_line",
+    "multi_loop",
+    "amoeba",
+    "one_stroke",
+    "blind",
+    "zen",
+)
+_LH_VOID_BYTE = 0x7E
+_LH_EMPTY_BYTE = 0x7F
+_LH_ENDPOINT_BIT = 0x80
+
+
+def _lh_cell_index(item: object, is_topo: bool, rows: int, cols: int, n_cells: int) -> int | None:
+    if isinstance(item, bool):
+        return None
+    if isinstance(item, int):
+        return item if 0 <= item < n_cells else None
+    if isinstance(item, (list, tuple)) and len(item) == 2:
+        r, c = int(item[0]), int(item[1])
+        if is_topo:
+            return c if (r == 0 and 0 <= c < n_cells) else None
+        if 0 <= r < rows and 0 <= c < cols:
+            return r * cols + c
+    return None
+
+
+def _lh_pair_list(
+    raw_items: object,
+    is_topo: bool,
+    rows: int,
+    cols: int,
+    n_cells: int,
+    *,
+    ordered: bool = False,
+    adjacent_grid_only: bool = False,
+) -> list[list[int]]:
+    if not raw_items:
+        return []
+    seen: set[tuple[int, int]] = set()
+    for item in raw_items:  # type: ignore[union-attr]
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        u = _lh_cell_index(item[0], is_topo, rows, cols, n_cells)
+        v = _lh_cell_index(item[1], is_topo, rows, cols, n_cells)
+        if u is None or v is None or u == v:
+            continue
+        if adjacent_grid_only and not is_topo:
+            r1, c1 = divmod(u, cols)
+            r2, c2 = divmod(v, cols)
+            if abs(r1 - r2) + abs(c1 - c2) != 1:
+                continue
+        pair = (u, v) if ordered else ((u, v) if u < v else (v, u))
+        seen.add(pair)
+    return [[u, v] for u, v in sorted(seen)]
+
+
+def canonical_level_hash_payload(
+    level: dict,
+    *,
+    default_fill_all: bool = True,
+    default_forbid_self_touch: bool = True,
+    topologies: list[dict] | None = None,
+) -> str:
+    """Serialize immutable puzzle geometry and rules into canonical compact JSON for `level_hash`."""
+    raw_mode = level.get("mode")
+    raw_directed = level.get("directed_edges")
+    raw_hints = level.get("length_hints")
+    raw_prisms = level.get("prism_nodes")
+    raw_mirror_axis = level.get("mirror_axis")
+    raw_layers = level.get("layer_count") if level.get("layer_count") is not None else level.get("layers")
+
+    for entry in level.get("extra_tlvs") or []:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            continue
+        tag = int(entry[0])
+        payload = bytes(entry[-1])
+        if tag == 0x89 and raw_mode is None and len(payload) >= 1:
+            raw_mode = payload[0]
+        elif tag == 0x8B and raw_directed is None and len(payload) >= 2:
+            (cnt,) = struct.unpack_from("<H", payload, 0)
+            if 2 + cnt * 4 <= len(payload):
+                raw_directed = [struct.unpack_from("<HH", payload, 2 + i * 4) for i in range(cnt)]
+        elif tag == 0x8C and raw_hints is None and len(payload) >= 1:
+            cnt = payload[0]
+            if 1 + cnt * 3 <= len(payload):
+                raw_hints = {
+                    cid: tlen
+                    for i in range(cnt)
+                    for cid, tlen in (struct.unpack_from("<BH", payload, 1 + i * 3),)
+                }
+        elif tag == 0x8D and raw_prisms is None and len(payload) >= 1:
+            cnt = payload[0]
+            if 1 + cnt * 4 <= len(payload):
+                raw_prisms = [struct.unpack_from("<HBB", payload, 1 + i * 4) for i in range(cnt)]
+        elif tag == 0x8E and raw_mirror_axis is None and len(payload) == 1:
+            raw_mirror_axis = payload[0]
+        elif tag == 0x8F and raw_layers is None and len(payload) == 1:
+            raw_layers = payload[0]
+
+    is_topo = (
+        level.get("board_kind") == "topology"
+        or "polygons" in level
+        or "edges" in level
+        or "topology_index" in level
+    )
+    topo: dict | None = None
+    if is_topo and topologies is not None and "topology_index" in level:
+        t_idx = int(level["topology_index"])
+        if 0 <= t_idx < len(topologies):
+            topo = topologies[t_idx]
+
+    if is_topo:
+        raw_edges = list(level.get("edges") or (topo.get("edges") if topo else None) or [])
+        if level.get("polygons"):
+            n_cells = len(level["polygons"])
+        elif topo and topo.get("polygons"):
+            n_cells = len(topo["polygons"])
+        elif level.get("centers"):
+            n_cells = len(level["centers"])
+        elif isinstance(level.get("cells"), (bytes, bytearray, list, tuple)):
+            n_cells = len(level["cells"])
+        elif isinstance(level.get("puzzle"), list) and level["puzzle"]:
+            n_cells = len(level["puzzle"][0])
+        elif isinstance(level.get("sol"), list):
+            n_cells = len(level["sol"])
+        else:
+            n_cells = int(level.get("cols") or 0)
+        rows, cols = 1, n_cells
+
+        edge_set: set[tuple[int, int]] = set()
+        for e in raw_edges:
+            if isinstance(e, (list, tuple)) and len(e) >= 2:
+                u, v = int(e[0]), int(e[1])
+                if u != v and 0 <= u < n_cells and 0 <= v < n_cells:
+                    edge_set.add((u, v) if u < v else (v, u))
+        norm_edges = [[u, v] for u, v in sorted(edge_set)]
+
+        raw_req = level.get("required_edges")
+        if raw_req is None and topo and topo.get("tlvs"):
+            for t_entry in topo["tlvs"]:
+                if int(t_entry[0]) == 0x12:
+                    t_buf = bytes(t_entry[-1])
+                    raw_req = [
+                        struct.unpack_from("<H", t_buf, off)[0]
+                        for off in range(0, len(t_buf) - 1, 2)
+                    ]
+                    break
+        req_set: set[tuple[int, int]] = set()
+        for item in raw_req or []:
+            if isinstance(item, int) and not isinstance(item, bool):
+                if 0 <= item < len(raw_edges):
+                    u, v = int(raw_edges[item][0]), int(raw_edges[item][1])
+                else:
+                    continue
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                u, v = int(item[0]), int(item[1])
+            else:
+                continue
+            if u != v and 0 <= u < n_cells and 0 <= v < n_cells:
+                req_set.add((u, v) if u < v else (v, u))
+        board_spec: list[object] = ["topology", n_cells, norm_edges, [[u, v] for u, v in sorted(req_set)]]
+    else:
+        rows = int(level["rows"])
+        cols = int(level["cols"])
+        n_cells = rows * cols
+        layers_int = int(raw_layers) if raw_layers is not None else 1
+        layers = layers_int if (layers_int >= 2 and rows % layers_int == 0) else 1
+        board_spec = ["grid", rows, cols, layers]
+
+    fill_all = bool(level.get("fill_all", default_fill_all))
+    no_touch = bool(level.get("forbid_self_touch", default_forbid_self_touch))
+    rules = [1 if fill_all else 0, 1 if no_touch else 0]
+
+    blocked_set: set[int] = set()
+    for item in level.get("blocked") or []:
+        bi = _lh_cell_index(item, is_topo, rows, cols, n_cells)
+        if bi is not None:
+            blocked_set.add(bi)
+    cells_raw = level.get("cells")
+    if isinstance(cells_raw, (bytes, bytearray)):
+        for idx, b in enumerate(cells_raw):
+            if b == _LH_VOID_BYTE and idx < n_cells:
+                blocked_set.add(idx)
+    puz_raw = level.get("puzzle")
+    if isinstance(puz_raw, list):
+        if is_topo and len(puz_raw) == 1 and isinstance(puz_raw[0], list):
+            for idx, val in enumerate(puz_raw[0]):
+                if int(val) == -2 and idx < n_cells:
+                    blocked_set.add(idx)
+        elif not is_topo and len(puz_raw) == rows:
+            for r in range(rows):
+                for c in range(cols):
+                    if int(puz_raw[r][c]) == -2:
+                        blocked_set.add(r * cols + c)
+    sol_flat = level.get("sol")
+    if is_topo and isinstance(sol_flat, list):
+        for idx, val in enumerate(sol_flat):
+            if int(val) == -2 and idx < n_cells:
+                blocked_set.add(idx)
+    blocked_list = sorted(blocked_set)
+
+    if is_topo:
+        wall_set: set[tuple[int, int]] = set()
+        for item in level.get("edge_walls") or []:
+            if isinstance(item, int) and not isinstance(item, bool):
+                if 0 <= item < len(raw_edges):
+                    u, v = int(raw_edges[item][0]), int(raw_edges[item][1])
+                    if u != v and 0 <= u < n_cells and 0 <= v < n_cells:
+                        wall_set.add((u, v) if u < v else (v, u))
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                u, v = int(item[0]), int(item[1])
+                if u != v and 0 <= u < n_cells and 0 <= v < n_cells:
+                    wall_set.add((u, v) if u < v else (v, u))
+        for u, v in _lh_pair_list(level.get("walls"), True, rows, cols, n_cells):
+            wall_set.add((u, v))
+        walls_list = [[u, v] for u, v in sorted(wall_set)]
+    else:
+        walls_list = _lh_pair_list(
+            level.get("walls"), False, rows, cols, n_cells, adjacent_grid_only=True
+        )
+
+    warps_list = _lh_pair_list(level.get("warps"), is_topo, rows, cols, n_cells)
+    links_list = _lh_pair_list(level.get("links"), is_topo, rows, cols, n_cells)
+
+    if is_topo:
+        gb_map: dict[int, list[int]] = {}
+        raw_gb = level.get("graph_bridges")
+        if isinstance(raw_gb, dict):
+            for u_k, gb_v in raw_gb.items():
+                u = int(u_k)
+                a1, a2 = int(gb_v["a"][0]), int(gb_v["a"][1])
+                b1, b2 = int(gb_v["b"][0]), int(gb_v["b"][1])
+                gb_map[u] = [u, min(a1, a2), max(a1, a2), min(b1, b2), max(b1, b2)]
+        elif isinstance(raw_gb, (list, tuple)):
+            for item in raw_gb:
+                if isinstance(item, (list, tuple)) and len(item) >= 5:
+                    u, a1, a2, b1, b2 = int(item[0]), int(item[1]), int(item[2]), int(item[3]), int(item[4])
+                    gb_map[u] = [u, min(a1, a2), max(a1, a2), min(b1, b2), max(b1, b2)]
+        bridges_list: list[int] | list[list[int]] = [gb_map[u] for u in sorted(gb_map)]
+    else:
+        b_set: set[int] = set()
+        for item in level.get("bridges") or []:
+            if isinstance(item, (list, tuple)) and len(item) == 3:
+                ci: int | None = int(item[0])
+            else:
+                ci = _lh_cell_index(item, False, rows, cols, n_cells)
+            if ci is not None and 0 <= ci < n_cells:
+                b_set.add(ci)
+        bridges_list = sorted(b_set)
+
+    by_color: dict[int, set[int]] = {}
+    if isinstance(cells_raw, (bytes, bytearray)):
+        for idx, b in enumerate(cells_raw):
+            if idx >= n_cells or b == _LH_VOID_BYTE:
+                continue
+            cid = b & 0x7F
+            if cid != _LH_EMPTY_BYTE and (b & _LH_ENDPOINT_BIT):
+                by_color.setdefault(cid, set()).add(idx)
+    elif not is_topo and isinstance(puz_raw, list) and len(puz_raw) == rows:
+        for r in range(rows):
+            for c in range(cols):
+                v = int(puz_raw[r][c])
+                if v >= 0:
+                    by_color.setdefault(v, set()).add(r * cols + c)
+    elif is_topo and isinstance(puz_raw, list) and len(puz_raw) == 1 and isinstance(puz_raw[0], list):
+        for idx, val in enumerate(puz_raw[0]):
+            v = int(val)
+            if v >= 0 and idx < n_cells:
+                by_color.setdefault(v, set()).add(idx)
+
+    if not by_color and isinstance(level.get("endpoints"), dict):
+        for ck, pair in level["endpoints"].items():
+            if isinstance(ck, str) and not ck.lstrip("-").isdigit() and ck in LABELS:
+                cid = LABELS.index(ck)
+            else:
+                cid = int(ck)
+            if not isinstance(pair, (list, tuple)):
+                continue
+            for pt in pair:
+                pi = _lh_cell_index(pt, is_topo, rows, cols, n_cells)
+                if pi is not None:
+                    by_color.setdefault(cid, set()).add(pi)
+
+    ordered_colors = sorted((sorted(pts), cid) for cid, pts in by_color.items() if pts)
+    canon_endpoints = [pts for pts, _ in ordered_colors]
+    color_remap: dict[int, int] = {cid: new_i for new_i, (_, cid) in enumerate(ordered_colors)}
+    next_extra_color = len(ordered_colors)
+
+    def _map_color(cid: int) -> int:
+        nonlocal next_extra_color
+        mapped = color_remap.get(cid)
+        if mapped is None:
+            mapped = next_extra_color
+            color_remap[cid] = mapped
+            next_extra_color += 1
+        return mapped
+
+    if raw_mode is None or raw_mode == "":
+        mode_str = "standard"
+    elif isinstance(raw_mode, int) and not isinstance(raw_mode, bool):
+        mode_str = (
+            _LEVEL_HASH_MODE_NAMES[raw_mode]
+            if 0 <= raw_mode < len(_LEVEL_HASH_MODE_NAMES)
+            else str(raw_mode)
+        )
+    else:
+        mode_str = str(raw_mode)
+
+    directed_list = _lh_pair_list(raw_directed, is_topo, rows, cols, n_cells, ordered=True)
+
+    hints_list: list[list[int]] = []
+    if isinstance(raw_hints, dict) and raw_hints:
+        raw_hint_pairs = sorted((int(k), int(v)) for k, v in raw_hints.items() if int(v) >= 2)
+        hints_list = sorted([_map_color(cid), tlen] for cid, tlen in raw_hint_pairs)
+
+    prisms_list: list[list[int]] = []
+    if raw_prisms:
+        norm_prisms: list[tuple[int, int, int]] = []
+        if isinstance(raw_prisms, dict):
+            for ck, pair in raw_prisms.items():
+                ci = _lh_cell_index(int(ck), is_topo, rows, cols, n_cells)
+                if ci is not None and isinstance(pair, (list, tuple)) and len(pair) >= 2:
+                    norm_prisms.append((ci, int(pair[0]), int(pair[1])))
+        elif isinstance(raw_prisms, (list, tuple)):
+            for entry in raw_prisms:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 3:
+                    ci = _lh_cell_index(entry[0], is_topo, rows, cols, n_cells)
+                    if ci is not None:
+                        norm_prisms.append((ci, int(entry[1]), int(entry[2])))
+        norm_prisms.sort(key=lambda item: item[0])
+        for ci, ca, cb in norm_prisms:
+            prisms_list.append([ci, _map_color(ca), _map_color(cb)])
+
+    axis_int = int(raw_mirror_axis) if (raw_mirror_axis is not None and not isinstance(raw_mirror_axis, bool)) else 0
+    mirror_axis = axis_int if axis_int in (1, 2, 3) else 0
+
+    canon = [
+        "openflow-lh-v1",
+        board_spec,
+        rules,
+        blocked_list,
+        walls_list,
+        warps_list,
+        links_list,
+        bridges_list,
+        canon_endpoints,
+        mode_str,
+        directed_list,
+        hints_list,
+        prisms_list,
+        mirror_axis,
+    ]
+    return json.dumps(canon, separators=(",", ":"))
+
+
+def compute_level_hash(
+    level: dict,
+    *,
+    default_fill_all: bool = True,
+    default_forbid_self_touch: bool = True,
+    topologies: list[dict] | None = None,
+) -> str:
+    """Return 16-byte BLAKE2b hex digest (32 lowercase hex chars) of immutable puzzle geometry & rules."""
+    payload = canonical_level_hash_payload(
+        level,
+        default_fill_all=default_fill_all,
+        default_forbid_self_touch=default_forbid_self_touch,
+        topologies=topologies,
+    )
+    return hashlib.blake2b(payload.encode("utf-8"), digest_size=16).hexdigest()
 
 
 def neighbors(r: int, c: int, rows: int, cols: int) -> list[Coord]:

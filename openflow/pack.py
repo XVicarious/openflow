@@ -33,7 +33,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from openflow.geometry import _transform_coord
+from openflow.geometry import _transform_coord, compute_level_hash
 
 MAGIC = b"FLPK"
 VERSION = 1
@@ -1543,6 +1543,14 @@ def _decode_pack_to_dicts(pack: dict) -> list[dict]:
                 topo = pack["topologies"][t_idx]
                 if "edges" in topo:
                     lvl["edges"] = topo["edges"]
+                for t_entry in topo.get("tlvs") or []:
+                    if int(t_entry[0]) == TLV_TOPO_REQUIRED:
+                        t_buf = bytes(t_entry[-1])
+                        lvl["required_edges"] = [
+                            struct.unpack_from("<H", t_buf, off)[0]
+                            for off in range(0, len(t_buf) - 1, 2)
+                        ]
+                        break
             if blocked:
                 lvl["blocked"] = blocked
             if rec.get("walls"):
@@ -1621,6 +1629,28 @@ def _decode_pack_to_dicts(pack: dict) -> list[dict]:
             lvl["blocked"] = [[bi // cols, bi % cols] for bi in rec[8]]
         append_out(lvl)
     return out
+
+
+def pack_level_hashes(pack_or_raw: dict | bytes) -> list[str]:
+    """Return ordered canonical 32-hex `level_hash` list for a decoded or raw FLPK v1/v2 pack."""
+    decoded = decode_pack(pack_or_raw) if isinstance(pack_or_raw, (bytes, bytearray)) else pack_or_raw
+    p_fill = bool(decoded.get("fill_all", True))
+    p_notouch = bool(decoded.get("forbid_self_touch", True))
+    if decoded.get("version") == VERSION_V2:
+        topos = decoded.get("topologies") or []
+        return [
+            compute_level_hash(
+                rec,
+                default_fill_all=p_fill,
+                default_forbid_self_touch=p_notouch,
+                topologies=topos,
+            )
+            for rec in decoded["levels"]
+        ]
+    return [
+        compute_level_hash(lvl, default_fill_all=p_fill, default_forbid_self_touch=p_notouch)
+        for lvl in _decode_pack_to_dicts(decoded)
+    ]
 
 
 def _load_levels_for_audit(path: Path) -> list[dict]:

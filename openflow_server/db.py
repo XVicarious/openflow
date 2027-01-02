@@ -66,6 +66,146 @@ def _iso(val: Any) -> str | None:
     return str(val)
 
 
+SolvePerf = tuple[int, int | None, bool, datetime]
+
+
+def _clean_level_hash(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not (1 <= len(s) <= 128) or any(ord(ch) < 33 or ord(ch) > 126 for ch in s):
+        return None
+    return s
+
+
+def _parse_solved_at(raw: Any) -> datetime | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        if not (val > 0.0 and val < 1e16):
+            return None
+        sec = val / 1000.0 if val >= 1e11 else val
+        try:
+            return datetime.fromtimestamp(sec, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return None
+        if s.isdigit():
+            return _parse_solved_at(int(s))
+        try:
+            dt = datetime.fromisoformat(s[:-1] + "+00:00" if s.endswith("Z") else s)
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def _norm_dt(dt: datetime | None, fallback: datetime | None = None) -> datetime:
+    if dt is not None:
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    if fallback is not None:
+        return fallback if fallback.tzinfo is not None else fallback.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
+
+
+def _is_better_solve(cand: SolvePerf, cur: SolvePerf) -> bool:
+    """Return True if `cand` beats `cur` by lowest moves, then lowest strokes, then earliest solved_at."""
+    if cand[0] != cur[0]:
+        return cand[0] < cur[0]
+    if cand[1] is not None and cur[1] is not None and cand[1] != cur[1]:
+        return cand[1] < cur[1]
+    return _norm_dt(cand[3]) < _norm_dt(cur[3])
+
+
+def _merge_solve_perf(cur: SolvePerf, cand: SolvePerf) -> SolvePerf:
+    win, lose = (cand, cur) if _is_better_solve(cand, cur) else (cur, cand)
+    strokes = win[1] if win[1] is not None else lose[1]
+    earliest = min(_norm_dt(cur[3]), _norm_dt(cand[3]))
+    return (max(1, int(win[0])), strokes, bool(cur[2] or cand[2]), earliest)
+
+
+def reconcile_pack_rows(
+    active_rows: list[tuple[int, str | None, int, int | None, bool, datetime]],
+    archived_rows: list[tuple[str, int, int | None, bool, datetime]],
+    level_hashes: list[str],
+    pack_id: str,
+) -> tuple[dict[int, tuple[str | None, int, int | None, bool, datetime]], dict[str, SolvePerf]]:
+    """Reconcile `(level_progress, archived_solves)` for one pack against `<pack>.meta.json` `level_hashes`.
+
+    Rules (#19 Option A):
+      1. `level_hash == level_hashes[idx]` -> keep at `idx`.
+      2. `level_hash` found at `new_idx` -> silently re-point, resolving conflicts with `_merge_solve_perf`.
+      3. `level_hash` absent from `level_hashes` -> move to `archived_solves`.
+      4. Legacy `NULL`-hash entries -> grandfather in place (`level_hash=None`) if `0 <= idx < len(level_hashes)`
+         and unoccupied; archive if displaced or out of range.
+    """
+    n = len(level_hashes)
+    hash_to_indices: dict[str, list[int]] = {}
+    for idx, h in enumerate(level_hashes):
+        hash_to_indices.setdefault(h, []).append(idx)
+
+    next_active: dict[int, tuple[str | None, int, int | None, bool, datetime]] = {}
+    next_archived: dict[str, SolvePerf] = {}
+    for arch_h, mv, st, perf, sat in archived_rows:
+        perf_t: SolvePerf = (max(1, int(mv)), st, bool(perf), _norm_dt(sat))
+        if arch_h in hash_to_indices:
+            cands = hash_to_indices[arch_h]
+            dst_idx = next((ci for ci in cands if ci not in next_active), cands[0])
+            if dst_idx in next_active:
+                _, emv, est, epf, esat = next_active[dst_idx]
+                mmv, mst, mpf, msat = _merge_solve_perf((emv, est, epf, esat), perf_t)
+                next_active[dst_idx] = (arch_h, mmv, mst, mpf, msat)
+            else:
+                next_active[dst_idx] = (arch_h, *perf_t)
+        elif arch_h in next_archived:
+            next_archived[arch_h] = _merge_solve_perf(next_archived[arch_h], perf_t)
+        else:
+            next_archived[arch_h] = perf_t
+
+    # Pass 1: active rows with non-null level_hash
+    for li, lhash, mv, st, perf, sat in active_rows:
+        h = _clean_level_hash(lhash)
+        if h is None:
+            continue
+        perf_t = (max(1, int(mv)), st, bool(perf), _norm_dt(sat))
+        if 0 <= li < n and level_hashes[li] == h:
+            dst_idx = li
+        elif h in hash_to_indices:
+            cands = hash_to_indices[h]
+            dst_idx = next((ci for ci in cands if ci not in next_active), cands[0])
+        else:
+            next_archived[h] = _merge_solve_perf(next_archived[h], perf_t) if h in next_archived else perf_t
+            continue
+
+        if dst_idx in next_active:
+            _, emv, est, epf, esat = next_active[dst_idx]
+            mmv, mst, mpf, msat = _merge_solve_perf((emv, est, epf, esat), perf_t)
+            next_active[dst_idx] = (h, mmv, mst, mpf, msat)
+        else:
+            next_active[dst_idx] = (h, *perf_t)
+
+    # Pass 2: legacy NULL-hash rows (grandfather in place without backfilling hash)
+    for li, lhash, mv, st, perf, sat in active_rows:
+        if _clean_level_hash(lhash) is not None:
+            continue
+        perf_t = (max(1, int(mv)), st, bool(perf), _norm_dt(sat))
+        if 0 <= li < n and li not in next_active:
+            next_active[li] = (None, *perf_t)
+        else:
+            leg_h = f"legacy:{pack_id}:{li}"
+            next_archived[leg_h] = (
+                _merge_solve_perf(next_archived[leg_h], perf_t) if leg_h in next_archived else perf_t
+            )
+
+    return next_active, next_archived
+
+
 class PostgresStore:
     """Thin synchronous psycopg3 connection-pool repository."""
 
@@ -164,9 +304,226 @@ class PostgresStore:
                 cur.execute("DELETE FROM sessions WHERE token_hash = %s", (hash_session_token(raw_token),))
             conn.commit()
 
+    def _reconcile_player_packs(
+        self,
+        cur: Any,
+        player_id: int,
+        pack_level_hashes: dict[str, list[str]] | None,
+        only_packs: set[str] | None = None,
+    ) -> bool:
+        if not pack_level_hashes:
+            return False
+        target_packs = [
+            pid
+            for pid in pack_level_hashes
+            if pid and (only_packs is None or pid in only_packs)
+        ]
+        if not target_packs:
+            return False
+
+        cur.execute(
+            """
+            SELECT pack_id, level_idx, level_hash, best_moves, best_strokes, is_perfect, solved_at
+            FROM level_progress
+            WHERE player_id = %s AND pack_id = ANY(%s)
+            ORDER BY pack_id, level_idx
+            """,
+            (player_id, target_packs),
+        )
+        active_by_pack: dict[str, list[tuple[int, str | None, int, int | None, bool, datetime]]] = {}
+        for pid, li, lh, mv, st, perf, sat in cur.fetchall():
+            active_by_pack.setdefault(pid, []).append((int(li), lh, int(mv), st, bool(perf), _norm_dt(sat)))
+
+        cur.execute(
+            """
+            SELECT pack_id, level_hash, best_moves, best_strokes, is_perfect, solved_at
+            FROM archived_solves
+            WHERE player_id = %s AND pack_id = ANY(%s)
+            ORDER BY pack_id, level_hash
+            """,
+            (player_id, target_packs),
+        )
+        arch_by_pack: dict[str, list[tuple[str, int, int | None, bool, datetime]]] = {}
+        for pid, lh, mv, st, perf, sat in cur.fetchall():
+            arch_by_pack.setdefault(pid, []).append((str(lh), int(mv), st, bool(perf), _norm_dt(sat)))
+
+        any_changed = False
+        for pid in target_packs:
+            act_rows = active_by_pack.get(pid)
+            arc_rows = arch_by_pack.get(pid)
+            if not act_rows and not arc_rows:
+                continue
+            hashes = pack_level_hashes.get(pid)
+            if not hashes:
+                continue
+            next_active, next_archived = reconcile_pack_rows(
+                act_rows or [],
+                arc_rows or [],
+                hashes,
+                pid,
+            )
+            cur_active_map = {
+                li: (_clean_level_hash(lh), mv, st, perf, sat)
+                for li, lh, mv, st, perf, sat in (act_rows or [])
+            }
+            cur_arch_map = {lh: (mv, st, perf, sat) for lh, mv, st, perf, sat in (arc_rows or [])}
+            if next_active == cur_active_map and next_archived == cur_arch_map:
+                continue
+
+            any_changed = True
+            cur.execute(
+                "DELETE FROM level_progress WHERE player_id = %s AND pack_id = %s",
+                (player_id, pid),
+            )
+            if next_active:
+                cur.executemany(
+                    """
+                    INSERT INTO level_progress
+                        (player_id, pack_id, level_idx, level_hash, best_moves, best_strokes, is_perfect, solved_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    [
+                        (player_id, pid, li, lh, mv, st, perf, sat)
+                        for li, (lh, mv, st, perf, sat) in sorted(next_active.items())
+                    ],
+                )
+            cur.execute(
+                "DELETE FROM archived_solves WHERE player_id = %s AND pack_id = %s",
+                (player_id, pid),
+            )
+            if next_archived:
+                cur.executemany(
+                    """
+                    INSERT INTO archived_solves
+                        (player_id, pack_id, level_hash, best_moves, best_strokes, is_perfect, solved_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    [
+                        (player_id, pid, lh, mv, st, perf, sat)
+                        for lh, (mv, st, perf, sat) in sorted(next_archived.items())
+                    ],
+                )
+        return any_changed
+
+    def _upsert_archived_solve(
+        self,
+        cur: Any,
+        player_id: int,
+        pack_id: str,
+        level_hash: str,
+        moves: int,
+        strokes: int | None,
+        is_perfect: bool,
+        solved_at: datetime,
+    ) -> None:
+        cur.execute(
+            """
+            INSERT INTO archived_solves
+                (player_id, pack_id, level_hash, best_moves, best_strokes, is_perfect, solved_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (player_id, pack_id, level_hash) DO UPDATE SET
+                best_moves = LEAST(archived_solves.best_moves, EXCLUDED.best_moves),
+                best_strokes = CASE
+                    WHEN archived_solves.best_strokes IS NULL THEN EXCLUDED.best_strokes
+                    WHEN EXCLUDED.best_strokes IS NULL THEN archived_solves.best_strokes
+                    WHEN EXCLUDED.best_moves < archived_solves.best_moves THEN EXCLUDED.best_strokes
+                    WHEN EXCLUDED.best_moves > archived_solves.best_moves THEN archived_solves.best_strokes
+                    ELSE LEAST(archived_solves.best_strokes, EXCLUDED.best_strokes)
+                END,
+                is_perfect = archived_solves.is_perfect OR EXCLUDED.is_perfect,
+                solved_at = LEAST(archived_solves.solved_at, EXCLUDED.solved_at)
+            """,
+            (player_id, pack_id, level_hash, moves, strokes, is_perfect, solved_at),
+        )
+
+    def _upsert_single_progress_row(
+        self,
+        cur: Any,
+        player_id: int,
+        pack_id: str,
+        level_idx: int,
+        moves: int,
+        strokes: int | None,
+        is_perfect: bool,
+        level_hash: str | None,
+        solved_at: datetime,
+    ) -> None:
+        cur.execute(
+            """
+            SELECT level_hash, best_moves, best_strokes, is_perfect, solved_at
+            FROM level_progress
+            WHERE player_id = %s AND pack_id = %s AND level_idx = %s
+            """,
+            (player_id, pack_id, level_idx),
+        )
+        existing = cur.fetchone()
+        if existing is not None:
+            ex_hash = _clean_level_hash(existing[0])
+            if ex_hash is not None and level_hash is not None and ex_hash != level_hash:
+                # Existing slot held a different level_hash -> archive displaced record instead of clobbering it
+                self._upsert_archived_solve(
+                    cur,
+                    player_id,
+                    pack_id,
+                    ex_hash,
+                    int(existing[1]),
+                    existing[2],
+                    bool(existing[3]),
+                    _norm_dt(existing[4]),
+                )
+                cur.execute(
+                    """
+                    UPDATE level_progress
+                    SET level_hash = %s,
+                        best_moves = %s,
+                        best_strokes = %s,
+                        is_perfect = %s,
+                        solved_at = %s
+                    WHERE player_id = %s AND pack_id = %s AND level_idx = %s
+                    """,
+                    (level_hash, moves, strokes, is_perfect, solved_at, player_id, pack_id, level_idx),
+                )
+                return
+
+        cur.execute(
+            """
+            INSERT INTO level_progress
+                (player_id, pack_id, level_idx, level_hash, best_moves, best_strokes, is_perfect, solved_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (player_id, pack_id, level_idx) DO UPDATE SET
+                level_hash = COALESCE(EXCLUDED.level_hash, level_progress.level_hash),
+                best_moves = LEAST(level_progress.best_moves, EXCLUDED.best_moves),
+                best_strokes = CASE
+                    WHEN level_progress.best_strokes IS NULL THEN EXCLUDED.best_strokes
+                    WHEN EXCLUDED.best_strokes IS NULL THEN level_progress.best_strokes
+                    WHEN EXCLUDED.best_moves < level_progress.best_moves THEN EXCLUDED.best_strokes
+                    WHEN EXCLUDED.best_moves > level_progress.best_moves THEN level_progress.best_strokes
+                    ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
+                END,
+                is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect,
+                solved_at = LEAST(level_progress.solved_at, EXCLUDED.solved_at)
+            """,
+            (player_id, pack_id, level_idx, level_hash, moves, strokes, is_perfect, solved_at),
+        )
+
     def _recompute_achievements(self, cur: Any, player_id: int) -> list[str]:
         cur.execute(
             """
+            WITH combined AS (
+                SELECT pack_id, is_perfect
+                FROM level_progress
+                WHERE player_id = %s
+                UNION ALL
+                SELECT a.pack_id, a.is_perfect
+                FROM archived_solves a
+                WHERE a.player_id = %s
+                  AND NOT EXISTS (
+                      SELECT 1 FROM level_progress lp
+                      WHERE lp.player_id = a.player_id
+                        AND lp.pack_id = a.pack_id
+                        AND lp.level_hash = a.level_hash
+                  )
+            )
             SELECT
                 COUNT(*),
                 COUNT(DISTINCT pack_id),
@@ -177,9 +534,9 @@ class PostgresStore:
                 COUNT(*) FILTER (WHERE pack_id LIKE 'links-%%' OR pack_id LIKE 'one-stroke-%%'),
                 COUNT(*) FILTER (WHERE pack_id LIKE 'bridges-%%' OR pack_id LIKE '%%knot%%' OR pack_id LIKE '%%overpass%%'),
                 COUNT(*) FILTER (WHERE pack_id ~ '(15x15|16x16|14x16)')
-            FROM level_progress WHERE player_id = %s
+            FROM combined
             """,
-            (player_id,),
+            (player_id, player_id),
         )
         (
             total_solved,
@@ -197,13 +554,18 @@ class PostgresStore:
             SELECT
                 COUNT(*) FILTER (WHERE s.cnt >= p.level_count),
                 COUNT(*) FILTER (WHERE s.perf_cnt >= p.level_count)
-            FROM (
-                SELECT pack_id, COUNT(*) AS cnt, COUNT(*) FILTER (WHERE is_perfect) AS perf_cnt
-                FROM level_progress
-                WHERE player_id = %s
-                GROUP BY pack_id
-            ) s
-            JOIN packs p ON p.pack_id = s.pack_id
+            FROM packs p
+            JOIN (
+                SELECT lp.pack_id,
+                       COUNT(*) AS cnt,
+                       COUNT(*) FILTER (WHERE lp.is_perfect) AS perf_cnt
+                FROM level_progress lp
+                JOIN packs p2 ON p2.pack_id = lp.pack_id
+                WHERE lp.player_id = %s
+                  AND lp.level_idx >= 0
+                  AND lp.level_idx < p2.level_count
+                GROUP BY lp.pack_id
+            ) s ON s.pack_id = p.pack_id
             WHERE p.level_count > 0 AND p.pack_id NOT LIKE '%%-sample'
             """,
             (player_id,),
@@ -265,28 +627,44 @@ class PostgresStore:
         moves: int,
         strokes: int | None = None,
         is_perfect: bool = False,
+        level_hash: str | None = None,
+        solved_at: Any = None,
+        pack_level_hashes: dict[str, list[str]] | None = None,
     ) -> list[str]:
+        clean_hash = _clean_level_hash(level_hash)
+        sat = _norm_dt(_parse_solved_at(solved_at))
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO level_progress (player_id, pack_id, level_idx, best_moves, best_strokes, is_perfect)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (player_id, pack_id, level_idx) DO UPDATE SET
-                        best_moves = LEAST(level_progress.best_moves, EXCLUDED.best_moves),
-                        best_strokes = CASE
-                            WHEN level_progress.best_strokes IS NULL THEN EXCLUDED.best_strokes
-                            WHEN EXCLUDED.best_strokes IS NULL THEN level_progress.best_strokes
-                            ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
-                        END,
-                        is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect
-                    WHERE
-                        EXCLUDED.best_moves < level_progress.best_moves
-                        OR (EXCLUDED.best_strokes IS NOT NULL AND (level_progress.best_strokes IS NULL OR EXCLUDED.best_strokes < level_progress.best_strokes))
-                        OR (EXCLUDED.is_perfect AND NOT level_progress.is_perfect)
-                    """,
-                    (player_id, pack_id, level_idx, moves, strokes, is_perfect),
-                )
+                if pack_level_hashes and pack_id in pack_level_hashes:
+                    self._reconcile_player_packs(cur, player_id, pack_level_hashes, only_packs={pack_id})
+                    hashes = pack_level_hashes[pack_id]
+                    if clean_hash is not None:
+                        if 0 <= level_idx < len(hashes) and hashes[level_idx] == clean_hash:
+                            target_idx: int | None = level_idx
+                        elif clean_hash in hashes:
+                            target_idx = hashes.index(clean_hash)
+                        else:
+                            target_idx = None
+                    else:
+                        target_idx = level_idx if 0 <= level_idx < len(hashes) else None
+                else:
+                    target_idx = level_idx
+
+                if target_idx is None:
+                    arch_h = clean_hash or f"legacy:{pack_id}:{level_idx}"
+                    self._upsert_archived_solve(cur, player_id, pack_id, arch_h, moves, strokes, is_perfect, sat)
+                else:
+                    self._upsert_single_progress_row(
+                        cur,
+                        player_id,
+                        pack_id,
+                        target_idx,
+                        moves,
+                        strokes,
+                        is_perfect,
+                        clean_hash,
+                        sat,
+                    )
                 achs = self._recompute_achievements(cur, player_id)
             conn.commit()
         return achs
@@ -366,21 +744,57 @@ class PostgresStore:
                 )
             conn.commit()
 
-    def get_sync_snapshot(self, player_id: int) -> dict[str, Any]:
+    def get_sync_snapshot(
+        self,
+        player_id: int,
+        pack_level_hashes: dict[str, list[str]] | None = None,
+    ) -> dict[str, Any]:
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
+                if pack_level_hashes and self._reconcile_player_packs(cur, player_id, pack_level_hashes):
+                    self._recompute_achievements(cur, player_id)
+                    conn.commit()
                 cur.execute(
-                    "SELECT pack_id, level_idx, best_moves, best_strokes, is_perfect FROM level_progress WHERE player_id = %s",
+                    """
+                    SELECT pack_id, level_idx, level_hash, best_moves, best_strokes, is_perfect, solved_at
+                    FROM level_progress
+                    WHERE player_id = %s
+                    """,
                     (player_id,),
                 )
                 progress: dict[str, dict[str, Any]] = {}
-                for pack_id, level_idx, best_moves, best_strokes, is_perfect in cur.fetchall():
-                    progress.setdefault(pack_id, {})[str(level_idx)] = {
+                for pack_id, level_idx, level_hash, best_moves, best_strokes, is_perfect, solved_at in cur.fetchall():
+                    entry: dict[str, Any] = {
                         "solved": True,
                         "moves": best_moves,
                         "strokes": best_strokes,
                         "perfect": bool(is_perfect),
                     }
+                    if level_hash:
+                        entry["hash"] = level_hash
+                    if solved_at is not None:
+                        entry["solvedAt"] = _iso(solved_at)
+                    progress.setdefault(pack_id, {})[str(level_idx)] = entry
+                cur.execute(
+                    """
+                    SELECT pack_id, level_hash, best_moves, best_strokes, is_perfect, solved_at
+                    FROM archived_solves
+                    WHERE player_id = %s
+                    """,
+                    (player_id,),
+                )
+                archived_solves: dict[str, dict[str, Any]] = {}
+                for pack_id, level_hash, best_moves, best_strokes, is_perfect, solved_at in cur.fetchall():
+                    arch_entry: dict[str, Any] = {
+                        "solved": True,
+                        "hash": level_hash,
+                        "moves": best_moves,
+                        "strokes": best_strokes,
+                        "perfect": bool(is_perfect),
+                    }
+                    if solved_at is not None:
+                        arch_entry["solvedAt"] = _iso(solved_at)
+                    archived_solves.setdefault(pack_id, {})[level_hash] = arch_entry
                 cur.execute("SELECT streak, best_streak, last_date FROM daily_state WHERE player_id = %s", (player_id,))
                 dr = cur.fetchone()
                 daily = (
@@ -400,6 +814,7 @@ class PostgresStore:
                 achs = [r[0] for r in cur.fetchall()]
         return {
             "progress": progress,
+            "archived_solves": archived_solves,
             "daily": daily,
             "weekly": weekly,
             "trial_best": trial_best,
@@ -407,55 +822,96 @@ class PostgresStore:
             "achievements": achs,
         }
 
-    def merge_sync_import(self, player_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        """Merge a full client localStorage dump into Postgres using keep-best rules."""
+    def merge_sync_import(
+        self,
+        player_id: int,
+        payload: dict[str, Any],
+        pack_level_hashes: dict[str, list[str]] | None = None,
+    ) -> dict[str, Any]:
+        """Merge a full client localStorage dump into Postgres using keep-best rules & hash reconciliation."""
+        now_utc = datetime.now(timezone.utc)
         with self.pool.connection() as conn:
             with conn.cursor() as cur:
-                raw_prog = payload.get("progress") or {}
-                prog_rows: list[tuple[int, str, int, int, int | None, bool]] = []
-                for pack_id, levels in raw_prog.items():
-                    if not isinstance(levels, dict):
-                        continue
-                    pk_str = str(pack_id)[:120]
-                    for idx_s, rec in levels.items():
-                        if not isinstance(rec, dict) or not rec.get("solved"):
+                if pack_level_hashes:
+                    self._reconcile_player_packs(cur, player_id, pack_level_hashes)
+
+                raw_arch = payload.get("archived_solves")
+                if isinstance(raw_arch, dict):
+                    for pack_id, by_hash in raw_arch.items():
+                        if not isinstance(by_hash, dict):
                             continue
-                        if isinstance(idx_s, bool):
+                        pk_str = str(pack_id)[:120]
+                        if not pk_str or pk_str == "custom":
                             continue
-                        try:
-                            li = int(idx_s)
+                        for raw_h, rec in by_hash.items():
+                            if not isinstance(rec, dict) or not rec.get("solved"):
+                                continue
+                            clean_h = _clean_level_hash(raw_h)
+                            if clean_h is None:
+                                continue
                             mv_raw = rec.get("moves", 1)
                             if isinstance(mv_raw, bool):
                                 continue
-                            mv = max(1, int(mv_raw))
-                        except (TypeError, ValueError):
+                            try:
+                                mv = max(1, int(mv_raw))
+                            except (TypeError, ValueError):
+                                continue
+                            st_raw = rec.get("strokes")
+                            st = (
+                                int(st_raw)
+                                if isinstance(st_raw, (int, float)) and not isinstance(st_raw, bool) and st_raw >= 0
+                                else None
+                            )
+                            perf = bool(rec.get("perfect", False))
+                            sat = _norm_dt(
+                                _parse_solved_at(rec.get("solvedAt") if "solvedAt" in rec else rec.get("solved_at")),
+                                fallback=now_utc,
+                            )
+                            self._upsert_archived_solve(cur, player_id, pk_str, clean_h, mv, st, perf, sat)
+
+                raw_prog = payload.get("progress") or {}
+                if isinstance(raw_prog, dict):
+                    for pack_id, levels in raw_prog.items():
+                        if not isinstance(levels, dict):
                             continue
-                        if li < 0 or li > 10000:
+                        pk_str = str(pack_id)[:120]
+                        if not pk_str or pk_str == "custom":
                             continue
-                        st_raw = rec.get("strokes")
-                        st = int(st_raw) if isinstance(st_raw, (int, float)) and not isinstance(st_raw, bool) and st_raw >= 0 else None
-                        perf = bool(rec.get("perfect", False))
-                        prog_rows.append((player_id, pk_str, li, mv, st, perf))
-                if prog_rows:
-                    cur.executemany(
-                        """
-                        INSERT INTO level_progress (player_id, pack_id, level_idx, best_moves, best_strokes, is_perfect)
-                        VALUES (%s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (player_id, pack_id, level_idx) DO UPDATE SET
-                            best_moves = LEAST(level_progress.best_moves, EXCLUDED.best_moves),
-                            best_strokes = CASE
-                                WHEN level_progress.best_strokes IS NULL THEN EXCLUDED.best_strokes
-                                WHEN EXCLUDED.best_strokes IS NULL THEN level_progress.best_strokes
-                                ELSE LEAST(level_progress.best_strokes, EXCLUDED.best_strokes)
-                            END,
-                            is_perfect = level_progress.is_perfect OR EXCLUDED.is_perfect
-                        WHERE
-                            EXCLUDED.best_moves < level_progress.best_moves
-                            OR (EXCLUDED.best_strokes IS NOT NULL AND (level_progress.best_strokes IS NULL OR EXCLUDED.best_strokes < level_progress.best_strokes))
-                            OR (EXCLUDED.is_perfect AND NOT level_progress.is_perfect)
-                        """,
-                        prog_rows,
-                    )
+                        for idx_s, rec in levels.items():
+                            if not isinstance(rec, dict) or not rec.get("solved"):
+                                continue
+                            if isinstance(idx_s, bool):
+                                continue
+                            try:
+                                li = int(idx_s)
+                                mv_raw = rec.get("moves", 1)
+                                if isinstance(mv_raw, bool):
+                                    continue
+                                mv = max(1, int(mv_raw))
+                            except (TypeError, ValueError):
+                                continue
+                            if li < 0 or li > 10000:
+                                continue
+                            st_raw = rec.get("strokes")
+                            st = (
+                                int(st_raw)
+                                if isinstance(st_raw, (int, float)) and not isinstance(st_raw, bool) and st_raw >= 0
+                                else None
+                            )
+                            perf = bool(rec.get("perfect", False))
+                            clean_h = _clean_level_hash(
+                                rec.get("hash") if "hash" in rec else rec.get("level_hash")
+                            )
+                            sat = _norm_dt(
+                                _parse_solved_at(rec.get("solvedAt") if "solvedAt" in rec else rec.get("solved_at")),
+                                fallback=now_utc,
+                            )
+                            self._upsert_single_progress_row(
+                                cur, player_id, pk_str, li, mv, st, perf, clean_h, sat
+                            )
+
+                if pack_level_hashes:
+                    self._reconcile_player_packs(cur, player_id, pack_level_hashes)
                 raw_daily = payload.get("daily") or {}
                 raw_last_date = str(raw_daily.get("lastDate") or "") if isinstance(raw_daily, dict) else ""
                 if isinstance(raw_daily, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_last_date):

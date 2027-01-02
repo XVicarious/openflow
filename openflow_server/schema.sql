@@ -31,13 +31,27 @@ CREATE TABLE IF NOT EXISTS level_progress (
     player_id    BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
     pack_id      TEXT NOT NULL,
     level_idx    INT NOT NULL,
+    level_hash   TEXT,
     best_moves   INT NOT NULL,
     best_strokes INT,
     is_perfect   BOOLEAN NOT NULL DEFAULT FALSE,
     solved_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (player_id, pack_id, level_idx)
 );
+ALTER TABLE level_progress ADD COLUMN IF NOT EXISTS level_hash TEXT;
 DROP INDEX IF EXISTS idx_progress_player;
+
+CREATE TABLE IF NOT EXISTS archived_solves (
+    player_id    BIGINT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    pack_id      TEXT NOT NULL,
+    level_hash   TEXT NOT NULL,
+    best_moves   INT NOT NULL,
+    best_strokes INT,
+    is_perfect   BOOLEAN NOT NULL DEFAULT FALSE,
+    solved_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (player_id, pack_id, level_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_archived_solves_player ON archived_solves(player_id);
 
 CREATE TABLE IF NOT EXISTS player_stats (
     player_id     BIGINT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,

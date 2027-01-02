@@ -1148,6 +1148,470 @@
       return PALETTE[c % PALETTE.length] || '#94a3b8';
     }
 
+    const ARCHIVED_SOLVES_KEY = 'openflow:archived_solves';
+
+    function blake2b128Hex(input) {
+      const IV = [
+        0x6a09e667f3bcc908n, 0xbb67ae8584caa73bn, 0x3c6ef372fe94f82bn, 0xa54ff53a5f1d36f1n,
+        0x510e527fade682d1n, 0x9b05688c2b3e6c1fn, 0x1f83d9abfb41bd6bn, 0x5be0cd19137e2179n,
+      ];
+      const SIGMA = [
+        [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15], [14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3],
+        [11,8,12,0,5,2,15,13,10,14,3,6,7,1,9,4], [7,9,3,1,13,12,11,14,2,6,5,10,4,0,15,8],
+        [9,0,5,7,2,4,10,15,14,1,11,12,6,8,3,13], [2,12,6,10,0,11,8,3,4,13,7,5,15,14,1,9],
+        [12,5,1,15,14,13,4,10,0,7,6,3,9,2,8,11], [13,11,7,14,12,1,3,9,5,0,15,4,8,6,2,10],
+        [6,15,14,9,11,3,0,8,12,2,13,7,1,4,10,5], [10,2,8,4,7,6,1,5,15,11,9,14,3,12,13,0],
+      ];
+      const toUtf8 = (str) => {
+        if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str);
+        const arr = [];
+        for (let i = 0; i < str.length; i++) {
+          let c = str.charCodeAt(i);
+          if (c < 0x80) arr.push(c);
+          else if (c < 0x800) arr.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+          else if (c >= 0xd800 && c < 0xdc00 && i + 1 < str.length) {
+            c = 0x10000 + (((c & 0x3ff) << 10) | (str.charCodeAt(++i) & 0x3ff));
+            arr.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+          } else arr.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+        }
+        return new Uint8Array(arr);
+      };
+      const bytes = typeof input === 'string' ? toUtf8(input) : new Uint8Array(input);
+      const M = 0xFFFFFFFFFFFFFFFFn;
+      const rotr = (x, n) => ((x >> n) | (x << (64n - n))) & M;
+      const h = IV.slice();
+      h[0] ^= 0x01010010n;
+      const block = new Uint8Array(128);
+      const dv = new DataView(block.buffer);
+      const m = new Array(16), v = new Array(16);
+      const compress = (t, last) => {
+        for (let i = 0; i < 8; i++) { v[i] = h[i]; v[i + 8] = IV[i]; }
+        v[12] ^= t & M;
+        v[13] ^= (t >> 64n) & M;
+        if (last) v[14] ^= M;
+        for (let i = 0; i < 16; i++) m[i] = dv.getBigUint64(i * 8, true);
+        const G = (a, b, c, d, x, y) => {
+          v[a] = (v[a] + v[b] + x) & M; v[d] = rotr(v[d] ^ v[a], 32n);
+          v[c] = (v[c] + v[d]) & M;     v[b] = rotr(v[b] ^ v[c], 24n);
+          v[a] = (v[a] + v[b] + y) & M; v[d] = rotr(v[d] ^ v[a], 16n);
+          v[c] = (v[c] + v[d]) & M;     v[b] = rotr(v[b] ^ v[c], 63n);
+        };
+        for (let r = 0; r < 12; r++) {
+          const s = SIGMA[r % 10];
+          G(0,4,8,12,m[s[0]],m[s[1]]);  G(1,5,9,13,m[s[2]],m[s[3]]);
+          G(2,6,10,14,m[s[4]],m[s[5]]); G(3,7,11,15,m[s[6]],m[s[7]]);
+          G(0,5,10,15,m[s[8]],m[s[9]]); G(1,6,11,12,m[s[10]],m[s[11]]);
+          G(2,7,8,13,m[s[12]],m[s[13]]); G(3,4,9,14,m[s[14]],m[s[15]]);
+        }
+        for (let i = 0; i < 8; i++) h[i] ^= v[i] ^ v[i + 8];
+      };
+      let off = 0;
+      while (off + 128 < bytes.length) {
+        block.set(bytes.subarray(off, off + 128));
+        off += 128;
+        compress(BigInt(off), false);
+      }
+      block.fill(0);
+      if (off < bytes.length) block.set(bytes.subarray(off));
+      compress(BigInt(bytes.length), true);
+      let hex = '';
+      for (let w = 0; w < 2; w++) {
+        let x = h[w];
+        for (let b = 0; b < 8; b++) { hex += Number(x & 0xFFn).toString(16).padStart(2, '0'); x >>= 8n; }
+      }
+      return hex;
+    }
+
+    function canonicalLevelHashPayload(lvl, defaultFillAll = true, defaultForbidSelfTouch = true) {
+      const MODE_NAMES = ['standard', 'chain', 'loop', 'single_line', 'multi_loop', 'amoeba', 'one_stroke', 'blind', 'zen'];
+      const isTopo = Boolean(lvl.graph);
+      let rows = 1, cols = 0, nCells = 0, boardSpec = null;
+      const sortPairs = (pairs) => pairs.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+      const normPairs = (rawPairs, ordered = false, adjGridOnly = false) => {
+        if (!rawPairs || !rawPairs.length) return [];
+        const seen = new Set();
+        const out = [];
+        for (const item of rawPairs) {
+          if (!item || item.length < 2) continue;
+          const u = Number(item[0]), v = Number(item[1]);
+          if (!Number.isInteger(u) || !Number.isInteger(v) || u === v || u < 0 || v < 0 || u >= nCells || v >= nCells) continue;
+          if (adjGridOnly && !isTopo) {
+            const r1 = Math.floor(u / cols), c1 = u % cols;
+            const r2 = Math.floor(v / cols), c2 = v % cols;
+            if (Math.abs(r1 - r2) + Math.abs(c1 - c2) !== 1) continue;
+          }
+          const a = ordered ? u : (u < v ? u : v);
+          const b = ordered ? v : (u < v ? v : u);
+          const key = `${a},${b}`;
+          if (!seen.has(key)) { seen.add(key); out.push([a, b]); }
+        }
+        return sortPairs(out);
+      };
+
+      if (isTopo) {
+        const g = lvl.graph;
+        nCells = g.polygons ? g.polygons.length : (lvl.sol ? lvl.sol.length : Number(lvl.cols || 0));
+        cols = nCells;
+        const rawEdges = g.edges || [];
+        const normEdges = normPairs(rawEdges, false, false);
+        const reqRaw = [];
+        for (const ei of (g.requiredEdges || [])) {
+          if (Array.isArray(ei) && ei.length >= 2) reqRaw.push([ei[0], ei[1]]);
+          else if (Number.isInteger(ei) && ei >= 0 && ei < rawEdges.length) reqRaw.push(rawEdges[ei]);
+        }
+        const reqEdges = normPairs(reqRaw, false, false);
+        boardSpec = ['topology', nCells, normEdges, reqEdges];
+      } else {
+        rows = Number(lvl.rows);
+        cols = Number(lvl.cols);
+        nCells = rows * cols;
+        const rawLayers = Number(lvl.layerCount || 1);
+        const layers = (Number.isInteger(rawLayers) && rawLayers >= 2 && rows % rawLayers === 0) ? rawLayers : 1;
+        boardSpec = ['grid', rows, cols, layers];
+      }
+
+      const fillAll = Boolean(lvl.fillAll !== undefined ? lvl.fillAll : defaultFillAll);
+      const noTouch = Boolean(lvl.forbidSelfTouch !== undefined ? lvl.forbidSelfTouch : defaultForbidSelfTouch);
+      const rules = [fillAll ? 1 : 0, noTouch ? 1 : 0];
+
+      const blockedSet = new Set();
+      if (lvl.blocked) {
+        for (const b of lvl.blocked) {
+          const bi = Number(b);
+          if (Number.isInteger(bi) && bi >= 0 && bi < nCells) blockedSet.add(bi);
+        }
+      }
+      if (Array.isArray(lvl.sol)) {
+        for (let i = 0; i < lvl.sol.length && i < nCells; i++) {
+          if (lvl.sol[i] === -2) blockedSet.add(i);
+        }
+      }
+      const blockedList = Array.from(blockedSet).sort((a, b) => a - b);
+
+      let wallsList;
+      if (isTopo) {
+        const wRaw = Array.isArray(lvl.wallPairs) ? lvl.wallPairs.slice() : [];
+        const rawEdges = lvl.graph.edges || [];
+        if (lvl.edgeWalls) {
+          for (const ei of lvl.edgeWalls) {
+            if (Number.isInteger(ei) && ei >= 0 && ei < rawEdges.length) wRaw.push(rawEdges[ei]);
+          }
+        }
+        wallsList = normPairs(wRaw, false, false);
+      } else {
+        wallsList = normPairs(lvl.wallPairs || [], false, true);
+      }
+      const warpsList = normPairs(lvl.warpPairs || [], false, false);
+      const linksList = normPairs(lvl.linkPairs || [], false, false);
+
+      let bridgesList;
+      if (isTopo) {
+        const gbEntries = [];
+        for (const [uKey, gb] of Object.entries(lvl.graphBridges || {})) {
+          if (!gb || !Array.isArray(gb.a) || !Array.isArray(gb.b)) continue;
+          const u = Number(uKey);
+          const a1 = Number(gb.a[0]), a2 = Number(gb.a[1]);
+          const b1 = Number(gb.b[0]), b2 = Number(gb.b[1]);
+          gbEntries.push([u, Math.min(a1, a2), Math.max(a1, a2), Math.min(b1, b2), Math.max(b1, b2)]);
+        }
+        gbEntries.sort((a, b) => a[0] - b[0]);
+        bridgesList = gbEntries;
+      } else {
+        const bSet = new Set();
+        if (lvl.bridges) {
+          for (const bi of lvl.bridges) {
+            const n = Number(bi);
+            if (Number.isInteger(n) && n >= 0 && n < nCells) bSet.add(n);
+          }
+        }
+        bridgesList = Array.from(bSet).sort((a, b) => a - b);
+      }
+
+      const colorEntries = [];
+      for (const [ck, pair] of Object.entries(lvl.endpoints || {})) {
+        const cid = Number(ck);
+        if (!Array.isArray(pair) || !pair.length) continue;
+        const pSet = new Set();
+        for (const p of pair) {
+          const pi = Number(p);
+          if (Number.isInteger(pi) && pi >= 0 && pi < nCells) pSet.add(pi);
+        }
+        if (pSet.size > 0) colorEntries.push({ cid, pts: Array.from(pSet).sort((a, b) => a - b) });
+      }
+      colorEntries.sort((a, b) => {
+        const len = Math.min(a.pts.length, b.pts.length);
+        for (let i = 0; i < len; i++) {
+          if (a.pts[i] !== b.pts[i]) return a.pts[i] - b.pts[i];
+        }
+        return (a.pts.length - b.pts.length) || (a.cid - b.cid);
+      });
+      const canonEndpoints = colorEntries.map((e) => e.pts);
+      const colorRemap = new Map();
+      colorEntries.forEach((e, idx) => colorRemap.set(e.cid, idx));
+      let nextExtraColor = colorEntries.length;
+      const mapColor = (c) => {
+        if (!colorRemap.has(c)) colorRemap.set(c, nextExtraColor++);
+        return colorRemap.get(c);
+      };
+
+      const rawMode = lvl.mode;
+      let modeStr = 'standard';
+      if (rawMode !== undefined && rawMode !== null && rawMode !== '') {
+        modeStr = typeof rawMode === 'number'
+          ? (MODE_NAMES[rawMode] !== undefined ? MODE_NAMES[rawMode] : String(rawMode))
+          : String(rawMode);
+      }
+
+      const directedList = normPairs(lvl.directedPairs || [], true, false);
+
+      const hintsList = [];
+      if (lvl.lengthHints && typeof lvl.lengthHints === 'object') {
+        const rawHints = Object.entries(lvl.lengthHints)
+          .map(([k, v]) => [Number(k), Number(v)])
+          .filter(([k, v]) => Number.isInteger(k) && Number.isInteger(v) && v >= 2)
+          .sort((a, b) => a[0] - b[0]);
+        for (const [cid, tlen] of rawHints) hintsList.push([mapColor(cid), tlen]);
+        hintsList.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+      }
+
+      const prismsList = [];
+      if (lvl.prismNodes && typeof lvl.prismNodes === 'object') {
+        const rawPrisms = Object.entries(lvl.prismNodes)
+          .map(([ck, pair]) => [Number(ck), Number(pair[0]), Number(pair[1])])
+          .filter(([ci]) => Number.isInteger(ci) && ci >= 0 && ci < nCells)
+          .sort((a, b) => a[0] - b[0]);
+        for (const [ci, ca, cb] of rawPrisms) prismsList.push([ci, mapColor(ca), mapColor(cb)]);
+      }
+
+      const rawAxis = Number(lvl.mirrorAxis || 0);
+      const mirrorAxis = (rawAxis === 1 || rawAxis === 2 || rawAxis === 3) ? rawAxis : 0;
+
+      return JSON.stringify([
+        'openflow-lh-v1',
+        boardSpec,
+        rules,
+        blockedList,
+        wallsList,
+        warpsList,
+        linksList,
+        bridgesList,
+        canonEndpoints,
+        modeStr,
+        directedList,
+        hintsList,
+        prismsList,
+        mirrorAxis,
+      ]);
+    }
+
+    function computeLevelHash(lvl, defaultFillAll = true, defaultForbidSelfTouch = true) {
+      return blake2b128Hex(canonicalLevelHashPayload(lvl, defaultFillAll, defaultForbidSelfTouch));
+    }
+
+    function ensureLevelHash(lvl, packObj = pack) {
+      if (!lvl) return '';
+      if (typeof lvl.levelHash === 'string' && lvl.levelHash.length === 32) return lvl.levelHash;
+      const defFill = packObj && packObj.fillAll !== undefined ? Boolean(packObj.fillAll) : true;
+      const defNoTouch = packObj && packObj.forbidSelfTouch !== undefined ? Boolean(packObj.forbidSelfTouch) : true;
+      lvl.levelHash = computeLevelHash(lvl, defFill, defNoTouch);
+      return lvl.levelHash;
+    }
+
+    function ensurePackLevelHashes(packObj) {
+      if (!packObj || !Array.isArray(packObj.levels)) return;
+      for (const lvl of packObj.levels) ensureLevelHash(lvl, packObj);
+    }
+
+    function parseSolvedAtMs(val) {
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+        return val < 1e11 ? Math.floor(val * 1000) : Math.floor(val);
+      }
+      if (typeof val === 'string' && val) {
+        const t = Date.parse(val);
+        if (Number.isFinite(t) && t > 0) return t;
+      }
+      return Infinity;
+    }
+
+    function finiteNonNeg(val) {
+      return (typeof val === 'number' && Number.isFinite(val) && val >= 0) ? val : null;
+    }
+
+    function isBetterSolveRecord(cand, cur) {
+      const candMoves = Math.max(1, Number(cand.moves) || 1);
+      const curMoves = Math.max(1, Number(cur.moves) || 1);
+      if (candMoves !== curMoves) return candMoves < curMoves;
+      const candTime = finiteNonNeg(cand.timeMs);
+      const curTime = finiteNonNeg(cur.timeMs);
+      if (candTime !== null && curTime !== null && candTime !== curTime) return candTime < curTime;
+      if (candTime !== null && curTime === null) return true;
+      if (candTime === null && curTime !== null) return false;
+      const candStrokes = finiteNonNeg(cand.strokes);
+      const curStrokes = finiteNonNeg(cur.strokes);
+      if (candStrokes !== null && curStrokes !== null && candStrokes !== curStrokes) return candStrokes < curStrokes;
+      return parseSolvedAtMs(cand.solvedAt) < parseSolvedAtMs(cur.solvedAt);
+    }
+
+    function mergeSolveRecords(cur, cand) {
+      if (!cur || !cur.solved) return Object.assign({}, cand, { solved: true });
+      if (!cand || !cand.solved) return Object.assign({}, cur, { solved: true });
+      const win = isBetterSolveRecord(cand, cur) ? cand : cur;
+      const lose = win === cand ? cur : cand;
+      const tsWin = parseSolvedAtMs(win.solvedAt);
+      const tsLose = parseSolvedAtMs(lose.solvedAt);
+      const bestTs = Math.min(tsWin, tsLose);
+      const out = {
+        solved: true,
+        moves: Math.max(1, Number(win.moves) || 1),
+        strokes: finiteNonNeg(win.strokes) !== null ? finiteNonNeg(win.strokes) : finiteNonNeg(lose.strokes),
+        perfect: Boolean(cur.perfect || cand.perfect),
+      };
+      const hash = (typeof win.hash === 'string' && win.hash) ? win.hash : ((typeof lose.hash === 'string' && lose.hash) ? lose.hash : null);
+      if (hash) out.hash = hash;
+      const winTime = finiteNonNeg(win.timeMs), loseTime = finiteNonNeg(lose.timeMs);
+      if (winTime !== null || loseTime !== null) out.timeMs = winTime !== null ? winTime : loseTime;
+      if (Number.isFinite(bestTs)) {
+        out.solvedAt = (tsWin <= tsLose ? win.solvedAt : lose.solvedAt) || bestTs;
+      } else if (win.solvedAt || lose.solvedAt) {
+        out.solvedAt = win.solvedAt || lose.solvedAt;
+      }
+      if (cur.noHint !== undefined || cand.noHint !== undefined || out.perfect) {
+        out.noHint = Boolean(cur.noHint || cand.noHint || out.perfect);
+      }
+      if (cur.minLine || cand.minLine) out.minLine = true;
+      if (cur.giant || cand.giant) out.giant = true;
+      if (cur.hasWalls || cand.hasWalls) out.hasWalls = true;
+      if (cur.hasWarps || cand.hasWarps) out.hasWarps = true;
+      if (cur.hasLinks || cand.hasLinks) out.hasLinks = true;
+      if (cur.hasBridges || cand.hasBridges) out.hasBridges = true;
+      return out;
+    }
+
+    function loadArchivedSolves() {
+      const raw = storeGetObj(ARCHIVED_SOLVES_KEY);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      const out = {};
+      for (const [pid, byHash] of Object.entries(raw)) {
+        if (!byHash || typeof byHash !== 'object' || Array.isArray(byHash)) continue;
+        const clean = {};
+        for (const [h, rec] of Object.entries(byHash)) {
+          if (typeof h === 'string' && h && rec && typeof rec === 'object' && rec.solved) {
+            clean[h] = Object.assign({}, rec, { solved: true, hash: h });
+          }
+        }
+        if (Object.keys(clean).length) out[pid] = clean;
+      }
+      return out;
+    }
+
+    function saveArchivedSolves(map) {
+      storeSetObj(ARCHIVED_SOLVES_KEY, map);
+    }
+
+    function isLegacyRecordVerifiableForLevel(rec, lvl) {
+      if (!rec || !rec.solved || !lvl) return false;
+      const mv = Number(rec.moves);
+      if (!Number.isFinite(mv) || mv < 1) return false;
+      const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
+      const hasPrisms = Boolean(lvl.prismNodes && Object.keys(lvl.prismNodes).length > 0);
+      if (!hasLinks && !lvl.mirrorAxis && !hasPrisms) {
+        const minColors = Math.max(1, Object.keys(lvl.endpoints || {}).length || Number(lvl.numColors) || 1);
+        if (mv < minColors) return false;
+      }
+      return true;
+    }
+
+    function reconcilePackProgress(packObj, packId, rawProgress) {
+      if (!packObj || !Array.isArray(packObj.levels)) {
+        return { reconciled: rawProgress || {}, changed: false };
+      }
+      ensurePackLevelHashes(packObj);
+      const levels = packObj.levels;
+      const n = levels.length;
+      const hashToIndices = new Map();
+      for (let i = 0; i < n; i++) {
+        const h = levels[i].levelHash;
+        if (!hashToIndices.has(h)) hashToIndices.set(h, []);
+        hashToIndices.get(h).push(i);
+      }
+
+      const reconciled = {};
+      const toArchive = [];
+      let changed = false;
+      const entries = Object.entries(rawProgress || {});
+
+      // Pass 1: records with explicit level hashes
+      for (const [rawKey, rec] of entries) {
+        if (!rec || typeof rec !== 'object' || !rec.solved) continue;
+        const h = typeof rec.hash === 'string' && rec.hash.trim() ? rec.hash.trim() : null;
+        if (!h) continue;
+        const idx = Number(rawKey);
+        const cleanRec = Object.assign({}, rec, { solved: true, hash: h });
+        if (Number.isInteger(idx) && idx >= 0 && idx < n && String(idx) === rawKey && levels[idx].levelHash === h) {
+          if (reconciled[idx]) {
+            reconciled[idx] = mergeSolveRecords(reconciled[idx], cleanRec);
+            changed = true;
+          } else {
+            reconciled[idx] = cleanRec;
+          }
+        } else if (hashToIndices.has(h)) {
+          const cands = hashToIndices.get(h);
+          const newIdx = cands.find((ci) => !reconciled[ci]) ?? cands[0];
+          reconciled[newIdx] = reconciled[newIdx] ? mergeSolveRecords(reconciled[newIdx], cleanRec) : cleanRec;
+          changed = true;
+        } else {
+          toArchive.push([h, cleanRec]);
+          changed = true;
+        }
+      }
+
+      // Pass 2: legacy null-hash records (grandfather in place & backfill only when verifiable)
+      const packKey = packId || packObj.title || 'local';
+      for (const [rawKey, rec] of entries) {
+        if (!rec || typeof rec !== 'object' || !rec.solved) continue;
+        const h = typeof rec.hash === 'string' && rec.hash.trim() ? rec.hash.trim() : null;
+        if (h) continue;
+        const idx = Number(rawKey);
+        if (Number.isInteger(idx) && idx >= 0 && idx < n && isLegacyRecordVerifiableForLevel(rec, levels[idx])) {
+          const backfilled = Object.assign({}, rec, { solved: true, hash: levels[idx].levelHash });
+          reconciled[idx] = reconciled[idx] ? mergeSolveRecords(reconciled[idx], backfilled) : backfilled;
+          changed = true;
+        } else {
+          const legacyHash = `legacy:${packKey}:${rawKey}`;
+          toArchive.push([legacyHash, Object.assign({}, rec, { solved: true, hash: legacyHash })]);
+          changed = true;
+        }
+      }
+
+      // Persist orphaned records into openflow:archived_solves (and restore any archived hash now back in pack)
+      if (packId !== 'custom') {
+        const archivedAll = loadArchivedSolves();
+        const archPack = Object.assign({}, archivedAll[packKey] || {});
+        let archChanged = false;
+        for (const [archHash, archRec] of Object.entries(archPack)) {
+          if (hashToIndices.has(archHash)) {
+            const cands = hashToIndices.get(archHash);
+            const newIdx = cands.find((ci) => !reconciled[ci]) ?? cands[0];
+            reconciled[newIdx] = reconciled[newIdx] ? mergeSolveRecords(reconciled[newIdx], archRec) : Object.assign({}, archRec, { solved: true, hash: archHash });
+            delete archPack[archHash];
+            archChanged = true;
+            changed = true;
+          }
+        }
+        for (const [orphHash, orphRec] of toArchive) {
+          archPack[orphHash] = archPack[orphHash] ? mergeSolveRecords(archPack[orphHash], orphRec) : orphRec;
+          archChanged = true;
+        }
+        if (archChanged) {
+          if (Object.keys(archPack).length) archivedAll[packKey] = archPack;
+          else delete archivedAll[packKey];
+          saveArchivedSolves(archivedAll);
+        }
+      }
+
+      return { reconciled, changed };
+    }
+
     function legacyProgressKey(title, levelCount) {
       return `${STORAGE_PREFIX}${title}::${levelCount}`;
     }
@@ -1159,11 +1623,26 @@
 
     function loadProgress() {
       try {
-        let obj = storeGetObj(progressKey());
-        if (!obj && currentPackId) {
+        const pKey = progressKey();
+        let obj = storeGetObj(pKey);
+        let usedLegacyFallback = false;
+        if (!obj && currentPackId && pack) {
           obj = storeGetObj(legacyProgressKey(pack.title, pack.levels.length));
+          if (obj) usedLegacyFallback = true;
         }
-        progress = obj ? Object.assign({}, obj) : {};
+        const rawProgress = obj ? Object.assign({}, obj) : {};
+        if (pack && Array.isArray(pack.levels)) {
+          const { reconciled, changed } = reconcilePackProgress(pack, currentPackId, rawProgress);
+          progress = reconciled;
+          if ((changed || usedLegacyFallback) && currentPackId !== 'custom') {
+            saveProgress();
+          } else {
+            const id = currentPackId || pack?.title;
+            if (id) packSolvedCache.set(id, Object.values(progress).filter((r) => r && r.solved).length);
+          }
+        } else {
+          progress = rawProgress;
+        }
       } catch {
         progress = {};
       }
@@ -1340,7 +1819,9 @@
             pos += 2;
           }
         }
-        levels.push({ rows, cols, numColors, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked });
+        const lvl = { rows, cols, numColors, fillAll: Boolean(flags & FLAG_FILL_ALL), forbidSelfTouch: Boolean(flags & FLAG_FORBID_SELF_TOUCH), sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked };
+        if (typeof computeLevelHash === 'function') lvl.levelHash = computeLevelHash(lvl, lvl.fillAll, lvl.forbidSelfTouch);
+        levels.push(lvl);
       }
       return {
         title,
@@ -1683,6 +2164,7 @@
         }
         const lvl = { rows, cols, numColors, fillAll: lvlFillAll, forbidSelfTouch: lvlNoTouch, sol, endpoints, walls, wallPairs, edgeWalls, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, graphBridges, blocked, directedPairs, directedSet, lengthHints, prismNodes, mirrorAxis, layerCount, modeId, mode };
         if (graph) lvl.graph = graph;
+        if (typeof computeLevelHash === 'function') lvl.levelHash = computeLevelHash(lvl, defaultFillAll, defaultNoTouch);
         levels.push(lvl);
       }
       return { title, fillAll: defaultFillAll, forbidSelfTouch: defaultNoTouch, hasWalls, hasWarps, hasLinks, hasBridges, hasShapes, levels };
@@ -1693,6 +2175,8 @@
       if (text.startsWith('{')) {
         const parsed = JSON.parse(text);
         if (parsed && parsed.format === 'openflow-graph-v1' && Array.isArray(parsed.levels)) {
+          const pFill = Boolean(parsed.fill_all ?? true);
+          const pNoTouch = Boolean(parsed.forbid_self_touch ?? true);
           const gLevels = parsed.levels.map((item) => {
             const n = item.polygons.length;
             const adj = Array.from({ length: n }, () => []);
@@ -1704,21 +2188,51 @@
             for (const [ck, pair] of Object.entries(item.endpoints)) {
               endpoints[Number(ck)] = [Number(pair[0]), Number(pair[1])];
             }
-            return {
+            const edgeWalls = new Set();
+            const wallPairs = [];
+            for (const ei of (item.edge_walls || [])) {
+              const idx = Number(ei);
+              if (Number.isInteger(idx) && idx >= 0 && idx < item.edges.length) {
+                edgeWalls.add(idx);
+                wallPairs.push(item.edges[idx]);
+              }
+            }
+            const walls = new Set(wallPairs.map(([u, v]) => wallKey(u, v)));
+            const warpPairs = (item.warps || []).map((w) => [Number(w[0]), Number(w[1])]);
+            const warps = new Set(warpPairs.map(([u, v]) => wallKey(u, v)));
+            const linkPairs = (item.links || []).map((l) => [Number(l[0]), Number(l[1])]);
+            const linkPartner = {};
+            for (const [u, v] of linkPairs) {
+              linkPartner[u] = { cell: v, color: item.sol[v] };
+              linkPartner[v] = { cell: u, color: item.sol[u] };
+            }
+            const graphBridges = {};
+            if (Array.isArray(item.graph_bridges)) {
+              for (const gb of item.graph_bridges) {
+                graphBridges[Number(gb[0])] = { a: [Number(gb[1]), Number(gb[2])], b: [Number(gb[3]), Number(gb[4])], colors: [Number(gb[5] ?? 0), Number(gb[6] ?? 0)] };
+              }
+            }
+            const blocked = new Set((item.blocked || []).map(Number).filter((bi) => Number.isInteger(bi) && bi >= 0 && bi < n));
+            const gLvl = {
               rows: 1,
               cols: n,
               numColors: Number(item.num_colors || Object.keys(endpoints).length),
+              fillAll: Boolean(item.fill_all ?? pFill),
+              forbidSelfTouch: Boolean(item.forbid_self_touch ?? pNoTouch),
               sol: item.sol.slice(),
               endpoints,
-              walls: new Set(),
-              wallPairs: [],
-              warps: new Set(),
-              warpPairs: [],
-              linkPairs: [],
-              linkPartner: {},
+              walls,
+              wallPairs,
+              edgeWalls,
+              warps,
+              warpPairs,
+              linkPairs,
+              linkPartner,
               bridges: new Set(),
               bridgeColors: {},
-              blocked: new Set(),
+              graphBridges,
+              blocked,
+              mode: item.mode || 'standard',
               graph: {
                 shape: item.shape || 'shape',
                 viewbox: item.viewbox,
@@ -1726,17 +2240,20 @@
                 centers: item.centers,
                 edges: item.edges,
                 adj,
+                requiredEdges: Array.isArray(item.required_edges) ? item.required_edges.map(Number) : null,
               },
             };
+            if (typeof computeLevelHash === 'function') gLvl.levelHash = computeLevelHash(gLvl, pFill, pNoTouch);
+            return gLvl;
           });
           return {
             title: parsed.title || title,
-            fillAll: Boolean(parsed.fill_all ?? true),
-            forbidSelfTouch: Boolean(parsed.forbid_self_touch ?? true),
-            hasWalls: false,
-            hasWarps: false,
-            hasLinks: false,
-            hasBridges: false,
+            fillAll: pFill,
+            forbidSelfTouch: pNoTouch,
+            hasWalls: gLevels.some((l) => l.wallPairs.length > 0),
+            hasWarps: gLevels.some((l) => l.warpPairs.length > 0),
+            hasLinks: gLevels.some((l) => l.linkPairs.length > 0),
+            hasBridges: gLevels.some((l) => Object.keys(l.graphBridges).length > 0),
             hasShapes: true,
             levels: gLevels,
           };
@@ -1815,7 +2332,42 @@
             if (idx >= 0 && idx < rows * cols) blocked.add(idx);
           }
         }
-        return { rows, cols, numColors: numColors || Object.keys(endpoints).length, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked };
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (item.puzzle[r][c] === -2 || sol2d[r][c] === -2) {
+              const idx = r * cols + c;
+              blocked.add(idx);
+              sol[idx] = -2;
+            }
+          }
+        }
+        const directedPairs = toPairs(item.directed_edges);
+        const directedSet = new Set(directedPairs.map(([u, v]) => `${u}->${v}`));
+        const lengthHints = {};
+        if (item.length_hints && typeof item.length_hints === 'object') {
+          for (const [k, v] of Object.entries(item.length_hints)) lengthHints[Number(k)] = Number(v);
+        }
+        const prismNodes = {};
+        if (Array.isArray(item.prism_nodes)) {
+          for (const [cellRaw, ca, cb] of item.prism_nodes) {
+            const ci = Array.isArray(cellRaw) ? Number(cellRaw[0]) * cols + Number(cellRaw[1]) : Number(cellRaw);
+            prismNodes[ci] = [Number(ca), Number(cb)];
+          }
+        } else if (item.prism_nodes && typeof item.prism_nodes === 'object') {
+          for (const [ck, pair] of Object.entries(item.prism_nodes)) {
+            prismNodes[Number(ck)] = [Number(pair[0]), Number(pair[1])];
+          }
+        }
+        const lvlFill = Boolean(item.fill_all ?? rawLevels[0].fill_all ?? true);
+        const lvlNoTouch = Boolean(item.forbid_self_touch ?? rawLevels[0].forbid_self_touch ?? true);
+        const rawLayers = Number(item.layer_count ?? item.layers ?? 1);
+        const layerCount = (Number.isInteger(rawLayers) && rawLayers >= 2 && rows % rawLayers === 0) ? rawLayers : 1;
+        const rawAxis = Number(item.mirror_axis ?? 0);
+        const mirrorAxis = (rawAxis === 1 || rawAxis === 2 || rawAxis === 3) ? rawAxis : 0;
+        const mode = item.mode || 'standard';
+        const lvl = { rows, cols, numColors: numColors || Object.keys(endpoints).length, fillAll: lvlFill, forbidSelfTouch: lvlNoTouch, sol, endpoints, walls, wallPairs, warps, warpPairs, linkPairs, linkPartner, bridges, bridgeColors, blocked, directedPairs, directedSet, lengthHints, prismNodes, mirrorAxis, layerCount, mode };
+        if (typeof computeLevelHash === 'function') lvl.levelHash = computeLevelHash(lvl, lvlFill, lvlNoTouch);
+        return lvl;
       });
       return {
         title,
@@ -1893,6 +2445,9 @@
           `const EMPTY_BYTE = ${EMPTY_BYTE};`,
           `const ENDPOINT_BIT = ${ENDPOINT_BIT};`,
           wallKey.toString(),
+          blake2b128Hex.toString(),
+          canonicalLevelHashPayload.toString(),
+          computeLevelHash.toString(),
           decompressGzip.toString(),
           decodeFlpk.toString(),
           decodeFlpkV2.toString(),
@@ -5776,27 +6331,34 @@
         return;
       }
       const lvl = currentLevel();
+      const lvlHash = ensureLevelHash(lvl, pack);
       const prev = progress[levelIdx];
-      const bestMoves = Math.min(moves, prev?.moves ?? moves);
-      const bestStrokes = prev?.strokes != null ? Math.min(strokes, prev.strokes) : strokes;
+      const nowMs = Date.now();
+      const prevSame = (prev && prev.solved && (!prev.hash || prev.hash === lvlHash)) ? prev : null;
+      const bestMoves = Math.min(moves, prevSame?.moves ?? moves);
+      const bestStrokes = prevSame?.strokes != null ? Math.min(strokes, prevSame.strokes) : strokes;
       const hasLinks = Boolean(lvl.linkPairs && lvl.linkPairs.length > 0);
       const minLines = hasLinks ? countLinkComponents(lvl) : 0;
       const perfectNow = hintsUsed === 0 && moves <= levelColorCount(lvl);
       const minLineNow = hasLinks && strokes <= minLines;
-      const noHintSolved = Boolean(prev?.noHint || hintsUsed === 0 || prev?.perfect || perfectNow);
+      const noHintSolved = Boolean(prevSame?.noHint || hintsUsed === 0 || prevSame?.perfect || perfectNow);
+      const prevTs = parseSolvedAtMs(prevSame?.solvedAt);
       const rec = {
         solved: true,
+        hash: lvlHash,
+        solvedAt: Number.isFinite(prevTs) ? prevSame.solvedAt : nowMs,
         moves: bestMoves,
         strokes: bestStrokes,
-        perfect: Boolean(prev?.perfect || perfectNow),
+        perfect: Boolean(prevSame?.perfect || perfectNow),
         noHint: noHintSolved,
       };
-      if (prev?.minLine || minLineNow) rec.minLine = true;
-      if (prev?.giant || (noHintSolved && isGiantBoardLevel(lvl))) rec.giant = true;
-      if (prev?.hasWalls || Boolean(lvl.wallPairs?.length || lvl.edgeWalls?.size || lvl.graph?.edgeWalls?.size)) rec.hasWalls = true;
-      if (prev?.hasWarps || Boolean(lvl.warpPairs?.length)) rec.hasWarps = true;
-      if (prev?.hasLinks || hasLinks) rec.hasLinks = true;
-      if (prev?.hasBridges || Boolean(lvl.bridges?.size || lvl.graph?.bridges?.length)) rec.hasBridges = true;
+      if (prevSame?.timeMs != null) rec.timeMs = prevSame.timeMs;
+      if (prevSame?.minLine || minLineNow) rec.minLine = true;
+      if (prevSame?.giant || (noHintSolved && isGiantBoardLevel(lvl))) rec.giant = true;
+      if (prevSame?.hasWalls || Boolean(lvl.wallPairs?.length || lvl.edgeWalls?.size || lvl.graph?.edgeWalls?.size)) rec.hasWalls = true;
+      if (prevSame?.hasWarps || Boolean(lvl.warpPairs?.length)) rec.hasWarps = true;
+      if (prevSame?.hasLinks || hasLinks) rec.hasLinks = true;
+      if (prevSame?.hasBridges || Boolean(lvl.bridges?.size || lvl.graph?.bridges?.length || (lvl.graphBridges && Object.keys(lvl.graphBridges).length))) rec.hasBridges = true;
       progress[levelIdx] = rec;
       saveProgress();
       if (levelFilter === 'all') {
@@ -5809,18 +6371,18 @@
       renderPacksModal();
 
       playPlop('solve', perfectNow || minLineNow ? 1 : 0);
-      const isNewBest = !prev || moves < prev.moves || (hasLinks && prev.strokes != null && strokes < prev.strokes);
+      const isNewBest = !prevSame || moves < prevSame.moves || (hasLinks && prevSame.strokes != null && strokes < prevSame.strokes);
       if (isZenActive(lvl)) {
         $('solvedDetail').textContent = 'Flow complete';
       } else {
         const detailParts = [`Completed in ${moves} move${moves === 1 ? '' : 's'}`];
         if (hasLinks) detailParts.push(`${strokes} line${strokes === 1 ? '' : 's'}`);
-        if (prev?.solved) {
-          detailParts.push(isNewBest ? 'New Best!' : `Best: ${prev.moves}`);
+        if (prevSame?.solved) {
+          detailParts.push(isNewBest ? 'New Best!' : `Best: ${prevSame.moves}`);
         }
         $('solvedDetail').textContent = detailParts.join(' · ');
       }
-      if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, moves, hasLinks ? strokes : null, perfectNow);
+      if (typeof syncPostProgress === 'function') syncPostProgress(currentPackId, levelIdx, rec.moves, hasLinks ? rec.strokes : null, rec.perfect, rec.hash, rec.solvedAt);
 
       const allSolved = pack.levels.every((_, i) => progress[i]?.solved);
       const nextPackBtn = $('btnNextPack');
@@ -7499,11 +8061,16 @@
         if (k.startsWith(idPrefix)) seenIds.add(k.slice(idPrefix.length));
       }
 
+      const activeHashesByPack = new Map();
+      const touchedPacks = new Set();
+      const touchedSamplePacks = new Set();
+
       for (const k of allKeys) {
         let packId = null;
         let meta = null;
         if (k.startsWith(idPrefix)) {
           packId = k.slice(idPrefix.length);
+          if (packId === 'custom') continue;
           meta = manifestById.get(packId) || null;
         } else {
           meta = manifestByLegacy.get(k) || null;
@@ -7517,6 +8084,7 @@
         const obj = storeGetObj(k);
         if (!obj || typeof obj !== 'object') continue;
 
+        const packTouchKey = packId || `legacy:${k}`;
         const isSample = meta ? isSamplePack(meta) : Boolean(packId && /(?:^|-)sample$/i.test(packId));
         const isGiantPack = isGiantSizeSpec(meta?.sizes, packId);
         const packHasWalls = Boolean(meta?.has_walls) || Boolean(packId && /^(courtyard-|combined-walls-|partial-)/.test(packId));
@@ -7525,10 +8093,16 @@
         const packHasBridges = Boolean(meta?.has_bridges) || Boolean(packId && /^(bridges-|celtic-knots|weave-overpass)/.test(packId));
 
         let packSolved = 0, packPerfect = 0;
-        for (const rec of Object.values(obj)) {
+        const hashSet = activeHashesByPack.get(packTouchKey) || new Set();
+        const recByHash = new Map();
+        for (const [idxKey, rec] of Object.entries(obj)) {
           if (!rec || !rec.solved) continue;
           packSolved++;
           totalSolved++;
+          if (typeof rec.hash === 'string' && rec.hash) {
+            hashSet.add(rec.hash);
+            recByHash.set(rec.hash, rec);
+          }
           if (rec.perfect) {
             packPerfect++;
             perfectCount++;
@@ -7540,17 +8114,96 @@
           if (rec.hasBridges || packHasBridges) bridgesSolved++;
           if (rec.giant || (isGiantPack && rec.noHint !== false)) giantSolved++;
         }
+        if (hashSet.size > 0) activeHashesByPack.set(packTouchKey, hashSet);
 
         if (packSolved > 0) {
-          packsTouched++;
-          if (isSample) samplePacksTouched++;
-          const totalLvls = Number(meta?.levels) || (pack && ((packId && packId === currentPackId) || (!packId && !currentPackId && k === legacyProgressKey(pack.title, pack.levels.length))) ? pack.levels.length : 0);
-          if (!isSample && totalLvls > 0 && packSolved >= totalLvls) {
-            packsCleared++;
-            if (packPerfect >= totalLvls) packsPerfected++;
+          touchedPacks.add(packTouchKey);
+          if (isSample) touchedSamplePacks.add(packTouchKey);
+          const isLoadedPack = Boolean(
+            pack && Array.isArray(pack.levels) && (
+              (packId && packId === currentPackId) ||
+              (!packId && !currentPackId && k === legacyProgressKey(pack.title, pack.levels.length))
+            )
+          );
+          if (!isSample) {
+            if (isLoadedPack && pack.levels.length > 0) {
+              ensurePackLevelHashes(pack);
+              const allHashesSolved = pack.levels.every((lvl, i) => {
+                const r = obj[i];
+                return Boolean(r && r.solved && r.hash === lvl.levelHash);
+              });
+              if (allHashesSolved) {
+                packsCleared++;
+                if (pack.levels.every((_, i) => Boolean(obj[i]?.perfect))) packsPerfected++;
+              }
+            } else if (Array.isArray(meta?.level_hashes) && meta.level_hashes.length > 0) {
+              const allMetaSolved = meta.level_hashes.every((mh, i) => {
+                if (recByHash.has(mh)) return true;
+                const r = obj[i];
+                return Boolean(r && r.solved && !r.hash);
+              });
+              if (allMetaSolved) {
+                packsCleared++;
+                const allMetaPerfect = meta.level_hashes.every((mh, i) => {
+                  const r = recByHash.get(mh) || (!obj[i]?.hash ? obj[i] : null);
+                  return Boolean(r && r.perfect);
+                });
+                if (allMetaPerfect) packsPerfected++;
+              }
+            } else {
+              const totalLvls = Number(meta?.levels) || 0;
+              if (totalLvls > 0) {
+                let inBoundsSolved = 0, inBoundsPerfect = 0;
+                for (let i = 0; i < totalLvls; i++) {
+                  if (obj[i]?.solved) {
+                    inBoundsSolved++;
+                    if (obj[i]?.perfect) inBoundsPerfect++;
+                  }
+                }
+                if (inBoundsSolved >= totalLvls) {
+                  packsCleared++;
+                  if (inBoundsPerfect >= totalLvls) packsPerfected++;
+                }
+              }
+            }
           }
         }
       }
+
+      // Count archived orphan solves toward total/perfect/mechanic stats without counting toward current pack clears
+      const archivedAll = loadArchivedSolves();
+      for (const [archPackId, byHash] of Object.entries(archivedAll)) {
+        if (!archPackId || archPackId === 'custom' || !byHash || typeof byHash !== 'object') continue;
+        const meta = manifestById.get(archPackId) || null;
+        const isSample = meta ? isSamplePack(meta) : /(?:^|-)sample$/i.test(archPackId);
+        const isGiantPack = isGiantSizeSpec(meta?.sizes, archPackId);
+        const packHasWalls = Boolean(meta?.has_walls) || /^(courtyard-|combined-walls-|partial-)/.test(archPackId);
+        const packHasWarps = Boolean(meta?.has_warps) || /^(warps-|combined-walls-warps-)/.test(archPackId);
+        const packHasLinks = Boolean(meta?.has_links) || /^(links-|one-stroke-)/.test(archPackId);
+        const packHasBridges = Boolean(meta?.has_bridges) || /^(bridges-|celtic-knots|weave-overpass)/.test(archPackId);
+        const activeHashes = activeHashesByPack.get(archPackId);
+        let archCount = 0;
+        for (const [h, rec] of Object.entries(byHash)) {
+          if (!rec || !rec.solved) continue;
+          if (activeHashes && activeHashes.has(h)) continue;
+          archCount++;
+          totalSolved++;
+          if (rec.perfect) perfectCount++;
+          if (rec.minLine) minLineCount++;
+          if (rec.hasWalls || packHasWalls) wallsSolved++;
+          if (rec.hasWarps || packHasWarps) warpsSolved++;
+          if (rec.hasLinks || packHasLinks) linksSolved++;
+          if (rec.hasBridges || packHasBridges) bridgesSolved++;
+          if (rec.giant || (isGiantPack && rec.noHint !== false)) giantSolved++;
+        }
+        if (archCount > 0) {
+          touchedPacks.add(archPackId);
+          if (isSample) touchedSamplePacks.add(archPackId);
+        }
+      }
+
+      packsTouched = touchedPacks.size;
+      samplePacksTouched = touchedSamplePacks.size;
 
       const trialBest = Number(storeGet(TRIAL_KEY) || 0);
       return {
@@ -8268,13 +8921,16 @@
       const prog = {};
       const prefix = `${STORAGE_PREFIX}id:`;
       for (const k of storeKeysWithPrefix(prefix)) {
+        const pid = k.slice(prefix.length);
+        if (pid === 'custom') continue;
         const obj = storeGetObj(k);
-        if (obj) prog[k.slice(prefix.length)] = obj;
+        if (obj) prog[pid] = obj;
       }
       const w = storeGetObj(WEEKLY_KEY) || {};
       const weekly = w.lastWeek ? [w.lastWeek] : [];
       return {
         progress: prog,
+        archived_solves: loadArchivedSolves(),
         daily: loadDailyState(),
         weekly,
         achievements: loadUnlockedAchievements(),
@@ -8284,11 +8940,43 @@
 
     function applyMergedSnapshot(snap) {
       if (!snap) return;
+      if (snap.archived_solves && typeof snap.archived_solves === 'object' && !Array.isArray(snap.archived_solves)) {
+        const archCur = loadArchivedSolves();
+        let archChanged = false;
+        for (const [pid, byHash] of Object.entries(snap.archived_solves)) {
+          if (!pid || pid === 'custom' || !byHash || typeof byHash !== 'object' || Array.isArray(byHash)) continue;
+          const dst = Object.assign({}, archCur[pid] || {});
+          for (const [h, rec] of Object.entries(byHash)) {
+            if (typeof h !== 'string' || !h || !rec || typeof rec !== 'object' || !rec.solved) continue;
+            const normRec = Object.assign({}, rec, { solved: true, hash: h });
+            dst[h] = dst[h] ? mergeSolveRecords(dst[h], normRec) : normRec;
+            archChanged = true;
+          }
+          if (Object.keys(dst).length) archCur[pid] = dst;
+        }
+        if (archChanged) saveArchivedSolves(archCur);
+      }
       const prefix = `${STORAGE_PREFIX}id:`;
       for (const [pid, levels] of Object.entries(snap.progress || {})) {
-        storeSetObj(`${prefix}${pid}`, levels);
-        packSolvedCache.set(pid, Object.values(levels || {}).filter((r) => r && r.solved).length);
-        if (pid === currentPackId) { progress = Object.assign({}, levels); renderLevelsModal(); }
+        if (!levels || typeof levels !== 'object' || Array.isArray(levels)) continue;
+        const localPrev = storeGetObj(`${prefix}${pid}`) || {};
+        const mergedLevels = {};
+        for (const [idxKey, rec] of Object.entries(levels)) {
+          if (!rec || typeof rec !== 'object' || !rec.solved) continue;
+          const prevRec = localPrev[idxKey];
+          const sameEntry = prevRec && prevRec.solved && (!rec.hash || !prevRec.hash || prevRec.hash === rec.hash);
+          mergedLevels[idxKey] = sameEntry ? mergeSolveRecords(prevRec, rec) : Object.assign({}, rec, { solved: true });
+        }
+        if (pid === currentPackId && pack && Array.isArray(pack.levels)) {
+          const { reconciled } = reconcilePackProgress(pack, currentPackId, mergedLevels);
+          progress = reconciled;
+          storeSetObj(`${prefix}${pid}`, progress);
+          packSolvedCache.set(pid, Object.values(progress).filter((r) => r && r.solved).length);
+          renderLevelsModal();
+        } else {
+          storeSetObj(`${prefix}${pid}`, mergedLevels);
+          packSolvedCache.set(pid, Object.values(mergedLevels).filter((r) => r && r.solved).length);
+        }
       }
       if (snap.daily && snap.daily.lastDate) saveDailyState(snap.daily);
       if (Array.isArray(snap.weekly) && snap.weekly.length) {
@@ -8490,13 +9178,16 @@
       return data;
     }
 
-    function syncPostProgress(packId, lvlIdx, mv, st, isPerfect) {
+    function syncPostProgress(packId, lvlIdx, mv, st, isPerfect, levelHash = null, solvedAt = null) {
       if (!apiAvailable || !packId || packId === 'custom') return;
       if (!apiUser) {
         apiFetch('/api/metrics/event', { method: 'POST', body: JSON.stringify({ event: 'solve' }) }).catch(() => {});
         return;
       }
-      apiFetch('/api/progress', { method: 'POST', body: JSON.stringify({ pack_id: packId, level_idx: lvlIdx, moves: mv, strokes: st, is_perfect: Boolean(isPerfect) }) }).catch(() => {});
+      const body = { pack_id: packId, level_idx: lvlIdx, moves: mv, strokes: st, is_perfect: Boolean(isPerfect) };
+      if (typeof levelHash === 'string' && levelHash) body.level_hash = levelHash;
+      if (solvedAt != null) body.solved_at = solvedAt;
+      apiFetch('/api/progress', { method: 'POST', body: JSON.stringify(body) }).catch(() => {});
     }
     function syncPostDaily(dateKey) {
       if (!apiAvailable || !apiUser) return;
@@ -8610,34 +9301,31 @@
           const mv = Math.max(1, Number(rec.moves) || 1);
           const st = typeof rec.strokes === 'number' && rec.strokes >= 0 ? Math.floor(rec.strokes) : null;
           const perf = Boolean(rec.perfect);
+          const incoming = { solved: true, moves: mv, strokes: st, perfect: perf };
+          if (typeof rec.hash === 'string' && rec.hash.trim()) incoming.hash = rec.hash.trim();
+          if (rec.solvedAt !== undefined && rec.solvedAt !== null) incoming.solvedAt = rec.solvedAt;
+          if (typeof rec.timeMs === 'number' && Number.isFinite(rec.timeMs) && rec.timeMs >= 0) incoming.timeMs = rec.timeMs;
+          if (rec.noHint !== undefined) incoming.noHint = Boolean(rec.noHint || perf);
+          if (rec.minLine) incoming.minLine = true;
+          if (rec.giant) incoming.giant = true;
+          if (rec.hasWalls) incoming.hasWalls = true;
+          if (rec.hasWarps) incoming.hasWarps = true;
+          if (rec.hasLinks) incoming.hasLinks = true;
+          if (rec.hasBridges) incoming.hasBridges = true;
           if (!prev || !prev.solved) {
-            const nextRec = { solved: true, moves: mv, strokes: st, perfect: perf };
-            if (rec.noHint !== undefined) nextRec.noHint = Boolean(rec.noHint || perf);
-            if (rec.minLine) nextRec.minLine = true;
-            if (rec.giant) nextRec.giant = true;
-            if (rec.hasWalls) nextRec.hasWalls = true;
-            if (rec.hasWarps) nextRec.hasWarps = true;
-            if (rec.hasLinks) nextRec.hasLinks = true;
-            if (rec.hasBridges) nextRec.hasBridges = true;
-            cur[idxKey] = nextRec;
-          } else {
-            const bestSt = prev.strokes == null ? st : (st == null ? prev.strokes : Math.min(prev.strokes, st));
-            const nextRec = {
-              solved: true,
-              moves: Math.min(prev.moves ?? mv, mv),
-              strokes: bestSt,
-              perfect: Boolean(prev.perfect || perf),
-            };
-            if (prev.noHint !== undefined || rec.noHint !== undefined) {
-              nextRec.noHint = Boolean(prev.noHint || rec.noHint || prev.perfect || perf);
+            cur[idxKey] = incoming;
+          } else if (prev.hash && incoming.hash && prev.hash !== incoming.hash) {
+            // Preserve displaced record in archived_solves so neither solve is lost prior to pack load reconciliation
+            if (pid !== 'custom') {
+              const archAll = loadArchivedSolves();
+              const dst = Object.assign({}, archAll[pid] || {});
+              dst[prev.hash] = dst[prev.hash] ? mergeSolveRecords(dst[prev.hash], prev) : Object.assign({}, prev, { solved: true });
+              archAll[pid] = dst;
+              saveArchivedSolves(archAll);
             }
-            if (prev.minLine || rec.minLine) nextRec.minLine = true;
-            if (prev.giant || rec.giant) nextRec.giant = true;
-            if (prev.hasWalls || rec.hasWalls) nextRec.hasWalls = true;
-            if (prev.hasWarps || rec.hasWarps) nextRec.hasWarps = true;
-            if (prev.hasLinks || rec.hasLinks) nextRec.hasLinks = true;
-            if (prev.hasBridges || rec.hasBridges) nextRec.hasBridges = true;
-            cur[idxKey] = nextRec;
+            cur[idxKey] = incoming;
+          } else {
+            cur[idxKey] = mergeSolveRecords(prev, incoming);
           }
           importedCount++;
         }
@@ -8652,6 +9340,7 @@
       } : null;
       applyMergedSnapshot({
         progress: mergedProg,
+        archived_solves: raw.archived_solves,
         daily: mergedDaily,
         weekly: Array.isArray(raw.weekly) ? raw.weekly : [],
         trial_best: typeof raw.trial_best === 'number' ? raw.trial_best : undefined,

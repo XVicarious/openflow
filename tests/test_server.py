@@ -431,7 +431,7 @@ def test_alembic_migrations_offline_sql_and_heads() -> None:
     cfg.set_main_option("script_location", str(root / "openflow_server" / "migrations"))
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0003_passkeys"]
+    assert script.get_heads() == ["0004_level_hash_and_archived_solves"]
 
     up_buf = io.StringIO()
     cfg.output_buffer = up_buf
@@ -442,6 +442,7 @@ def test_alembic_migrations_offline_sql_and_heads() -> None:
         "sessions",
         "packs",
         "level_progress",
+        "archived_solves",
         "daily_state",
         "weekly_completions",
         "time_trial_runs",
@@ -452,6 +453,7 @@ def test_alembic_migrations_offline_sql_and_heads() -> None:
         "webauthn_challenges",
     ):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in up_sql
+    assert "ALTER TABLE level_progress ADD COLUMN IF NOT EXISTS level_hash TEXT" in up_sql
 
     down_buf = io.StringIO()
     cfg.output_buffer = down_buf
@@ -660,3 +662,247 @@ def test_server_subpath_proxy_webauthn_cookies_and_admin(tmp_path, monkeypatch: 
     sc_out = out.headers.get("set-cookie", "").lower()
     assert "path=/openflow" in sc_out
     assert "secure" in sc_out
+
+
+def test_stage3_server_level_hash_reconciliation_and_meta_sync(tmp_path) -> None:
+    import json
+    from datetime import datetime, timezone
+
+    from openflow_server.db import reconcile_pack_rows
+
+    t1 = datetime(2027, 1, 1, 10, 0, tzinfo=timezone.utc)
+    t2 = datetime(2027, 1, 1, 11, 0, tzinfo=timezone.utc)
+    t3 = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    # 1. Pure reconciliation rules: keep, re-point + conflict merge, archive orphan, grandfather NULL-hash, archive out-of-range NULL-hash
+    h0 = "a" * 32
+    h1 = "b" * 32
+    h2_orphan = "c" * 32
+    h_new = "d" * 32
+    active_rows = [
+        (0, h0, 4, 4, True, t1),       # matches idx 0 -> keep
+        (1, h1, 6, 7, False, t2),      # moved to idx 2 -> conflict with row below
+        (2, h2_orphan, 5, 5, True, t1),# absent -> archived_solves
+        (3, None, 7, 7, False, t3),    # legacy NULL-hash in range -> grandfathered at idx 3 with level_hash=None
+        (9, None, 5, 5, True, t1),     # legacy NULL-hash out of range -> archived under legacy:mini:9
+        (2, h1, 5, 6, True, t3),       # already at idx 2 with better moves (5 < 6) -> wins moves, keeps earliest t2 & True perfect
+    ]
+    next_active, next_archived = reconcile_pack_rows(
+        active_rows,
+        archived_rows=[],
+        level_hashes=[h0, h_new, h1, "e" * 32],
+        pack_id="mini",
+    )
+    assert set(next_active.keys()) == {0, 2, 3}
+    assert next_active[0] == (h0, 4, 4, True, t1)
+    assert next_active[2] == (h1, 5, 6, True, t2)
+    assert next_active[3] == (None, 7, 7, False, t3)
+    assert set(next_archived.keys()) == {h2_orphan, "legacy:mini:9"}
+    assert next_archived[h2_orphan] == (5, 5, True, t1)
+
+    # Restoring a previously archived hash when a pack includes it again moves it out of archived_solves
+    restored_active, restored_archived = reconcile_pack_rows(
+        active_rows=[(0, h0, 4, 4, True, t1)],
+        archived_rows=[(h2_orphan, 5, 5, True, t1)],
+        level_hashes=[h0, h2_orphan],
+        pack_id="mini",
+    )
+    assert set(restored_active.keys()) == {0, 1}
+    assert restored_active[1] == (h2_orphan, 5, 5, True, t1)
+    assert restored_archived == {}
+
+    # 2. End-to-end FastAPI /api/sync, /api/sync/import, & /api/progress reading <pack>.meta.json level_hashes
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from openflow_server.app import create_app
+
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    (packs_dir / "golden-pack.meta.json").write_text(
+        json.dumps({"id": "golden-pack", "level_hashes": [h0, h_new, h1]}),
+        encoding="utf-8",
+    )
+
+    class _HashAwareFakeStore(_FakeStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.active_rows: dict[tuple[int, str], dict[int, tuple[str | None, int, int | None, bool, datetime]]] = {}
+            self.archived_rows: dict[tuple[int, str], dict[str, tuple[int, int | None, bool, datetime]]] = {}
+            self.unlocked: dict[int, set[str]] = {}
+            self.pack_counts: dict[str, int] = {"golden-pack": 3}
+
+        def _recompute(self, player_id: int) -> list[str]:
+            total = 0
+            perfect = 0
+            cleared = 0
+            perfected = 0
+            for (pid, pack_id), rows in self.active_rows.items():
+                if pid != player_id:
+                    continue
+                cnt = len(rows)
+                pcnt = sum(1 for r in rows.values() if r[3])
+                total += cnt
+                perfect += pcnt
+                p_len = self.pack_counts.get(pack_id, 0)
+                if p_len > 0 and cnt >= p_len:
+                    cleared += 1
+                    if pcnt >= p_len:
+                        perfected += 1
+            for (pid, pack_id), arows in self.archived_rows.items():
+                if pid != player_id:
+                    continue
+                act_hashes = {r[0] for r in self.active_rows.get((pid, pack_id), {}).values() if r[0]}
+                for ah, arec in arows.items():
+                    if ah in act_hashes:
+                        continue
+                    total += 1
+                    if arec[2]:
+                        perfect += 1
+            codes = evaluate_achievements(
+                total_solved=total,
+                packs_touched=1 if total > 0 else 0,
+                perfect_count=perfect,
+                packs_cleared=cleared,
+                packs_perfected=perfected,
+            )
+            cur_u = self.unlocked.setdefault(player_id, set())
+            cur_u.update(codes)
+            return sorted(cur_u)
+
+        def _reconcile_all(self, player_id: int, pack_level_hashes: dict[str, list[str]] | None) -> None:
+            if not pack_level_hashes:
+                return
+            for pack_id, hashes in pack_level_hashes.items():
+                act = [
+                    (li, lh, mv, st, pf, sat)
+                    for li, (lh, mv, st, pf, sat) in self.active_rows.get((player_id, pack_id), {}).items()
+                ]
+                arc = [
+                    (lh, mv, st, pf, sat)
+                    for lh, (mv, st, pf, sat) in self.archived_rows.get((player_id, pack_id), {}).items()
+                ]
+                if not act and not arc:
+                    continue
+                na, narc = reconcile_pack_rows(act, arc, hashes, pack_id)
+                self.active_rows[(player_id, pack_id)] = na
+                self.archived_rows[(player_id, pack_id)] = narc
+
+        def upsert_progress(
+            self,
+            player_id: int,
+            pack_id: str,
+            level_idx: int,
+            moves: int,
+            strokes: int | None = None,
+            is_perfect: bool = False,
+            level_hash: str | None = None,
+            solved_at: object = None,
+            pack_level_hashes: dict[str, list[str]] | None = None,
+        ) -> list[str]:
+            self._reconcile_all(player_id, pack_level_hashes)
+            self.active_rows.setdefault((player_id, pack_id), {})[level_idx] = (
+                level_hash,
+                moves,
+                strokes,
+                is_perfect,
+                t3,
+            )
+            self._reconcile_all(player_id, pack_level_hashes)
+            return self._recompute(player_id)
+
+        def get_sync_snapshot(
+            self,
+            player_id: int,
+            pack_level_hashes: dict[str, list[str]] | None = None,
+        ) -> dict:
+            self._reconcile_all(player_id, pack_level_hashes)
+            achs = self._recompute(player_id)
+            prog: dict[str, dict] = {}
+            for (pid, pack_id), rows in self.active_rows.items():
+                if pid == player_id and rows:
+                    prog[pack_id] = {
+                        str(li): {"solved": True, "hash": lh, "moves": mv, "strokes": st, "perfect": pf}
+                        for li, (lh, mv, st, pf, _sat) in rows.items()
+                    }
+            arch: dict[str, dict] = {}
+            for (pid, pack_id), arows in self.archived_rows.items():
+                if pid == player_id and arows:
+                    arch[pack_id] = {
+                        lh: {"solved": True, "hash": lh, "moves": mv, "strokes": st, "perfect": pf}
+                        for lh, (mv, st, pf, _sat) in arows.items()
+                    }
+            return {
+                "progress": prog,
+                "archived_solves": arch,
+                "daily": {"streak": 0, "bestStreak": 0, "lastDate": None},
+                "weekly": [],
+                "trial_best": 0,
+                "settings": {},
+                "achievements": achs,
+            }
+
+        def merge_sync_import(
+            self,
+            player_id: int,
+            payload: dict,
+            pack_level_hashes: dict[str, list[str]] | None = None,
+        ) -> dict:
+            for pack_id, levels in (payload.get("progress") or {}).items():
+                dst = self.active_rows.setdefault((player_id, pack_id), {})
+                for idx_s, rec in levels.items():
+                    dst[int(idx_s)] = (
+                        rec.get("hash"),
+                        int(rec["moves"]),
+                        rec.get("strokes"),
+                        bool(rec.get("perfect")),
+                        t1,
+                    )
+            return self.get_sync_snapshot(player_id, pack_level_hashes=pack_level_hashes)
+
+    store = _HashAwareFakeStore()
+    client = TestClient(create_app(store=store, static_dir=tmp_path))
+    assert client.post("/api/auth/register", json={"username": "goldplayer", "password": "secretpassword"}).status_code == 200
+    # Player previously unlocked pack_perfected_1 before golden-pack replaced h2_orphan with h_new
+    store.unlocked[1] = {"first_flow", "perfect_1", "pack_clear_1", "pack_perfected_1"}
+
+    imp = client.post(
+        "/api/sync/import",
+        json={
+            "progress": {
+                "golden-pack": {
+                    "0": {"solved": True, "hash": h0, "moves": 4, "strokes": 4, "perfect": True},
+                    "1": {"solved": True, "hash": h1, "moves": 4, "strokes": 4, "perfect": True},
+                    "2": {"solved": True, "hash": h2_orphan, "moves": 4, "strokes": 4, "perfect": True},
+                }
+            }
+        },
+    )
+    assert imp.status_code == 200
+    snap = imp.json()
+    # h0 kept at "0", h1 re-pointed from "1" -> "2", "1" (h_new) unsolved, h2_orphan moved to archived_solves
+    assert set(snap["progress"]["golden-pack"].keys()) == {"0", "2"}
+    assert snap["progress"]["golden-pack"]["2"]["hash"] == h1
+    assert h2_orphan in snap["archived_solves"]["golden-pack"]
+    # Already-unlocked pack_perfected_1 is preserved and never revoked
+    assert "pack_perfected_1" in snap["achievements"]
+
+    # Solving the new board at idx 1 with level_hash=h_new completes all 3 current hashes
+    pr = client.post(
+        "/api/progress",
+        json={
+            "pack_id": "golden-pack",
+            "level_idx": 1,
+            "moves": 4,
+            "strokes": 4,
+            "is_perfect": True,
+            "level_hash": h_new,
+            "solved_at": 1767360000000,
+        },
+    )
+    assert pr.status_code == 200
+    snap2 = client.get("/api/sync").json()
+    assert set(snap2["progress"]["golden-pack"].keys()) == {"0", "1", "2"}
+    assert snap2["progress"]["golden-pack"]["1"]["hash"] == h_new
+    assert h2_orphan in snap2["archived_solves"]["golden-pack"]
