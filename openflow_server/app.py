@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from openflow.pack import decode_pack, write_manifest
 from openflow_server.achievements import V1_CATALOG
-from openflow_server.db import SESSION_COOKIE, PostgresStore
+from openflow_server.db import SESSION_COOKIE, PostgresStore, load_pack_level_hashes
 
 
 class RegisterReq(BaseModel):
@@ -306,44 +306,7 @@ def create_app(
     meta_hashes_cache: dict[str, tuple[int, list[str]]] = {}
 
     def _load_pack_level_hashes() -> dict[str, list[str]]:
-        packs_folder = static_root / "packs"
-        if not packs_folder.is_dir():
-            return {}
-        out: dict[str, list[str]] = {}
-        seen_files: set[str] = set()
-        with meta_hashes_lock:
-            for mf in sorted(packs_folder.glob("*.meta.json"), key=lambda p: p.name.lower()):
-                if not mf.is_file():
-                    continue
-                pack_id = mf.name[: -len(".meta.json")]
-                if not pack_id:
-                    continue
-                seen_files.add(pack_id)
-                try:
-                    st_ns = mf.stat().st_mtime_ns
-                except OSError:
-                    continue
-                cached = meta_hashes_cache.get(pack_id)
-                if cached is not None and cached[0] == st_ns:
-                    if cached[1]:
-                        out[pack_id] = cached[1]
-                    continue
-                hashes: list[str] = []
-                try:
-                    raw_meta = json.loads(mf.read_text(encoding="utf-8"))
-                    raw_list = raw_meta.get("level_hashes") if isinstance(raw_meta, dict) else None
-                    if isinstance(raw_list, list) and raw_list and all(
-                        isinstance(h, str) and bool(h.strip()) for h in raw_list
-                    ):
-                        hashes = [h.strip() for h in raw_list]
-                except Exception:
-                    hashes = []
-                meta_hashes_cache[pack_id] = (st_ns, hashes)
-                if hashes:
-                    out[pack_id] = hashes
-            for stale_id in [pid for pid in meta_hashes_cache if pid not in seen_files]:
-                del meta_hashes_cache[stale_id]
-        return out
+        return load_pack_level_hashes(static_root / "packs", cache=meta_hashes_cache, lock=meta_hashes_lock)
 
     def _supports_kwarg(fn: Any, name: str) -> bool:
         try:
@@ -858,6 +821,25 @@ def create_app(
         db: Any = Depends(get_store),
     ) -> dict[str, Any]:
         return {"players": db.list_players(limit=200), "allow_registration": bool(state["allow_reg"])}
+
+    @app.post("/api/admin/players/reconcile")
+    def admin_reconcile_all_players(
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        res = db.reconcile_solves(_load_pack_level_hashes(), player_id=None)
+        return {"ok": True, **(res or {})}
+
+    @app.post("/api/admin/players/{player_id}/reconcile")
+    def admin_reconcile_player(
+        player_id: int,
+        _admin: dict[str, Any] = Depends(require_admin),
+        db: Any = Depends(get_store),
+    ) -> dict[str, Any]:
+        res = db.reconcile_solves(_load_pack_level_hashes(), player_id=player_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Player not found")
+        return {"ok": True, **res}
 
     @app.patch("/api/admin/config")
     def admin_patch_config(

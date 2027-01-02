@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import json
@@ -10,14 +11,17 @@ import re
 import secrets
 import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from openflow.pack import pack_level_hashes
 from openflow_server.achievements import VALID_CODES, evaluate_achievements
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 SESSION_COOKIE = "openflow_session"
+_PACK_EXT_RE = re.compile(r"\.flp(\.gz)?$", re.IGNORECASE)
 _SCRYPT_N = 1 << 14
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -204,6 +208,89 @@ def reconcile_pack_rows(
             )
 
     return next_active, next_archived
+
+
+def load_pack_level_hashes(
+    packs_folder: Path,
+    cache: dict[str, tuple[int, list[str]]] | None = None,
+    lock: threading.Lock | None = None,
+) -> dict[str, list[str]]:
+    """Load ordered `level_hashes` per live pack from `<pack>.meta.json` with `.flp(.gz)` fallback."""
+    if not packs_folder.is_dir():
+        return {}
+    out: dict[str, list[str]] = {}
+    seen_keys: set[str] = set()
+    cache_map = cache if cache is not None else {}
+    guard = lock if lock is not None else nullcontext()
+    with guard:
+        for mf in sorted(packs_folder.glob("*.meta.json"), key=lambda p: p.name.lower()):
+            if not mf.is_file():
+                continue
+            pack_id = mf.name[: -len(".meta.json")]
+            if not pack_id:
+                continue
+            ckey = f"meta:{mf.name}"
+            seen_keys.add(ckey)
+            try:
+                st_ns = mf.stat().st_mtime_ns
+            except OSError:
+                continue
+            cached = cache_map.get(ckey)
+            if cached is not None and cached[0] == st_ns:
+                if cached[1]:
+                    out[pack_id] = cached[1]
+                continue
+            hashes: list[str] = []
+            try:
+                raw_meta = json.loads(mf.read_text(encoding="utf-8"))
+                raw_list = raw_meta.get("level_hashes") if isinstance(raw_meta, dict) else None
+                if isinstance(raw_list, list) and raw_list and all(
+                    isinstance(h, str) and bool(h.strip()) for h in raw_list
+                ):
+                    hashes = [h.strip() for h in raw_list]
+            except Exception:
+                hashes = []
+            cache_map[ckey] = (st_ns, hashes)
+            if hashes:
+                out[pack_id] = hashes
+
+        pack_files = sorted(
+            (
+                pf
+                for pf in packs_folder.iterdir()
+                if pf.is_file() and pf.name.lower().endswith((".flp", ".flp.gz"))
+            ),
+            key=lambda p: (not p.name.lower().endswith(".gz"), p.name.lower()),
+        )
+        for pf in pack_files:
+            pack_id = _PACK_EXT_RE.sub("", pf.name)
+            if not pack_id or pack_id in out:
+                continue
+            ckey = f"pack:{pf.name}"
+            seen_keys.add(ckey)
+            try:
+                st_ns = pf.stat().st_mtime_ns
+            except OSError:
+                continue
+            cached = cache_map.get(ckey)
+            if cached is not None and cached[0] == st_ns:
+                if cached[1]:
+                    out[pack_id] = cached[1]
+                continue
+            hashes = []
+            try:
+                raw_bytes = pf.read_bytes()
+                raw = gzip.decompress(raw_bytes) if pf.name.lower().endswith(".gz") else raw_bytes
+                hashes = pack_level_hashes(raw)
+            except Exception:
+                hashes = []
+            cache_map[ckey] = (st_ns, hashes)
+            if hashes:
+                out[pack_id] = hashes
+
+        for stale_key in [k for k in cache_map if k not in seen_keys]:
+            del cache_map[stale_key]
+    return out
 
 
 class PostgresStore:
@@ -1148,9 +1235,15 @@ class PostgresStore:
                 cur.execute(
                     """
                     SELECT p.id, p.username, p.display_name, p.is_admin, p.created_at,
-                           COALESCE(ps.total_solved, 0) AS solved_cnt
+                           COALESCE(ps.total_solved, 0) AS solved_cnt,
+                           COALESCE(arc.archived_cnt, 0) AS archived_cnt
                     FROM players p
                     LEFT JOIN player_stats ps ON ps.player_id = p.id
+                    LEFT JOIN (
+                        SELECT player_id, COUNT(*) AS archived_cnt
+                        FROM archived_solves
+                        GROUP BY player_id
+                    ) arc ON arc.player_id = p.id
                     ORDER BY p.id ASC LIMIT %s
                     """,
                     (limit,),
@@ -1164,9 +1257,68 @@ class PostgresStore:
                 "is_admin": bool(r[3]),
                 "created_at": _iso(r[4]),
                 "solved_count": r[5],
+                "archived_count": r[6],
             }
             for r in rows
         ]
+
+    def reconcile_solves(
+        self,
+        pack_level_hashes: dict[str, list[str]] | None,
+        player_id: int | None = None,
+    ) -> dict[str, int] | None:
+        """Validate `level_progress.level_hash` against `pack_level_hashes` and archive orphaned solves."""
+        hashes_map = pack_level_hashes or {}
+        with self.pool.connection() as conn:
+            with conn.cursor() as cur:
+                if player_id is not None:
+                    cur.execute("SELECT 1 FROM players WHERE id = %s", (player_id,))
+                    if cur.fetchone() is None:
+                        return None
+                    changed = self._reconcile_player_packs(cur, player_id, hashes_map)
+                    self._recompute_achievements(cur, player_id)
+                    cur.execute("SELECT COUNT(*) FROM level_progress WHERE player_id = %s", (player_id,))
+                    active_row = cur.fetchone()
+                    cur.execute("SELECT COUNT(*) FROM archived_solves WHERE player_id = %s", (player_id,))
+                    archived_row = cur.fetchone()
+                    players_checked = 1
+                    players_updated = 1 if changed else 0
+                else:
+                    cur.execute("SELECT COUNT(*) FROM players")
+                    total_row = cur.fetchone()
+                    players_checked = int(total_row[0]) if total_row else 0
+                    cur.execute(
+                        """
+                        SELECT DISTINCT s.player_id
+                        FROM (
+                            SELECT player_id FROM level_progress
+                            UNION
+                            SELECT player_id FROM archived_solves
+                            UNION
+                            SELECT player_id FROM player_stats
+                        ) s
+                        JOIN players p ON p.id = s.player_id
+                        ORDER BY s.player_id ASC
+                        """
+                    )
+                    target_pids = [int(r[0]) for r in cur.fetchall()]
+                    players_updated = 0
+                    for pid in target_pids:
+                        if self._reconcile_player_packs(cur, pid, hashes_map):
+                            players_updated += 1
+                        self._recompute_achievements(cur, pid)
+                    cur.execute("SELECT COUNT(*) FROM level_progress")
+                    active_row = cur.fetchone()
+                    cur.execute("SELECT COUNT(*) FROM archived_solves")
+                    archived_row = cur.fetchone()
+            conn.commit()
+        return {
+            "players_checked": players_checked,
+            "players_updated": players_updated,
+            "packs_checked": len(hashes_map),
+            "active_solves": int(active_row[0]) if active_row else 0,
+            "archived_solves": int(archived_row[0]) if archived_row else 0,
+        }
 
     def upsert_pack_record(self, pack_id: str, sha256: str, channel: str, level_count: int, pack_version: int = 1) -> None:
         with self.pool.connection() as conn:

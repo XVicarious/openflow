@@ -39,7 +39,7 @@
     .fgrid label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a1a1aa; }
     .fgrid .full { grid-column: 1 / -1; }
     .checks { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 8px; font-size: 11px; color: #d4d4d8; }
-    input:disabled { opacity: 0.4; cursor: not-allowed; }
+    input:disabled, button:disabled { opacity: 0.4; cursor: not-allowed; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
     .row label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a1a1aa; min-width: 90px; }
     pre { background: #09090b; border: 1px solid #27272a; border-radius: 8px; padding: 10px; font-size: 11px; overflow-x: auto; max-height: 180px; margin: 8px 0 0; }
@@ -187,14 +187,20 @@
       </section>
 
       <section class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <h2 style="margin:0">Players</h2>
-          <label class="chk" style="font-size:12px;color:#d4d4d8">
-            <input id="cfgAllowReg" type="checkbox" onchange="toggleReg()" /> Allow registration
-          </label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <h2 style="margin:0">Players</h2>
+            <span id="reconcileStatus" style="font-size:11px;color:#a7f3d0;font-family:ui-monospace,monospace"></span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <button id="btnReconcileAll" onclick="reconcileAllPlayers(this)">Validate All Solves</button>
+            <label class="chk" style="font-size:12px;color:#d4d4d8">
+              <input id="cfgAllowReg" type="checkbox" onchange="toggleReg()" /> Allow registration
+            </label>
+          </div>
         </div>
         <table>
-          <thead><tr><th>ID</th><th>Username</th><th>Display</th><th>Admin</th><th>Solved</th><th></th></tr></thead>
+          <thead><tr><th>ID</th><th>Username</th><th>Display</th><th>Admin</th><th>Solved</th><th>Archived</th><th></th></tr></thead>
           <tbody id="playersBody"></tbody>
         </table>
       </section>
@@ -286,8 +292,9 @@
         const players = await api('/api/admin/players');
         $('cfgAllowReg').checked = Boolean(players.allow_registration);
         $('playersBody').innerHTML = players.players.map((p) => `<tr>
-          <td>${Number(p.id)}</td><td>${esc(p.username)}</td><td>${esc(p.display_name)}</td><td>${p.is_admin ? 'yes' : 'no'}</td><td>${Number(p.solved_count)}</td>
+          <td>${Number(p.id)}</td><td>${esc(p.username)}</td><td>${esc(p.display_name)}</td><td>${p.is_admin ? 'yes' : 'no'}</td><td>${Number(p.solved_count ?? 0)}</td><td>${Number(p.archived_count ?? 0)}</td>
           <td style="white-space:nowrap;display:flex;gap:6px">
+            <button data-uname="${esc(p.username)}" onclick="reconcilePlayer(${Number(p.id)}, this.dataset.uname, this)">Validate</button>
             <button onclick="setAdmin(${Number(p.id)}, ${!p.is_admin})">${p.is_admin ? 'Demote' : 'Make Admin'}</button>
             <button data-uname="${esc(p.username)}" onclick="resetPw(${Number(p.id)}, this.dataset.uname)">Reset PW</button>
             <button class="danger" data-uname="${esc(p.username)}" onclick="delPlayer(${Number(p.id)}, this.dataset.uname)">Delete</button>
@@ -351,6 +358,30 @@
       try {
         await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ allow_registration: $('cfgAllowReg').checked }) });
       } catch (err) { alert(err.message); refreshAll(); }
+    }
+
+    function formatReconcileSummary(label, res) {
+      return `${label}: ${Number(res.players_updated ?? 0)}/${Number(res.players_checked ?? 0)} updated · ${Number(res.active_solves ?? 0)} active · ${Number(res.archived_solves ?? 0)} archived (${Number(res.packs_checked ?? 0)} packs)`;
+    }
+
+    async function reconcileAllPlayers(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/admin/players/reconcile', { method: 'POST' });
+        $('reconcileStatus').textContent = formatReconcileSummary('All players', res);
+        await refreshAll();
+      } catch (err) { alert(err.message); }
+      finally { if (btn) btn.disabled = false; }
+    }
+
+    async function reconcilePlayer(id, uname, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api(`/api/admin/players/${id}/reconcile`, { method: 'POST' });
+        $('reconcileStatus').textContent = formatReconcileSummary(uname, res);
+        await refreshAll();
+      } catch (err) { alert(err.message); }
+      finally { if (btn) btn.disabled = false; }
     }
 
     async function setAdmin(id, isAdmin) {

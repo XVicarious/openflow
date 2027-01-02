@@ -906,3 +906,300 @@ def test_stage3_server_level_hash_reconciliation_and_meta_sync(tmp_path) -> None
     assert set(snap2["progress"]["golden-pack"].keys()) == {"0", "1", "2"}
     assert snap2["progress"]["golden-pack"]["1"]["hash"] == h_new
     assert h2_orphan in snap2["archived_solves"]["golden-pack"]
+
+
+def test_load_pack_level_hashes_flp_fallback_and_db_reconcile_solves(tmp_path) -> None:
+    import gzip
+    import json
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+
+    from openflow.pack import encode_pack, pack_level_hashes
+    from openflow_server.db import PostgresStore, load_pack_level_hashes
+
+    # 1. load_pack_level_hashes reads .flp.gz / .flp when .meta.json is absent, and prefers .meta.json when present
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    lvl_a = {
+        "rows": 2,
+        "cols": 2,
+        "endpoints": [[[0, 0], [0, 1]], [[1, 0], [1, 1]]],
+        "solutions": [[[0, 0], [1, 1]]],
+    }
+    lvl_b = {
+        "rows": 2,
+        "cols": 3,
+        "endpoints": [[[0, 0], [0, 2]], [[1, 0], [1, 2]]],
+        "solutions": [[[0, 0, 0], [1, 1, 1]]],
+    }
+    raw_pack = encode_pack([lvl_a, lvl_b], title="Mini", fill_all=True, forbid_self_touch=True)
+    expected_hashes = pack_level_hashes(raw_pack)
+    assert len(expected_hashes) == 2
+    ha, hb = expected_hashes
+    assert ha != hb
+
+    (packs_dir / "live-mini.flp.gz").write_bytes(gzip.compress(raw_pack))
+    (packs_dir / "override-mini.flp.gz").write_bytes(gzip.compress(raw_pack))
+    meta_override = packs_dir / "override-mini.meta.json"
+    meta_override.write_text(json.dumps({"level_hashes": ["f" * 32]}), encoding="utf-8")
+    (packs_dir / "corrupt.flp.gz").write_bytes(b"not-a-valid-pack")
+
+    cache: dict[str, tuple[int, list[str]]] = {}
+    loaded = load_pack_level_hashes(packs_dir, cache=cache)
+    assert loaded == {
+        "live-mini": [ha, hb],
+        "override-mini": ["f" * 32],
+    }
+
+    # Removing .meta.json falls back to decoding override-mini.flp.gz and evicts stale meta cache entry
+    meta_override.unlink()
+    loaded_after = load_pack_level_hashes(packs_dir, cache=cache)
+    assert loaded_after == {
+        "live-mini": [ha, hb],
+        "override-mini": [ha, hb],
+    }
+    assert "meta:override-mini.meta.json" not in cache
+
+    # 2. PostgresStore.reconcile_solves validates per-player and whole-DB solves and archives displaced hashes
+    t0 = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
+    h_stale = "c" * 32
+
+    class _StateDB:
+        def __init__(self) -> None:
+            self.players = {1, 2, 3}
+            self.level_progress: dict[tuple[int, str], list[tuple[int, str | None, int, int | None, bool, datetime]]] = {
+                (1, "live-mini"): [
+                    (0, hb, 4, 4, True, t0),        # moved to idx 1 -> re-point
+                    (1, h_stale, 5, 5, False, t0),  # removed -> archive
+                ],
+                (2, "live-mini"): [
+                    (0, ha, 3, 3, True, t0),        # already valid at idx 0 -> unchanged
+                    (1, "d" * 32, 6, 6, True, t0),  # removed -> archive
+                ],
+            }
+            self.archived_solves: dict[tuple[int, str], list[tuple[str, int, int | None, bool, datetime]]] = {}
+            self.stats_updates: list[int] = []
+            self._rows: list[tuple] = []
+            self._one: tuple | None = None
+
+        def execute(self, sql: str, params: tuple = ()) -> None:
+            q = " ".join(sql.split())
+            self._rows = []
+            self._one = None
+            if q == "SELECT 1 FROM players WHERE id = %s":
+                self._one = (1,) if params[0] in self.players else None
+            elif q == "SELECT COUNT(*) FROM players":
+                self._one = (len(self.players),)
+            elif "SELECT DISTINCT s.player_id" in q:
+                pids = sorted(
+                    {
+                        pid
+                        for (pid, _pk) in set(self.level_progress) | set(self.archived_solves)
+                        if pid in self.players
+                    }
+                )
+                self._rows = [(pid,) for pid in pids]
+            elif "FROM level_progress WHERE player_id = %s AND pack_id = ANY(%s)" in q:
+                pid, pks = params
+                for pk in pks:
+                    for li, lh, mv, st, pf, sat in sorted(self.level_progress.get((pid, pk), [])):
+                        self._rows.append((pk, li, lh, mv, st, pf, sat))
+            elif "FROM archived_solves WHERE player_id = %s AND pack_id = ANY(%s)" in q:
+                pid, pks = params
+                for pk in pks:
+                    for lh, mv, st, pf, sat in sorted(self.archived_solves.get((pid, pk), [])):
+                        self._rows.append((pk, lh, mv, st, pf, sat))
+            elif q == "DELETE FROM level_progress WHERE player_id = %s AND pack_id = %s":
+                self.level_progress.pop((params[0], params[1]), None)
+            elif q == "DELETE FROM archived_solves WHERE player_id = %s AND pack_id = %s":
+                self.archived_solves.pop((params[0], params[1]), None)
+            elif q == "SELECT COUNT(*) FROM level_progress WHERE player_id = %s":
+                pid = params[0]
+                self._one = (sum(len(v) for (p, _), v in self.level_progress.items() if p == pid),)
+            elif q == "SELECT COUNT(*) FROM archived_solves WHERE player_id = %s":
+                pid = params[0]
+                self._one = (sum(len(v) for (p, _), v in self.archived_solves.items() if p == pid),)
+            elif q == "SELECT COUNT(*) FROM level_progress":
+                self._one = (sum(len(v) for v in self.level_progress.values()),)
+            elif q == "SELECT COUNT(*) FROM archived_solves":
+                self._one = (sum(len(v) for v in self.archived_solves.values()),)
+
+        def executemany(self, sql: str, seq: list[tuple]) -> None:
+            q = " ".join(sql.split())
+            if "INSERT INTO level_progress" in q:
+                for pid, pk, li, lh, mv, st, pf, sat in seq:
+                    self.level_progress.setdefault((pid, pk), []).append((li, lh, mv, st, pf, sat))
+            elif "INSERT INTO archived_solves" in q:
+                for pid, pk, lh, mv, st, pf, sat in seq:
+                    self.archived_solves.setdefault((pid, pk), []).append((lh, mv, st, pf, sat))
+
+        def fetchone(self) -> tuple | None:
+            return self._one
+
+        def fetchall(self) -> list[tuple]:
+            return list(self._rows)
+
+    state_db = _StateDB()
+
+    class _Pool:
+        @contextmanager
+        def connection(self):
+            class _Conn:
+                @contextmanager
+                def cursor(self_inner):
+                    yield state_db
+
+                def commit(self_inner) -> None:
+                    pass
+
+            yield _Conn()
+
+    store = PostgresStore.__new__(PostgresStore)
+    store.pool = _Pool()  # type: ignore[assignment]
+    store._recompute_achievements = lambda cur, pid: state_db.stats_updates.append(pid) or []  # type: ignore[method-assign]
+
+    # Missing user returns None
+    assert store.reconcile_solves({"live-mini": [ha, hb]}, player_id=999) is None
+
+    # Per-user reconciliation updates only player 1 (re-pointing hb -> idx 1, archiving h_stale)
+    res_p1 = store.reconcile_solves({"live-mini": [ha, hb]}, player_id=1)
+    assert res_p1 == {
+        "players_checked": 1,
+        "players_updated": 1,
+        "packs_checked": 1,
+        "active_solves": 1,
+        "archived_solves": 1,
+    }
+    assert state_db.level_progress[(1, "live-mini")] == [(1, hb, 4, 4, True, t0)]
+    assert state_db.archived_solves[(1, "live-mini")] == [(h_stale, 5, 5, False, t0)]
+    # Player 2 untouched so far
+    assert len(state_db.level_progress[(2, "live-mini")]) == 2
+
+    # Repeating per-user reconciliation on player 1 is idempotent (players_updated == 0)
+    res_p1_again = store.reconcile_solves({"live-mini": [ha, hb]}, player_id=1)
+    assert res_p1_again is not None and res_p1_again["players_updated"] == 0
+
+    # Whole-DB reconciliation updates remaining stale solves for player 2 and reports totals across all 3 players
+    res_all = store.reconcile_solves({"live-mini": [ha, hb]}, player_id=None)
+    assert res_all == {
+        "players_checked": 3,
+        "players_updated": 1,
+        "packs_checked": 1,
+        "active_solves": 2,
+        "archived_solves": 2,
+    }
+    assert state_db.level_progress[(2, "live-mini")] == [(0, ha, 3, 3, True, t0)]
+    assert state_db.archived_solves[(2, "live-mini")] == [("d" * 32, 6, 6, True, t0)]
+
+
+def test_admin_reconcile_endpoints_with_flp_pack(tmp_path) -> None:
+    import gzip
+    from datetime import datetime, timezone
+
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from openflow.pack import encode_pack, pack_level_hashes
+    from openflow_server.app import create_app
+    from openflow_server.db import reconcile_pack_rows
+
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    lvl_0 = {
+        "rows": 2,
+        "cols": 2,
+        "endpoints": [[[0, 0], [0, 1]], [[1, 0], [1, 1]]],
+        "solutions": [[[0, 0], [1, 1]]],
+    }
+    raw_pack = encode_pack([lvl_0], title="Solo", fill_all=True, forbid_self_touch=True)
+    [h_keep] = pack_level_hashes(raw_pack)
+    (packs_dir / "solo.flp.gz").write_bytes(gzip.compress(raw_pack))
+    t0 = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
+
+    class _AdminReconcileStore(_FakeStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.active: dict[tuple[int, str], dict[int, tuple[str | None, int, int | None, bool, datetime]]] = {}
+            self.archived: dict[tuple[int, str], dict[str, tuple[int, int | None, bool, datetime]]] = {}
+
+        def reconcile_solves(
+            self,
+            pack_level_hashes: dict[str, list[str]] | None,
+            player_id: int | None = None,
+        ) -> dict[str, int] | None:
+            known_ids = {p["id"] for p in self.players.values()}
+            if player_id is not None and player_id not in known_ids:
+                return None
+            targets = [player_id] if player_id is not None else sorted(known_ids)
+            updated = 0
+            for pid in targets:
+                changed = False
+                for pk, hashes in (pack_level_hashes or {}).items():
+                    act_map = self.active.get((pid, pk), {})
+                    arc_map = self.archived.get((pid, pk), {})
+                    if not act_map and not arc_map:
+                        continue
+                    na, narc = reconcile_pack_rows(
+                        [(li, *vals) for li, vals in act_map.items()],
+                        [(lh, *vals) for lh, vals in arc_map.items()],
+                        hashes,
+                        pk,
+                    )
+                    if na != act_map or narc != arc_map:
+                        changed = True
+                        self.active[(pid, pk)] = na
+                        self.archived[(pid, pk)] = narc
+                if changed:
+                    updated += 1
+            scope = set(targets)
+            act_cnt = sum(len(v) for (pid, _), v in self.active.items() if pid in scope)
+            arc_cnt = sum(len(v) for (pid, _), v in self.archived.items() if pid in scope)
+            return {
+                "players_checked": len(targets),
+                "players_updated": updated,
+                "packs_checked": len(pack_level_hashes or {}),
+                "active_solves": act_cnt,
+                "archived_solves": arc_cnt,
+            }
+
+    store = _AdminReconcileStore()
+    client = TestClient(create_app(store=store, static_dir=tmp_path))
+    client.post("/api/auth/register", json={"username": "regular", "password": "secretpassword"})
+    store.active[(1, "solo")] = {0: (h_keep, 3, 3, True, t0), 1: ("e" * 32, 4, 4, False, t0)}
+
+    # Non-admin blocked with 403
+    assert client.post("/api/admin/players/reconcile").status_code == 403
+    assert client.post("/api/admin/players/1/reconcile").status_code == 403
+
+    # Register admin user
+    client.post("/api/auth/register", json={"username": "boss", "password": "secretpassword"})
+    store.players["boss"]["is_admin"] = True
+    client.post("/api/auth/login", json={"username": "boss", "password": "secretpassword"})
+    store.active[(2, "solo")] = {0: ("9" * 32, 5, 5, False, t0)}
+
+    assert client.post("/api/admin/players/999/reconcile").status_code == 404
+
+    r1 = client.post("/api/admin/players/1/reconcile")
+    assert r1.status_code == 200
+    assert r1.json() == {
+        "ok": True,
+        "players_checked": 1,
+        "players_updated": 1,
+        "packs_checked": 1,
+        "active_solves": 1,
+        "archived_solves": 1,
+    }
+    assert "e" * 32 in store.archived[(1, "solo")]
+
+    r_all = client.post("/api/admin/players/reconcile")
+    assert r_all.status_code == 200
+    assert r_all.json() == {
+        "ok": True,
+        "players_checked": 2,
+        "players_updated": 1,
+        "packs_checked": 1,
+        "active_solves": 1,
+        "archived_solves": 2,
+    }
+    assert "9" * 32 in store.archived[(2, "solo")]
